@@ -69,7 +69,8 @@ export function PeekingRadarFrame({
     <section
       id="radar"
       aria-label="Live intent-feed preview"
-      className="relative mx-auto max-w-[1040px] px-4 sm:px-6"
+      style={{ animationDelay: "310ms" }}
+      className="fl-rise-in relative z-10 mx-auto max-w-[1040px] px-4 sm:px-6"
     >
       <div
         aria-hidden="true"
@@ -137,7 +138,7 @@ export function PeekingRadarFrame({
                 className={`relative flex flex-col gap-2.5 px-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5 ${
                   lead.isRedacted
                     ? "pt-3.5 pb-6 sm:pb-7"
-                    : "py-3.5 transition-colors hover:bg-white/[0.015]"
+                    : "py-3.5 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100"
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
@@ -180,18 +181,18 @@ export function PeekingRadarFrame({
                   {lead.isRedacted ? (
                     <a
                       href="#pricing"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-3 py-1 text-[11.5px] font-medium text-amber-300 transition-colors hover:border-amber-400/50 hover:bg-amber-500/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
+                      className="group/lock fl-sweep [--sweep-bg:#F59E0B] inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/[0.10] px-3 py-1 text-[11.5px] font-medium text-amber-300 transition-[transform,border-color,color] duration-300 hover:-translate-y-[1px] hover:border-amber-400 hover:text-[#09090B] focus-visible:border-amber-400 focus-visible:text-[#09090B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
                     >
-                      <LockIcon className="h-3.5 w-3.5 shrink-0" />
+                      <LockIcon className="h-3.5 w-3.5 shrink-0 transition-colors duration-300 group-hover/lock:text-[#09090B] group-focus-visible/lock:text-[#09090B]" />
                       <span>11 more live threads · Unlock Pro ($29/mo)</span>
                     </a>
                   ) : (
                     <button
                       type="button"
                       onClick={onFocusCommandBar}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:border-emerald-500/40 hover:bg-emerald-500/[0.08] hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                      className="group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                     >
-                      <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400" />
+                      <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400 transition-colors duration-300 group-hover/reply:text-[#04120C] group-focus-visible/reply:text-[#04120C]" />
                       <span>Draft Reply</span>
                     </button>
                   )}

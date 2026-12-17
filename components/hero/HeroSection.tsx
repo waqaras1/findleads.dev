@@ -198,7 +198,7 @@ export function HeroSection({
   };
 
   return (
-    <section className="relative pt-7 pb-6 sm:pt-9 sm:pb-7">
+    <section className="relative z-10 pt-7 pb-6 sm:pt-9 sm:pb-7">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
@@ -225,7 +225,10 @@ export function HeroSection({
       </div>
 
       <div className="mx-auto max-w-[1040px] px-4 text-center sm:px-6">
-        <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/[0.09] bg-[#111114]/90 px-3 py-1.5 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:gap-2.5 sm:px-3.5 sm:text-xs">
+        <div
+          style={{ animationDelay: "0ms" }}
+          className="fl-rise-in inline-flex max-w-full items-center gap-2 rounded-full border border-white/[0.09] bg-[#111114]/90 px-3 py-1.5 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:gap-2.5 sm:px-3.5 sm:text-xs"
+        >
           <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
             <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
@@ -242,7 +245,10 @@ export function HeroSection({
           </span>
         </div>
 
-        <h1 className="mx-auto mt-4 max-w-[920px] text-center text-[34px] font-semibold leading-[1.08] tracking-[-0.038em] text-white sm:text-[52px] lg:text-[62px]">
+        <h1
+          style={{ animationDelay: "70ms" }}
+          className="fl-rise-in mx-auto mt-4 max-w-[920px] text-center text-[34px] font-semibold leading-[1.08] tracking-[-0.038em] text-white sm:text-[52px] lg:text-[62px]"
+        >
           <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
             Find buyers
           </span>
@@ -273,7 +279,10 @@ export function HeroSection({
           </span>
         </h1>
 
-        <p className="mx-auto mt-3.5 max-w-[540px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]">
+        <p
+          style={{ animationDelay: "130ms" }}
+          className="fl-rise-in mx-auto mt-3.5 max-w-[540px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
+        >
           Paste any product URL to surface live buyer threads across Reddit, X,
           LinkedIn, and HN — with rule-safe replies drafted in 20 seconds.
         </p>
@@ -281,9 +290,10 @@ export function HeroSection({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="mx-auto mt-6 max-w-[640px]"
+          style={{ animationDelay: "190ms" }}
+          className="fl-rise-in mx-auto mt-6 max-w-[640px]"
         >
-          <div className="group relative flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#141418] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_18px_45px_-16px_rgba(0,0,0,0.85)] transition-all focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/[0.10] sm:gap-2 sm:p-2">
+          <div className="relative flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#141418] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_18px_45px_-16px_rgba(0,0,0,0.85)] transition-all focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/[0.10] sm:gap-2 sm:p-2">
             <GlobeIcon className="ml-2.5 h-4 w-4 shrink-0 text-zinc-400 sm:ml-3" />
 
             <div className="relative flex min-w-0 flex-1 items-center">
@@ -335,10 +345,10 @@ export function HeroSection({
 
             <button
               type="submit"
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-2.5 text-[13px] font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-all hover:bg-[#34D399] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 sm:gap-2 sm:px-6 sm:py-3 sm:text-sm"
+              className="group/cta fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-2.5 text-[13px] font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-[transform,box-shadow,color] duration-300 hover:-translate-y-[1px] hover:text-[#04120C] hover:shadow-[0_8px_28px_-6px_rgba(255,255,255,0.28)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 sm:gap-2 sm:px-6 sm:py-3 sm:text-sm"
             >
               <span>Find Buyers</span>
-              <ArrowRightIcon className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              <ArrowRightIcon className="h-4 w-4 transition-transform duration-300 group-hover/cta:translate-x-1 group-focus-visible/cta:translate-x-1" />
             </button>
           </div>
 
@@ -353,36 +363,41 @@ export function HeroSection({
           )}
         </form>
 
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-          <span className="text-xs text-zinc-500">Try instant scan:</span>
-          {SAMPLE_PRESETS.map((preset) => (
-            <button
-              key={preset.domain}
-              type="button"
-              onClick={() => handlePresetClick(preset.domain, preset.url)}
-              className="group/preset inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-3 py-1 text-xs text-zinc-200 transition-all hover:border-emerald-500/50 hover:bg-emerald-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-emerald-400/75 transition-colors group-hover/preset:bg-emerald-400"
-                aria-hidden="true"
-              />
-              <span>{preset.name}</span>
-              <span className="font-mono text-[11px] text-zinc-400">
-                {preset.domain}
-              </span>
-              <ArrowUpRightIcon className="h-3 w-3 text-zinc-500 transition-all group-hover/preset:translate-x-0.5 group-hover/preset:-translate-y-0.5 group-hover/preset:text-emerald-400" />
-            </button>
-          ))}
-        </div>
+        <div
+          style={{ animationDelay: "250ms" }}
+          className="fl-rise-in"
+        >
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <span className="text-xs text-zinc-500">Try instant scan:</span>
+            {SAMPLE_PRESETS.map((preset) => (
+              <button
+                key={preset.domain}
+                type="button"
+                onClick={() => handlePresetClick(preset.domain, preset.url)}
+                className="group/preset fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-3 py-1 text-xs text-zinc-200 transition-[border-color,color] duration-300 hover:border-white/80 hover:text-[#09090B] focus-visible:border-white/80 focus-visible:text-[#09090B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-400/75 transition-colors duration-300 group-hover/preset:bg-[#059669] group-focus-visible/preset:bg-[#059669]"
+                  aria-hidden="true"
+                />
+                <span>{preset.name}</span>
+                <span className="font-mono text-[11px] text-zinc-400 transition-colors duration-300 group-hover/preset:text-zinc-600 group-focus-visible/preset:text-zinc-600">
+                  {preset.domain}
+                </span>
+                <ArrowUpRightIcon className="h-3 w-3 text-zinc-500 transition-all duration-300 group-hover/preset:translate-x-0.5 group-hover/preset:-translate-y-0.5 group-hover/preset:text-[#09090B] group-focus-visible/preset:translate-x-0.5 group-focus-visible/preset:-translate-y-0.5 group-focus-visible/preset:text-[#09090B]" />
+              </button>
+            ))}
+          </div>
 
-        <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-400">
-          {MICRO_PROOF_ITEMS.map((item) => (
-            <li key={item} className="inline-flex items-center gap-1.5">
-              <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
-              <span>{item}</span>
-            </li>
-          ))}
-        </ul>
+          <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-400">
+            {MICRO_PROOF_ITEMS.map((item) => (
+              <li key={item} className="inline-flex items-center gap-1.5">
+                <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     </section>
   );

@@ -51,6 +51,43 @@ body {
   }
 }
 
+@keyframes fl-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fl-radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fl-signal-pulse {
+  0% {
+    stroke-dashoffset: 18;
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
 .animate-radar-ping {
   animation: radar-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
@@ -63,13 +100,75 @@ body {
   animation: placeholder-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.fl-rise-in {
+  animation: fl-rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fl-radar-sweep {
+  animation: fl-radar-sweep 16s linear infinite;
+  transform-origin: center center;
+}
+
+.fl-signal-pulse {
+  stroke-dasharray: 18 100;
+  stroke-dashoffset: 18;
+  animation: fl-signal-pulse 4.5s ease-in-out infinite;
+}
+
+.fl-sweep {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fl-sweep::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: var(--sweep-bg, #fafafa);
+  transform: translate3d(-102%, 0, 0);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.fl-sweep:not(:disabled):hover::before,
+.fl-sweep:not(:disabled):focus-visible::before {
+  transform: translate3d(0, 0, 0);
+}
+
+.fl-sweep > * {
+  position: relative;
+  z-index: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-radar-ping,
   .animate-scan-sweep,
   .animate-placeholder-in,
+  .fl-rise-in,
+  .fl-radar-sweep,
+  .fl-signal-pulse,
   .animate-pulse,
   .animate-ping {
     animation: none !important;
+  }
+
+  .fl-rise-in {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .fl-sweep::before {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+    transition: opacity 0.01ms linear !important;
+  }
+
+  .fl-sweep:not(:disabled):hover::before,
+  .fl-sweep:not(:disabled):focus-visible::before {
+    opacity: 1;
   }
 
   *,

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Navbar } from "@/components/hero/Navbar";
+import { HeroRadarArt } from "@/components/hero/HeroRadarArt";
 import {
   HeroSection,
   type ParsedProductUrl,
@@ -24,7 +25,8 @@ export function LandingShell() {
   return (
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
       <Navbar />
-      <main>
+      <main className="relative overflow-hidden">
+        <HeroRadarArt />
         <HeroSection
           urlInput={urlInput}
           onUrlInputChange={setUrlInput}

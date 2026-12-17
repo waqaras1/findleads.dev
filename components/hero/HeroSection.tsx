@@ -1,0 +1,382 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent, RefObject } from "react";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  GlobeIcon,
+  HackerNewsIcon,
+  LinkedInIcon,
+  RedditIcon,
+  XIcon,
+} from "@/components/icons/PlatformIcons";
+import {
+  InlinePlatformSquircle,
+  type SquircleItem,
+} from "@/components/hero/InlinePlatformSquircle";
+
+const PLACEHOLDER_DOMAINS = [
+  "linear.app",
+  "cal.com",
+  "posthog.com",
+  "resend.com",
+] as const;
+
+const SAMPLE_PRESETS = [
+  { name: "Linear", domain: "linear.app", url: "https://linear.app" },
+  { name: "Cal.com", domain: "cal.com", url: "https://cal.com" },
+] as const;
+
+const MICRO_PROOF_ITEMS = [
+  "Zero login required",
+  "Real live threads (zero mock data)",
+  "Top 3 leads unlocked free",
+] as const;
+
+const LEFT_SQUIRCLE_ITEMS: SquircleItem[] = [
+  {
+    id: "reddit",
+    label: "Reddit",
+    render: () => <RedditIcon className="h-full w-full" />,
+  },
+  {
+    id: "hacker-news",
+    label: "Hacker News",
+    render: () => <HackerNewsIcon className="h-full w-full" />,
+  },
+];
+
+const RIGHT_SQUIRCLE_ITEMS: SquircleItem[] = [
+  {
+    id: "x",
+    label: "X",
+    render: () => <XIcon tone="dark" className="h-full w-full" />,
+  },
+  {
+    id: "linkedin",
+    label: "LinkedIn",
+    render: () => <LinkedInIcon className="h-full w-full" />,
+  },
+];
+
+const HOSTNAME_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+export interface ParsedProductUrl {
+  normalizedUrl: string;
+  host: string;
+}
+
+export function normalizeProductUrl(rawInput: string): {
+  ok: true;
+  data: ParsedProductUrl;
+} | {
+  ok: false;
+  message: string;
+} {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      message: "Enter a product URL or domain (e.g. linear.app) to scan.",
+    };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      ok: false,
+      message: "URLs cannot contain spaces. Try a domain like linear.app.",
+    };
+  }
+
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.includes("://")
+      ? trimmed
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return {
+        ok: false,
+        message: "Use a standard web URL starting with https:// or a domain.",
+      };
+    }
+
+    const hostname = parsed.hostname;
+    const tld = hostname.split(".").pop() ?? "";
+    if (!HOSTNAME_PATTERN.test(hostname) || !/^[a-z]{2,}$/i.test(tld)) {
+      return {
+        ok: false,
+        message: "Enter a valid product domain such as linear.app or cal.com.",
+      };
+    }
+
+    const cleanHost = hostname.replace(/^www\./i, "");
+    const cleanPath =
+      parsed.pathname === "/" && !parsed.search ? "" : `${parsed.pathname}${parsed.search}`;
+
+    return {
+      ok: true,
+      data: {
+        normalizedUrl: `${parsed.protocol}//${hostname}${cleanPath}`,
+        host: cleanHost,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      message: "Enter a valid product domain such as linear.app or cal.com.",
+    };
+  }
+}
+
+interface HeroSectionProps {
+  urlInput: string;
+  onUrlInputChange: (value: string) => void;
+  onStartScan: (parsed: ParsedProductUrl) => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
+}
+
+export function HeroSection({
+  urlInput,
+  onUrlInputChange,
+  onStartScan,
+  inputRef,
+}: HeroSectionProps) {
+  const [placeholderIndex, setPlaceholderIndex] = useState(0);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (urlInput.length > 0) return;
+
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (motionQuery.matches) return;
+
+    const timer = setInterval(() => {
+      setPlaceholderIndex((prev) => (prev + 1) % PLACEHOLDER_DOMAINS.length);
+    }, 2600);
+
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        clearInterval(timer);
+        setPlaceholderIndex(0);
+      }
+    };
+
+    motionQuery.addEventListener("change", handleMotionChange);
+
+    return () => {
+      clearInterval(timer);
+      motionQuery.removeEventListener("change", handleMotionChange);
+    };
+  }, [urlInput]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const result = normalizeProductUrl(urlInput);
+    if (!result.ok) {
+      setValidationError(result.message);
+      return;
+    }
+
+    setValidationError(null);
+    onStartScan(result.data);
+  };
+
+  const handlePresetClick = (domain: string, url: string) => {
+    setValidationError(null);
+    onUrlInputChange(domain);
+    const parsed = normalizeProductUrl(url);
+    if (parsed.ok) {
+      onStartScan(parsed.data);
+    }
+  };
+
+  return (
+    <section className="relative pt-12 pb-8 sm:pt-16 sm:pb-10">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+      >
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse 65% 45% at 50% -5%, rgba(16, 185, 129, 0.12), transparent 70%)",
+          }}
+        />
+        <div
+          className="absolute inset-0 opacity-[0.18]"
+          style={{
+            backgroundImage:
+              "radial-gradient(rgba(255, 255, 255, 0.35) 1px, transparent 1px)",
+            backgroundSize: "24px 24px",
+            maskImage:
+              "radial-gradient(ellipse 70% 60% at 50% 20%, #000 10%, transparent 75%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse 70% 60% at 50% 20%, #000 10%, transparent 75%)",
+          }}
+        />
+      </div>
+
+      <div className="mx-auto max-w-[1040px] px-4 text-center sm:px-6">
+        <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/[0.09] bg-[#111114]/90 px-3 py-1.5 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:gap-2.5 sm:px-3.5 sm:text-xs">
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
+          </span>
+          <span className="whitespace-nowrap font-medium text-zinc-200">
+            Live Buying-Intent Radar
+          </span>
+          <span
+            className="h-3 w-px shrink-0 bg-white/[0.12]"
+            aria-hidden="true"
+          />
+          <span className="whitespace-nowrap font-mono text-[10px] text-zinc-500 sm:text-[11px]">
+            Reddit · X · LinkedIn · HN
+          </span>
+        </div>
+
+        <h1 className="mx-auto mt-6 max-w-[920px] text-center text-[34px] font-semibold leading-[1.08] tracking-[-0.038em] text-white sm:text-[52px] lg:text-[62px]">
+          <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
+            Find buyers
+          </span>
+          <span className="sr-only"> </span>
+          <InlinePlatformSquircle
+            tilt="left"
+            initialDelayMs={0}
+            items={LEFT_SQUIRCLE_ITEMS}
+          />
+          <span className="sr-only"> </span>
+          <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
+            actively asking
+          </span>{" "}
+          <span className="sm:block">
+            <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
+              for your product
+            </span>
+            <span className="sr-only"> </span>
+            <InlinePlatformSquircle
+              tilt="right"
+              initialDelayMs={1800}
+              items={RIGHT_SQUIRCLE_ITEMS}
+            />
+            <span className="sr-only"> </span>
+            <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
+              right now.
+            </span>
+          </span>
+        </h1>
+
+        <p className="mx-auto mt-5 max-w-[570px] text-center text-[15px] leading-[1.6] text-zinc-400 sm:text-[16.5px]">
+          Paste any product URL. We scan live threads across Reddit, X,
+          LinkedIn, and Hacker News to surface high-intent buyers and draft
+          rule-safe replies in under 30 seconds.
+        </p>
+
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="mx-auto mt-8 max-w-[640px]"
+        >
+          <div className="group relative flex items-center gap-1.5 rounded-full border border-white/[0.11] bg-[#111114] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_-15px_rgba(0,0,0,0.8)] transition-all focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/[0.10] sm:gap-2 sm:p-2">
+            <GlobeIcon className="ml-2.5 h-4 w-4 shrink-0 text-zinc-500 sm:ml-3" />
+
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <label htmlFor="product-url-input" className="sr-only">
+                Product URL
+              </label>
+
+              <input
+                ref={inputRef}
+                id="product-url-input"
+                type="text"
+                inputMode="url"
+                autoComplete="url"
+                spellCheck={false}
+                value={urlInput}
+                onChange={(event) => {
+                  onUrlInputChange(event.target.value);
+                  if (validationError) setValidationError(null);
+                }}
+                placeholder={`Paste your product URL (e.g. ${PLACEHOLDER_DOMAINS[placeholderIndex]})`}
+                aria-invalid={validationError ? "true" : "false"}
+                aria-describedby={
+                  validationError ? "product-url-error" : undefined
+                }
+                className="w-full bg-transparent px-1.5 py-2 text-[14px] text-[#FAFAFA] placeholder:text-transparent focus:outline-none sm:px-2 sm:text-[15px]"
+              />
+
+              {urlInput.length === 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center overflow-hidden px-1.5 text-[14px] text-zinc-500 select-none sm:px-2 sm:text-[15px]"
+                >
+                  <span className="whitespace-nowrap">
+                    <span className="hidden sm:inline">
+                      Paste your product URL (e.g.{" "}
+                    </span>
+                    <span className="sm:hidden">URL: </span>
+                    <span
+                      key={PLACEHOLDER_DOMAINS[placeholderIndex]}
+                      className="animate-placeholder-in inline-block font-mono text-zinc-400"
+                    >
+                      {PLACEHOLDER_DOMAINS[placeholderIndex]}
+                    </span>
+                    <span className="hidden sm:inline">)</span>
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-2.5 text-[13px] font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_24px_-6px_rgba(16,185,129,0.45)] transition-all hover:bg-[#34D399] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 sm:gap-2 sm:px-6 sm:py-3 sm:text-sm"
+            >
+              <span>Find Buyers</span>
+              <ArrowRightIcon className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </button>
+          </div>
+
+          {validationError && (
+            <p
+              id="product-url-error"
+              role="alert"
+              className="mt-2.5 text-xs text-amber-300/90"
+            >
+              {validationError}
+            </p>
+          )}
+        </form>
+
+        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+          <span className="text-xs text-zinc-500">Try instant scan:</span>
+          {SAMPLE_PRESETS.map((preset) => (
+            <button
+              key={preset.domain}
+              type="button"
+              onClick={() => handlePresetClick(preset.domain, preset.url)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-xs text-zinc-300 transition-all hover:border-emerald-500/40 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            >
+              <span>{preset.name}</span>
+              <span className="font-mono text-[11px] text-zinc-500">
+                {preset.domain}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <ul className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-500">
+          {MICRO_PROOF_ITEMS.map((item) => (
+            <li key={item} className="inline-flex items-center gap-1.5">
+              <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}

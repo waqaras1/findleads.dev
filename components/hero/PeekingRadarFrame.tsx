@@ -1,0 +1,192 @@
+"use client";
+
+import type { ReactNode } from "react";
+import {
+  HackerNewsIcon,
+  LockIcon,
+  MessageSquareIcon,
+  RedditIcon,
+  XIcon,
+} from "@/components/icons/PlatformIcons";
+
+interface PreviewLead {
+  id: string;
+  sourceLabel: string;
+  score: string;
+  intentTag: string;
+  excerpt: string;
+  isRedacted?: boolean;
+  renderIcon: () => ReactNode;
+}
+
+const PREVIEW_LEADS: readonly PreviewLead[] = [
+  {
+    id: "reddit-saas",
+    sourceLabel: "r/SaaS · 22m ago",
+    score: "9.6",
+    intentTag: "Competitor Switch",
+    excerpt:
+      '"Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat..."',
+    renderIcon: () => <RedditIcon className="h-3.5 w-3.5" />,
+  },
+  {
+    id: "hn-ask",
+    sourceLabel: "Ask HN · 1h ago",
+    score: "9.2",
+    intentTag: "Tool Request",
+    excerpt:
+      '"Ask HN: What open-source scheduling tool are you actually running in production for sales demos?"',
+    renderIcon: () => <HackerNewsIcon className="h-3.5 w-3.5" />,
+  },
+  {
+    id: "x-pain-point",
+    sourceLabel: "X.com · 2h ago",
+    score: "8.9",
+    intentTag: "Pain Point",
+    excerpt:
+      "Anyone else fighting broken round-robin booking links and timezone mismatches across three sales calendars? Ready to switch tools this week.",
+    isRedacted: true,
+    renderIcon: () => <XIcon tone="light" className="h-3.5 w-3.5" />,
+  },
+];
+
+interface PeekingRadarFrameProps {
+  activeHost: string | null;
+  isScanningPreview: boolean;
+  onFocusCommandBar?: () => void;
+}
+
+export function PeekingRadarFrame({
+  activeHost,
+  isScanningPreview,
+  onFocusCommandBar,
+}: PeekingRadarFrameProps) {
+  const statusReadout = activeHost
+    ? `radar://${activeHost} · queued for live scan`
+    : "radar://cal.com · 4 platforms · 14 live buyers found";
+
+  return (
+    <section
+      id="radar"
+      aria-label="Live intent-feed preview"
+      className="mx-auto max-w-[1040px] px-4 sm:px-6"
+    >
+      <div className="relative overflow-hidden rounded-t-2xl border border-b-0 border-white/[0.09] bg-[#111114] shadow-[0_-24px_80px_-24px_rgba(16,185,129,0.14)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-500/50 to-transparent"
+        />
+
+        {isScanningPreview && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden"
+          >
+            <div className="animate-scan-sweep h-full w-1/3 bg-gradient-to-r from-transparent via-[#10B981] to-transparent" />
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0D0D10] px-4 py-3 sm:px-5">
+          <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.10]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.10]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.10]" />
+          </div>
+
+          <p className="truncate font-mono text-[11.5px] text-zinc-400">
+            {statusReadout}
+          </p>
+
+          {isScanningPreview ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+              <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+                <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+              </span>
+              <span>Scanning...</span>
+            </span>
+          ) : (
+            <span className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
+              Sample Output
+            </span>
+          )}
+        </div>
+
+        <div className="divide-y divide-white/[0.06] pb-6">
+          {PREVIEW_LEADS.map((lead) => (
+            <article
+              key={lead.id}
+              className={`relative flex flex-col gap-3 px-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-6 ${
+                lead.isRedacted
+                  ? "pt-4 pb-8 sm:pt-4.5 sm:pb-10"
+                  : "py-4 transition-colors hover:bg-white/[0.015] sm:py-4.5"
+              }`}
+            >
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
+                    {lead.renderIcon()}
+                  </span>
+                  <span className="font-mono text-[11.5px] text-zinc-400">
+                    {lead.sourceLabel}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                      lead.isRedacted
+                        ? "border-amber-500/25 bg-amber-500/[0.10] text-amber-300"
+                        : "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300"
+                    }`}
+                  >
+                    {lead.score}
+                  </span>
+                  <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                    {lead.intentTag}
+                  </span>
+                </div>
+
+                {lead.isRedacted ? (
+                  <p
+                    aria-hidden="true"
+                    className="pointer-events-none select-none text-[13.5px] leading-[1.55] text-zinc-500 blur-[5px] sm:text-[14px]"
+                  >
+                    {lead.excerpt}
+                  </p>
+                ) : (
+                  <p className="text-[13.5px] leading-[1.55] text-zinc-200 sm:text-[14px]">
+                    {lead.excerpt}
+                  </p>
+                )}
+              </div>
+
+              <div className="relative z-10 flex shrink-0 items-center">
+                {lead.isRedacted ? (
+                  <a
+                    href="#pricing"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-3 py-1 text-[11.5px] font-medium text-amber-300 transition-colors hover:border-amber-400/50 hover:bg-amber-500/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
+                  >
+                    <LockIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>11 more live threads · Unlock Pro ($29/mo)</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onFocusCommandBar}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:border-emerald-500/40 hover:bg-emerald-500/[0.08] hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                  >
+                    <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Draft Reply</span>
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#09090B] via-[#09090B]/70 to-transparent"
+        />
+      </div>
+    </section>
+  );
+}

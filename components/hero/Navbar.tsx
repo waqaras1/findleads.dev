@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FindLeadsMark } from "@/components/icons/PlatformIcons";
 
@@ -8,8 +11,26 @@ const NAV_LINKS = [
 ] as const;
 
 export function Navbar() {
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const syncScroll = () => {
+      setIsScrolled(window.scrollY > 12);
+    };
+
+    syncScroll();
+    window.addEventListener("scroll", syncScroll, { passive: true });
+    return () => window.removeEventListener("scroll", syncScroll);
+  }, []);
+
   return (
-    <header className="sticky top-0 z-50 h-16 border-b border-white/[0.06] bg-[#09090B]/80 backdrop-blur-xl">
+    <header
+      className={`sticky top-0 z-50 h-16 border-b transition-[background-color,border-color,backdrop-filter] duration-200 ${
+        isScrolled
+          ? "border-white/[0.07] bg-[#09090B]/85 backdrop-blur-xl"
+          : "border-transparent bg-transparent"
+      }`}
+    >
       <div className="mx-auto flex h-full max-w-[1120px] items-center justify-between px-4 sm:px-6">
         <Link
           href="/"
@@ -47,13 +68,16 @@ export function Navbar() {
 
           <a
             href="#pricing"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-200 transition-all hover:border-emerald-500/40 hover:bg-emerald-500/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#141418] px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-200 transition-all hover:border-emerald-500/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
-            <span>Pro</span>
             <span
-              className="h-3 w-px bg-white/[0.14]"
+              className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
               aria-hidden="true"
             />
+            <span>Pro</span>
+            <span className="text-zinc-600" aria-hidden="true">
+              |
+            </span>
             <span className="font-mono text-emerald-400">$29/mo</span>
           </a>
         </div>

@@ -6,6 +6,10 @@ interface XIconProps extends IconProps {
   tone?: "dark" | "light";
 }
 
+interface HackerNewsIconProps extends IconProps {
+  variant?: "badge" | "monogram";
+}
+
 function getSvgAccessibilityProps(props: IconProps) {
   const hasLabel = Boolean(props["aria-label"] || props["aria-labelledby"]);
   return hasLabel ? {} : { "aria-hidden": true as const };
@@ -95,7 +99,28 @@ export function RedditIcon({ className, ...props }: IconProps) {
   );
 }
 
-export function HackerNewsIcon({ className, ...props }: IconProps) {
+export function HackerNewsIcon({
+  variant = "badge",
+  className,
+  ...props
+}: HackerNewsIconProps) {
+  if (variant === "monogram") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        className={className}
+        {...getSvgAccessibilityProps(props)}
+        {...props}
+      >
+        <path
+          d="M4.8 3.6H8.2L12 10.6L15.8 3.6H19.2L13.5 13.4V20.4H10.5V13.4L4.8 3.6Z"
+          fill="#FFFFFF"
+        />
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 24 24"
@@ -124,8 +149,10 @@ export function XIcon({ tone = "light", className, ...props }: XIconProps) {
       {...props}
     >
       <path
-        d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
         fill={fill}
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M13.86 10.46L21.14 2H19.42L13.09 9.35L8.04 2H2.22L9.86 13.11L2.22 22H3.95L10.62 14.23L15.96 22H21.78L13.86 10.46ZM11.5 13.21L10.72 12.1L4.57 3.3H7.22L12.19 10.41L12.96 11.51L19.42 20.75H16.77L11.5 13.21Z"
       />
     </svg>
   );
@@ -186,6 +213,25 @@ export function ArrowRightIcon({ className, ...props }: IconProps) {
     >
       <path d="M5 12h14" />
       <path d="m13 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+export function ArrowUpRightIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M7 17 17 7" />
+      <path d="M8.5 7H17v8.5" />
     </svg>
   );
 }

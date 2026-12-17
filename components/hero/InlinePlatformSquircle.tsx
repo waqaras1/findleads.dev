@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 export interface SquircleItem {
   id: string;
   label: string;
+  surfaceClass?: string;
   render: () => ReactNode;
 }
 
@@ -15,6 +16,9 @@ interface InlinePlatformSquircleProps {
   intervalMs?: number;
   initialDelayMs?: number;
 }
+
+const DEFAULT_SURFACE_CLASS =
+  "bg-white ring-1 ring-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_24px_-6px_rgba(0,0,0,0.75)]";
 
 export function InlinePlatformSquircle({
   items,
@@ -58,10 +62,13 @@ export function InlinePlatformSquircle({
   const tiltClasses =
     tilt === "left" ? "-rotate-3 hover:rotate-0" : "rotate-3 hover:rotate-0";
 
+  const activeSurfaceClass =
+    items[activeIndex]?.surfaceClass ?? DEFAULT_SURFACE_CLASS;
+
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex items-center justify-center align-middle relative -top-[0.06em] mx-1.5 sm:mx-2.5 h-[0.80em] w-[0.80em] rounded-[0.24em] bg-white ring-1 ring-white/90 shadow-[0_12px_30px_-6px_rgba(16,185,129,0.28),0_4px_12px_rgba(0,0,0,0.6)] select-none transition-transform duration-200 ${tiltClasses}`}
+      className={`inline-flex items-center justify-center align-middle relative -top-[0.06em] mx-1.5 sm:mx-2.5 h-[0.76em] w-[0.76em] rounded-[0.23em] select-none transition-[transform,background-color,box-shadow] duration-[280ms] ease-out ${activeSurfaceClass} ${tiltClasses}`}
     >
       <span className="relative flex h-full w-full items-center justify-center">
         {items.map((item, idx) => {
@@ -70,7 +77,7 @@ export function InlinePlatformSquircle({
             <span
               key={item.id}
               title={item.label}
-              className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-500 ease-out ${
+              className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-[280ms] ease-out ${
                 isActive
                   ? "scale-100 opacity-100"
                   : "pointer-events-none scale-90 opacity-0"

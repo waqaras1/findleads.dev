@@ -1,13 +1,23 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  CheckIcon,
+  ExternalLinkIcon,
   HackerNewsIcon,
+  LinkedInIcon,
   LockIcon,
   MessageSquareIcon,
   RedditIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
+import type {
+  Platform,
+  PublicLead,
+  ScanResponse,
+  UnlockedPublicLead,
+} from "@/lib/radar/types";
 
 interface PreviewLead {
   id: string;
@@ -50,27 +60,136 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
   },
 ];
 
+const SCAN_TELEMETRY_STEPS = [
+  "1. Reading page",
+  "2. Extracting buyer queries",
+  "3. Scanning Reddit, X, LinkedIn & HN",
+  "4. Scoring intent",
+] as const;
+
+const PLATFORM_FILTERS: readonly { id: "all" | Platform; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "reddit", label: "Reddit" },
+  { id: "hn", label: "HN" },
+  { id: "x", label: "X" },
+  { id: "linkedin", label: "LinkedIn" },
+];
+
+function renderPlatformIcon(platform: Platform): ReactNode {
+  switch (platform) {
+    case "reddit":
+      return <RedditIcon className="h-3.5 w-3.5" />;
+    case "hn":
+      return <HackerNewsIcon className="h-3.5 w-3.5" />;
+    case "x":
+      return <XIcon tone="light" className="h-3.5 w-3.5" />;
+    case "linkedin":
+      return <LinkedInIcon className="h-3.5 w-3.5" />;
+  }
+}
+
+function getScoreBadgeClasses(score: number): string {
+  if (score >= 8.5) {
+    return "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300";
+  }
+  return "border-amber-500/25 bg-amber-500/[0.10] text-amber-300";
+}
+
+function formatLeadMeta(lead: PublicLead): string {
+  if (!lead.locked && lead.author && !lead.community.includes(lead.author)) {
+    return `${lead.community} · ${lead.author} · ${lead.postedAt}`;
+  }
+  return `${lead.community} · ${lead.postedAt}`;
+}
+
+export type RadarStatus = "idle" | "scanning" | "loaded" | "error";
+
 interface PeekingRadarFrameProps {
+  status: RadarStatus;
+  scanStartedAt?: number | null;
   activeHost: string | null;
-  isScanningPreview: boolean;
+  scanData: ScanResponse | null;
+  errorMessage: string | null;
+  selectedReplyLeadId: string | null;
+  upgradeBannerVisible: boolean;
   onFocusCommandBar?: () => void;
+  onRescan?: () => void;
+  onQuickPreset?: (url: string) => void;
+  onSelectLeadForReply?: (lead: UnlockedPublicLead) => void;
+  onOpenUpgrade?: () => void;
 }
 
 export function PeekingRadarFrame({
+  status,
+  scanStartedAt = null,
   activeHost,
-  isScanningPreview,
+  scanData,
+  errorMessage,
+  selectedReplyLeadId,
+  upgradeBannerVisible,
   onFocusCommandBar,
+  onRescan,
+  onQuickPreset,
+  onSelectLeadForReply,
+  onOpenUpgrade,
 }: PeekingRadarFrameProps) {
-  const statusReadout = activeHost
-    ? `radar://${activeHost} · queued for live scan`
-    : "radar://cal.com · 4 platforms · 14 live buyers found";
+  const [filterSelection, setFilterSelection] = useState<{
+    scanId: string | null;
+    filter: "all" | Platform;
+  }>({ scanId: null, filter: "all" });
+  const [nowMs, setNowMs] = useState(0);
+
+  const currentScanId = scanData?.scanId ?? null;
+  const platformFilter =
+    filterSelection.scanId === currentScanId ? filterSelection.filter : "all";
+
+  useEffect(() => {
+    if (status !== "scanning" || !scanStartedAt) return;
+
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 100);
+
+    return () => clearInterval(timer);
+  }, [status, scanStartedAt]);
+
+  const elapsedMs =
+    status === "scanning" && scanStartedAt && nowMs >= scanStartedAt
+      ? nowMs - scanStartedAt
+      : 0;
+
+  const activeStepIndex =
+    elapsedMs < 750 ? 0 : elapsedMs < 1800 ? 1 : elapsedMs < 4200 ? 2 : 3;
+
+  const isIdle = status === "idle";
+
+  let statusReadout = "radar://cal.com · 4 platforms · 14 live buyers found";
+  if (status === "scanning" && activeHost) {
+    statusReadout = `radar://${activeHost} · scanning live threads...`;
+  } else if (status === "loaded" && scanData) {
+    statusReadout = `radar://${scanData.profile.host} · ${scanData.stats.totalFound} live buyers found · ${(scanData.durationMs / 1000).toFixed(1)}s`;
+  } else if (status === "error") {
+    statusReadout = `radar://${activeHost ?? "scan"} · scan interrupted`;
+  }
+
+  const filteredLeads = (scanData?.leads ?? []).filter((lead) =>
+    platformFilter === "all" ? true : lead.platform === platformFilter
+  );
+  const unlockedLeads = filteredLeads.filter(
+    (lead): lead is UnlockedPublicLead => !lead.locked
+  );
+  const redactedLeads = filteredLeads
+    .filter((lead) => lead.locked)
+    .slice(0, 5);
 
   return (
     <section
       id="radar"
-      aria-label="Live intent-feed preview"
+      aria-label="Live buying-intent radar feed"
       style={{ animationDelay: "310ms" }}
-      className="fl-rise-in relative z-10 mx-auto max-w-[1040px] px-4 sm:px-6"
+      className={`fl-rise-in relative z-10 mx-auto max-w-[1040px] scroll-mt-20 px-4 sm:px-6 ${
+        isIdle ? "" : "pb-16"
+      }`}
     >
       <div
         aria-hidden="true"
@@ -89,14 +208,22 @@ export function PeekingRadarFrame({
         }}
       />
 
-      <div className="relative rounded-t-[22px] border border-b-0 border-white/[0.08] bg-white/[0.025] p-1.5 backdrop-blur-sm sm:p-2">
+      <div
+        className={`relative border border-white/[0.08] bg-white/[0.025] p-1.5 backdrop-blur-sm sm:p-2 ${
+          isIdle ? "rounded-t-[22px] border-b-0" : "rounded-[22px]"
+        }`}
+      >
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/55 to-transparent"
         />
 
-        <div className="relative overflow-hidden rounded-t-[16px] border border-b-0 border-white/[0.09] bg-[#0E0E11]">
-          {isScanningPreview && (
+        <div
+          className={`relative overflow-hidden border border-white/[0.09] bg-[#0E0E11] ${
+            isIdle ? "rounded-t-[16px] border-b-0" : "rounded-[16px]"
+          }`}
+        >
+          {status === "scanning" && (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden"
@@ -116,96 +243,539 @@ export function PeekingRadarFrame({
               {statusReadout}
             </p>
 
-            {isScanningPreview ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
-                <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
-                  <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+            <div className="flex shrink-0 items-center gap-2">
+              {status === "idle" && (
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                  Sample Output
                 </span>
-                <span>Scanning...</span>
-              </span>
-            ) : (
-              <span className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
-                Sample Output
-              </span>
-            )}
-          </div>
+              )}
 
-          <div className="divide-y divide-white/[0.06] pb-3">
-            {PREVIEW_LEADS.map((lead) => (
-              <article
-                key={lead.id}
-                className={`relative flex flex-col gap-2.5 px-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5 ${
-                  lead.isRedacted
-                    ? "pt-3.5 pb-6 sm:pb-7"
-                    : "py-3.5 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100"
-                }`}
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
-                      {lead.renderIcon()}
-                    </span>
-                    <span className="font-mono text-[11.5px] text-zinc-400">
-                      {lead.sourceLabel}
-                    </span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
-                        lead.isRedacted
-                          ? "border-amber-500/25 bg-amber-500/[0.10] text-amber-300"
-                          : "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300"
-                      }`}
-                    >
-                      {lead.score}
-                    </span>
-                    <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
-                      {lead.intentTag}
-                    </span>
-                  </div>
+              {status === "scanning" && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                  <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+                    <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                  </span>
+                  <span>Scanning...</span>
+                </span>
+              )}
 
-                  {lead.isRedacted ? (
-                    <p
-                      aria-hidden="true"
-                      className="pointer-events-none select-none text-[13.5px] leading-[1.52] text-zinc-500 blur-[5px] sm:text-[14px]"
-                    >
-                      {lead.excerpt}
-                    </p>
-                  ) : (
-                    <p className="text-[13.5px] leading-[1.52] text-zinc-200 sm:text-[14px]">
-                      {lead.excerpt}
-                    </p>
-                  )}
-                </div>
-
-                <div className="relative z-30 flex shrink-0 items-center">
-                  {lead.isRedacted ? (
-                    <a
-                      href="#pricing"
-                      className="group/lock fl-sweep [--sweep-bg:#F59E0B] inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/[0.10] px-3 py-1 text-[11.5px] font-medium text-amber-300 transition-[transform,border-color,color] duration-300 hover:-translate-y-[1px] hover:border-amber-400 hover:text-[#09090B] focus-visible:border-amber-400 focus-visible:text-[#09090B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
-                    >
-                      <LockIcon className="h-3.5 w-3.5 shrink-0 transition-colors duration-300 group-hover/lock:text-[#09090B] group-focus-visible/lock:text-[#09090B]" />
-                      <span>11 more live threads · Unlock Pro ($29/mo)</span>
-                    </a>
-                  ) : (
+              {status === "loaded" && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                    <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+                      <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                    </span>
+                    <span>Live Scan</span>
+                  </span>
+                  {onRescan && (
                     <button
                       type="button"
-                      onClick={onFocusCommandBar}
-                      className="group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                      onClick={onRescan}
+                      className="cursor-pointer rounded-full border border-white/[0.10] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-300 transition-colors hover:border-emerald-500/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                     >
-                      <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400 transition-colors duration-300 group-hover/reply:text-[#04120C] group-focus-visible/reply:text-[#04120C]" />
-                      <span>Draft Reply</span>
+                      Rescan
                     </button>
                   )}
-                </div>
-              </article>
-            ))}
+                </>
+              )}
+
+              {status === "error" && (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-amber-300">
+                  Error
+                </span>
+              )}
+            </div>
           </div>
+
+          {status === "idle" && (
+            <div className="divide-y divide-white/[0.06] pb-3">
+              {PREVIEW_LEADS.map((lead) => (
+                <article
+                  key={lead.id}
+                  className={`relative flex flex-col gap-2.5 px-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5 ${
+                    lead.isRedacted
+                      ? "pt-3.5 pb-6 sm:pb-7"
+                      : "py-3.5 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
+                        {lead.renderIcon()}
+                      </span>
+                      <span className="font-mono text-[11.5px] text-zinc-400">
+                        {lead.sourceLabel}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                          lead.isRedacted
+                            ? "border-amber-500/25 bg-amber-500/[0.10] text-amber-300"
+                            : "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300"
+                        }`}
+                      >
+                        {lead.score}
+                      </span>
+                      <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                        {lead.intentTag}
+                      </span>
+                    </div>
+
+                    {lead.isRedacted ? (
+                      <p
+                        aria-hidden="true"
+                        className="pointer-events-none select-none text-[13.5px] leading-[1.52] text-zinc-500 blur-[5px] sm:text-[14px]"
+                      >
+                        {lead.excerpt}
+                      </p>
+                    ) : (
+                      <p className="text-[13.5px] leading-[1.52] text-zinc-200 sm:text-[14px]">
+                        {lead.excerpt}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="relative z-30 flex shrink-0 items-center">
+                    {lead.isRedacted ? (
+                      <a
+                        href="#pricing"
+                        className="group/lock fl-sweep [--sweep-bg:#F59E0B] inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/[0.10] px-3 py-1 text-[11.5px] font-medium text-amber-300 transition-[transform,border-color,color] duration-300 hover:-translate-y-[1px] hover:border-amber-400 hover:text-[#09090B] focus-visible:border-amber-400 focus-visible:text-[#09090B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
+                      >
+                        <LockIcon className="h-3.5 w-3.5 shrink-0 transition-colors duration-300 group-hover/lock:text-[#09090B] group-focus-visible/lock:text-[#09090B]" />
+                        <span>11 more live threads · Unlock Pro ($29/mo)</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onFocusCommandBar}
+                        className="group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                      >
+                        <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400 transition-colors duration-300 group-hover/reply:text-[#04120C] group-focus-visible/reply:text-[#04120C]" />
+                        <span>Draft Reply</span>
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {status === "scanning" && (
+            <div>
+              <div className="flex flex-col gap-3 border-b border-white/[0.06] bg-[#0B0B0E] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {SCAN_TELEMETRY_STEPS.map((label, idx) => {
+                    const isDone = idx < activeStepIndex;
+                    const isCurrent = idx === activeStepIndex;
+                    return (
+                      <div
+                        key={label}
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                          isCurrent
+                            ? "text-emerald-300"
+                            : isDone
+                              ? "text-zinc-300"
+                              : "text-zinc-500"
+                        }`}
+                      >
+                        {isDone ? (
+                          <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                        ) : isCurrent ? (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-zinc-700"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <span className="shrink-0 font-mono text-xs tabular-nums text-emerald-300">
+                  {(elapsedMs / 1000).toFixed(1).padStart(4, "0")}s
+                </span>
+              </div>
+
+              <div className="divide-y divide-white/[0.06]">
+                {[0, 1, 2].map((row) => (
+                  <div
+                    key={row}
+                    className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  >
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="h-6 w-6 animate-pulse rounded-md bg-white/[0.05]" />
+                        <span className="h-3.5 w-28 animate-pulse rounded bg-white/[0.05]" />
+                        <span className="h-4 w-10 animate-pulse rounded-full bg-white/[0.05]" />
+                        <span className="h-4 w-24 animate-pulse rounded-full bg-white/[0.04]" />
+                      </div>
+                      <span className="block h-4 w-11/12 animate-pulse rounded bg-white/[0.04]" />
+                      <span className="block h-3.5 w-7/12 animate-pulse rounded bg-white/[0.03]" />
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="h-8 w-24 animate-pulse rounded-lg bg-white/[0.04]" />
+                      <span className="h-8 w-24 animate-pulse rounded-lg bg-white/[0.04]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {status === "error" && (
+            <div className="px-4 py-10 text-center sm:px-6">
+              <p className="text-sm font-medium text-white">
+                {errorMessage ?? "Unable to complete the live scan right now."}
+              </p>
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Try another product domain or launch an instant scan below.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                {onRescan && (
+                  <button
+                    type="button"
+                    onClick={onRescan}
+                    className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full bg-[#10B981] px-4 py-2 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
+                  >
+                    <span>Retry Scan</span>
+                  </button>
+                )}
+                {onQuickPreset && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onQuickPreset("https://linear.app")}
+                      className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                    >
+                      <span>Scan Linear</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onQuickPreset("https://cal.com")}
+                      className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                    >
+                      <span>Scan Cal.com</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {status === "loaded" && scanData && (
+            <div>
+              <div className="flex flex-col gap-3.5 border-b border-white/[0.06] bg-[#0B0B0E] px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-white">
+                      {scanData.profile.productName}
+                    </span>
+                    <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                      {scanData.profile.category}
+                    </span>
+                    {scanData.profile.competitors.length > 0 && (
+                      <span className="text-[11px] text-zinc-500">
+                        Tracking:{" "}
+                        <span className="text-zinc-300">
+                          {scanData.profile.competitors.join(", ")}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-[1.5] text-zinc-400">
+                    {scanData.profile.oneLiner}
+                  </p>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Filter leads by platform"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {PLATFORM_FILTERS.map((filter) => {
+                    const count =
+                      filter.id === "all"
+                        ? scanData.stats.totalFound
+                        : scanData.stats.byPlatform[filter.id];
+                    const isActive = platformFilter === filter.id;
+
+                    return (
+                      <button
+                        key={filter.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() =>
+                          setFilterSelection({
+                            scanId: currentScanId,
+                            filter: filter.id,
+                          })
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                          isActive
+                            ? "border-emerald-500/45 bg-emerald-500/[0.12] text-emerald-200"
+                            : count > 0
+                              ? "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                              : "border-white/[0.06] bg-transparent text-zinc-600 hover:text-zinc-400"
+                        }`}
+                      >
+                        <span>{filter.label}</span>
+                        <span
+                          className={`font-mono text-[10.5px] ${
+                            isActive
+                              ? "text-emerald-300"
+                              : count > 0
+                                ? "text-zinc-400"
+                                : "text-zinc-600"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {scanData.stats.totalFound === 0 ? (
+                <div className="px-4 py-10 text-center sm:px-6">
+                  <p className="text-sm font-medium text-white">
+                    No recent high-intent threads matched {scanData.profile.productName}.
+                  </p>
+                  <p className="mt-1.5 text-xs text-zinc-400">
+                    {scanData.sourcesUsed.serper
+                      ? "Try scanning a broader product domain or test one of our instant presets."
+                      : "HN Algolia returned no matches for this niche domain. Try Linear or Cal.com, or add SERPER_API_KEY to scan Reddit, X, and LinkedIn."}
+                  </p>
+                  {onQuickPreset && (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onQuickPreset("https://linear.app")}
+                        className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                      >
+                        <span>Scan Linear</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onQuickPreset("https://cal.com")}
+                        className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                      >
+                        <span>Scan Cal.com</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : filteredLeads.length === 0 ? (
+                <div className="px-4 py-8 text-center sm:px-6">
+                  <p className="text-xs text-zinc-400">
+                    No matches captured on this platform for the current scan.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilterSelection({
+                        scanId: currentScanId,
+                        filter: "all",
+                      })
+                    }
+                    className="mt-3 cursor-pointer rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-emerald-500/40 hover:text-white"
+                  >
+                    Show all platforms
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {unlockedLeads.map((lead) => {
+                    const isReplyQueued = selectedReplyLeadId === lead.id;
+                    return (
+                      <article
+                        key={lead.id}
+                        className="relative flex flex-col gap-3 px-4 py-4 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100 sm:flex-row sm:items-start sm:justify-between sm:gap-5 sm:px-5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
+                              {renderPlatformIcon(lead.platform)}
+                            </span>
+                            <span className="font-mono text-[11.5px] text-zinc-400">
+                              {formatLeadMeta(lead)}
+                            </span>
+                            <span
+                              className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${getScoreBadgeClasses(lead.score)}`}
+                            >
+                              {lead.score.toFixed(1)}
+                            </span>
+                            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                              {lead.intentType}
+                            </span>
+                          </div>
+
+                          <h3 className="text-[14px] font-medium leading-[1.45] text-white sm:text-[14.5px]">
+                            {lead.title}
+                          </h3>
+
+                          <p className="line-clamp-2 text-[13px] leading-[1.55] text-zinc-300">
+                            {lead.snippet}
+                          </p>
+
+                          <p className="text-xs leading-[1.5] text-zinc-400">
+                            <span className="font-medium text-zinc-500">
+                              Why they&apos;re buying:
+                            </span>{" "}
+                            {lead.matchReason}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
+                          <a
+                            href={lead.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                          >
+                            <span>Open Thread</span>
+                            <ExternalLinkIcon className="h-3.5 w-3.5" />
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={() => onSelectLeadForReply?.(lead)}
+                            className={`group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                              isReplyQueued
+                                ? "border-emerald-500/45 bg-emerald-500/[0.14] text-emerald-200"
+                                : "border-white/[0.10] bg-white/[0.03] text-zinc-200"
+                            }`}
+                          >
+                            <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400 transition-colors duration-300 group-hover/reply:text-[#04120C] group-focus-visible/reply:text-[#04120C]" />
+                            <span>
+                              {isReplyQueued ? "Selected" : "Draft Reply"}
+                            </span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  {redactedLeads.map((lead) => (
+                    <article
+                      key={lead.id}
+                      className="flex flex-col gap-2.5 bg-[#0C0C0F] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
+                            {renderPlatformIcon(lead.platform)}
+                          </span>
+                          <span className="font-mono text-[11.5px] text-zinc-400">
+                            {formatLeadMeta(lead)}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${getScoreBadgeClasses(lead.score)}`}
+                          >
+                            {lead.score.toFixed(1)}
+                          </span>
+                          <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                            {lead.intentType}
+                          </span>
+                        </div>
+
+                        <div
+                          aria-hidden="true"
+                          className="space-y-1.5"
+                        >
+                          <div className="h-3.5 w-4/5 rounded bg-white/[0.06]" />
+                          <div className="h-3 w-3/5 rounded bg-white/[0.04]" />
+                        </div>
+
+                        <p className="text-xs text-zinc-500">
+                          {lead.redactedTitleHint}
+                        </p>
+                      </div>
+
+                      <div className="shrink-0">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-3 py-1 text-[11.5px] font-medium text-amber-300">
+                          <LockIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span>Locked</span>
+                        </span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              {scanData.stats.lockedCount > 0 && (
+                <div className="border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-6 sm:px-6">
+                  <div className="flex flex-col gap-4 rounded-2xl border border-amber-500/25 bg-[#111114] p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1.5">
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.10] px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                        <LockIcon className="h-3 w-3" />
+                        <span>Pro Radar Access</span>
+                      </div>
+                      <h3 className="text-base font-semibold text-white">
+                        {scanData.stats.lockedCount} more high-intent buyers found for{" "}
+                        {scanData.profile.productName}
+                      </h3>
+                      <p className="max-w-[540px] text-xs leading-[1.55] text-zinc-400">
+                        Unlock every live thread URL, unlimited multi-platform scans,
+                        and rule-safe Reply Studio drafts.
+                      </p>
+                      {upgradeBannerVisible && (
+                        <p className="font-mono text-[11px] text-amber-300">
+                          Instant Pro checkout unlocks all live thread URLs and Reply Studio.
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onOpenUpgrade}
+                      className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#10B981] px-5 py-2.5 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-[transform,color] duration-300 hover:-translate-y-[1px] hover:text-[#04120C]"
+                    >
+                      <span>
+                        Unlock All {scanData.stats.totalFound} Leads — $29/mo
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(!scanData.sourcesUsed.serper || selectedReplyLeadId) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#09090C] px-4 py-2.5 sm:px-5">
+                  {!scanData.sourcesUsed.serper ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                      HN Live · Add SERPER_API_KEY for Reddit, X &amp; LinkedIn
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10.5px] text-zinc-500">
+                      Multi-platform live radar · {scanData.sourcesUsed.llm}
+                    </span>
+                  )}
+
+                  {selectedReplyLeadId && (
+                    <span className="font-mono text-[10.5px] text-emerald-300">
+                      Lead queued for Reply Studio
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-16 bg-gradient-to-t from-[#09090B] via-[#09090B]/65 to-transparent"
-        />
+        {isIdle && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-16 bg-gradient-to-t from-[#09090B] via-[#09090B]/65 to-transparent"
+          />
+        )}
       </div>
     </section>
   );

@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { applyServerPaywall } from "./redact.ts";
+import {
+  isBlockedSsrfHost,
+  isPrivateOrReservedIp,
+  validateTargetUrl,
+} from "./scrape.ts";
+import type { ScoredLead } from "./types.ts";
+
+function makeScoredLead(index: number): ScoredLead {
+  const platforms = ["reddit", "hn", "x", "linkedin"] as const;
+  const intents = [
+    "Tool Request",
+    "Competitor Switch",
+    "Pain Point",
+  ] as const;
+  const platform = platforms[index % platforms.length];
+  const intentType = intents[index % intents.length];
+
+  return {
+    id: `lead-${index}`,
+    platform,
+    community: platform === "reddit" ? "r/SaaS" : "Ask HN",
+    author: `founder${index}`,
+    title: `Secret Thread Title ${index} Looking for Jira alternative`,
+    snippet: `Secret snippet body ${index} discussing pricing and migration.`,
+    url: `https://example-forum.com/thread/${index}`,
+    postedAt: `${index + 1}h ago`,
+    postedTimestamp: 1_700_000_000 - index * 3600,
+    score: Number((9.8 - index * 0.2).toFixed(1)),
+    intentType,
+    matchReason: `Secret match reason ${index} tying thread to Linear.`,
+  };
+}
+
+test("SSRF guard rejects loopback, metadata, localhost, and private hosts", () => {
+  const blockedUrls = [
+    "http://127.0.0.1",
+    "http://127.0.0.1:8080/admin",
+    "http://169.254.169.254",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://localhost:3000",
+    "http://localhost",
+    "http://10.0.0.1",
+    "http://172.16.0.1",
+    "http://192.168.1.1",
+    "http://0.0.0.0",
+    "http://[::1]:3000",
+    "http://[fe80::1]",
+    "http://service.local",
+    "http://metadata.internal",
+    "ftp://linear.app",
+    "https://user:pass@linear.app",
+  ];
+
+  for (const url of blockedUrls) {
+    const result = validateTargetUrl(url);
+    assert.equal(result.ok, false, `Expected ${url} to be rejected`);
+  }
+
+  assert.equal(isBlockedSsrfHost("127.0.0.1"), true);
+  assert.equal(isBlockedSsrfHost("169.254.169.254"), true);
+  assert.equal(isBlockedSsrfHost("localhost"), true);
+  assert.equal(isPrivateOrReservedIp("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateOrReservedIp("::ffff:7f00:1"), true);
+  assert.equal(isPrivateOrReservedIp("8.8.8.8"), false);
+
+  const valid = validateTargetUrl("linear.app");
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.url, "https://linear.app");
+    assert.equal(valid.host, "linear.app");
+  }
+});
+
+test("applyServerPaywall strips sensitive fields on Free plan for indices >= 3", () => {
+  const leads = Array.from({ length: 6 }, (_, i) => makeScoredLead(i));
+  const redacted = applyServerPaywall(leads, false, 3);
+
+  assert.equal(redacted.length, 6);
+
+  for (let i = 0; i < 3; i += 1) {
+    const item = redacted[i];
+    assert.equal(item.locked, false);
+    assert.equal(item.url, leads[i].url);
+    assert.equal(item.title, leads[i].title);
+    assert.equal(item.snippet, leads[i].snippet);
+    assert.equal(item.author, leads[i].author);
+    assert.equal(item.matchReason, leads[i].matchReason);
+  }
+
+  for (let i = 3; i < 6; i += 1) {
+    const item = redacted[i];
+    assert.equal(item.locked, true);
+    assert.equal(item.url, null);
+    assert.equal(item.title, null);
+    assert.equal(item.snippet, null);
+    assert.equal(item.author, null);
+    assert.equal(item.matchReason, null);
+    if (item.locked) {
+      assert.ok(item.redactedTitleHint.includes(item.intentType));
+      assert.equal(item.redactedTitleHint.includes("Secret Thread Title"), false);
+      assert.equal(item.redactedTitleHint.includes("Secret snippet body"), false);
+    }
+  }
+});
+
+test("applyServerPaywall returns all leads unlocked for Pro users", () => {
+  const leads = Array.from({ length: 6 }, (_, i) => makeScoredLead(i));
+  const unlocked = applyServerPaywall(leads, true, 3);
+
+  assert.equal(unlocked.length, 6);
+  for (let i = 0; i < 6; i += 1) {
+    const item = unlocked[i];
+    assert.equal(item.locked, false);
+    assert.equal(item.url, leads[i].url);
+    assert.equal(item.title, leads[i].title);
+    assert.equal(item.snippet, leads[i].snippet);
+    assert.equal(item.author, leads[i].author);
+    assert.equal(item.matchReason, leads[i].matchReason);
+  }
+});

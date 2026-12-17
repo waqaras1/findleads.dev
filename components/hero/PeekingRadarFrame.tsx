@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  BookmarkIcon,
   CheckIcon,
   ExternalLinkIcon,
   HackerNewsIcon,
@@ -147,10 +148,16 @@ interface PeekingRadarFrameProps {
   errorMessage: string | null;
   selectedReplyLeadId: string | null;
   upgradeBannerVisible: boolean;
+  isPro?: boolean;
+  savedUrls?: Set<string>;
+  savingLeadId?: string | null;
+  pipelineCount?: number;
   onFocusCommandBar?: () => void;
   onRescan?: () => void;
   onQuickPreset?: (url: string) => void;
   onSelectLeadForReply?: (lead: UnlockedPublicLead) => void;
+  onSaveLead?: (lead: UnlockedPublicLead) => void;
+  onOpenPipeline?: () => void;
   onOpenUpgrade?: () => void;
 }
 
@@ -162,10 +169,16 @@ export function PeekingRadarFrame({
   errorMessage,
   selectedReplyLeadId,
   upgradeBannerVisible,
+  isPro = false,
+  savedUrls,
+  savingLeadId = null,
+  pipelineCount = 0,
   onFocusCommandBar,
   onRescan,
   onQuickPreset,
   onSelectLeadForReply,
+  onSaveLead,
+  onOpenPipeline,
   onOpenUpgrade,
 }: PeekingRadarFrameProps) {
   const [filterSelection, setFilterSelection] = useState<{
@@ -304,6 +317,15 @@ export function PeekingRadarFrame({
                     </span>
                     <span>Live Scan</span>
                   </span>
+                  {isPro && onOpenPipeline && (
+                    <button
+                      type="button"
+                      onClick={onOpenPipeline}
+                      className="cursor-pointer rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-200 transition-colors hover:border-emerald-400/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                    >
+                      Pipeline ({pipelineCount})
+                    </button>
+                  )}
                   {onRescan && (
                     <button
                       type="button"
@@ -634,6 +656,8 @@ export function PeekingRadarFrame({
                 <div className="divide-y divide-white/[0.06]">
                   {unlockedLeads.map((lead) => {
                     const isReplyQueued = selectedReplyLeadId === lead.id;
+                    const isSaved = Boolean(savedUrls?.has(lead.url));
+                    const isSaving = savingLeadId === lead.id;
                     return (
                       <article
                         key={lead.id}
@@ -674,6 +698,27 @@ export function PeekingRadarFrame({
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() =>
+                              isPro ? onSaveLead?.(lead) : onOpenUpgrade?.()
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 ${
+                              isSaved
+                                ? "border-emerald-500/40 bg-emerald-500/[0.12] text-emerald-200"
+                                : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            <BookmarkIcon
+                              filled={isSaved}
+                              className="h-3.5 w-3.5"
+                            />
+                            <span>
+                              {isSaving ? "Saving..." : isSaved ? "Saved" : "Save"}
+                            </span>
+                          </button>
+
                           <a
                             href={lead.url}
                             target="_blank"

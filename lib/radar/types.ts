@@ -7,6 +7,25 @@ export type IntentType =
 
 export type ReplyTone = "helpful_peer" | "founder_story" | "soft_mention";
 
+export type PipelineStatus = "new" | "replied" | "won";
+
+export interface SavedLead {
+  id: string;
+  scanId: string | null;
+  leadId: string;
+  platform: Platform;
+  community: string;
+  title: string;
+  snippet: string | null;
+  url: string;
+  score: number;
+  intentType: IntentType;
+  status: PipelineStatus;
+  lastReplyDraft: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ReplySafetyCheck {
   id: "no_cliches" | "link_safe" | "length_fit" | "value_first";
   label: string;

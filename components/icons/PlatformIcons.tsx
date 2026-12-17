@@ -408,3 +408,66 @@ export function AlertCircleIcon({ className, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function BookmarkIcon({
+  filled = false,
+  className,
+  ...props
+}: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M6.5 4.25h11A1.25 1.25 0 0 1 18.75 5.5v14.75L12 16.25l-6.75 4V5.5A1.25 1.25 0 0 1 6.5 4.25Z" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M4.5 7h15" />
+      <path d="M9.5 4.25h5" />
+      <path d="M7.25 7v11.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5V7" />
+      <path d="M10.25 11v5" />
+      <path d="M13.75 11v5" />
+    </svg>
+  );
+}
+
+export function BellIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M17.5 15.25H6.5l1.35-1.85a4.5 4.5 0 0 0 .9-2.7V9.5a3.25 3.25 0 1 1 6.5 0v1.2a4.5 4.5 0 0 0 .9 2.7l1.35 1.85Z" />
+      <path d="M10 18.25a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}

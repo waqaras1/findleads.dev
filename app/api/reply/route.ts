@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { getCachedScanById } from "@/lib/radar/cache";
+import { getCurrentUserContext } from "@/lib/auth/plan";
 import {
   generateRuleSafeReply,
   type ReplyLeadContext,
 } from "@/lib/radar/reply-generator";
+import { loadCompletedScan } from "@/lib/radar/store";
 import type {
   IntentType,
   Platform,
@@ -63,11 +64,6 @@ function incrementIpUsedCount(ip: string, nextCount: number) {
     if (oldest) map.delete(oldest);
   }
   map.set(ip, nextCount);
-}
-
-async function resolveUserPlan(_request: Request): Promise<boolean> {
-  void _request;
-  return false;
 }
 
 function isValidPlatform(value: unknown): value is Platform {
@@ -210,7 +206,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const isPro = await resolveUserPlan(request);
+    const { isPro } = await getCurrentUserContext();
     const ip = getClientIp(request);
     const cookieCount = parseFreeReplyCookie(request.headers.get("cookie"));
     const usedCount = isPro ? 0 : Math.max(cookieCount, getIpUsedCount(ip));
@@ -220,7 +216,7 @@ export async function POST(request: Request) {
     let resolvedProfile: ReplyProfileSummary | null = null;
 
     if (typeof body.scanId === "string" && body.scanId.trim()) {
-      const cached = getCachedScanById(body.scanId.trim());
+      const cached = await loadCompletedScan(body.scanId.trim());
       if (cached) {
         const index = cached.scoredLeads.findIndex((item) => item.id === leadId);
         if (index === -1) {

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AlertCircleIcon,
+  BookmarkIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
@@ -53,9 +54,12 @@ interface ReplyStudioDrawerProps {
   errorMessage: string | null;
   isPro: boolean;
   freeRepliesRemaining: number | null;
+  isSavedPipeline?: boolean;
+  isSavingPipeline?: boolean;
   onSelectTone: (tone: ReplyTone) => void;
   onRegenerate: () => void;
   onRetry: () => void;
+  onSaveAndMarkReplied?: (replyText: string) => void;
   onClose: () => void;
   onOpenUpgrade: () => void;
 }
@@ -72,9 +76,12 @@ export function ReplyStudioDrawer({
   errorMessage,
   isPro,
   freeRepliesRemaining,
+  isSavedPipeline = false,
+  isSavingPipeline = false,
   onSelectTone,
   onRegenerate,
   onRetry,
+  onSaveAndMarkReplied,
   onClose,
   onOpenUpgrade,
 }: ReplyStudioDrawerProps) {
@@ -82,6 +89,7 @@ export function ReplyStudioDrawer({
   const [lockedTonePreview, setLockedTonePreview] =
     useState<ReplyTone | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [hasCopiedLeadId, setHasCopiedLeadId] = useState<string | null>(null);
 
   const handleClose = () => {
     setLockedTonePreview(null);
@@ -163,6 +171,7 @@ export function ReplyStudioDrawer({
       }
     }
     setCopiedKey(draftStateKey);
+    setHasCopiedLeadId(lead.id);
     window.setTimeout(() => {
       setCopiedKey((prev) => (prev === draftStateKey ? null : prev));
     }, 2200);
@@ -493,6 +502,41 @@ export function ReplyStudioDrawer({
             </div>
           )}
         </div>
+
+        {mode === "live" &&
+          hasCopiedLeadId === lead.id &&
+          !quotaBlocked &&
+          onSaveAndMarkReplied && (
+            <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] bg-[#111114] px-4 py-2.5 sm:px-5">
+              <span className="text-xs text-zinc-300">
+                {isSavedPipeline
+                  ? "Lead saved in your pipeline."
+                  : "Track this conversation in your pipeline?"}
+              </span>
+              <button
+                type="button"
+                disabled={isSavingPipeline}
+                onClick={() =>
+                  isPro
+                    ? onSaveAndMarkReplied(composerText)
+                    : onOpenUpgrade()
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/[0.10] px-3 py-1 text-[11.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-500/[0.18] disabled:opacity-60"
+              >
+                <BookmarkIcon
+                  filled={isSavedPipeline}
+                  className="h-3 w-3"
+                />
+                <span>
+                  {isSavingPipeline
+                    ? "Saving..."
+                    : isSavedPipeline
+                      ? "Saved & Replied"
+                      : "Save & Mark Replied"}
+                </span>
+              </button>
+            </div>
+          )}
 
         <footer className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.07] bg-[#0B0B0E] px-4 py-3.5 sm:px-5">
           <button

@@ -1,16 +1,13 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import {
-  type CachedScanRecord,
-  getCachedScanByHost,
-  setCachedScan,
-} from "@/lib/radar/cache";
+import { getCurrentUserContext } from "@/lib/auth/plan";
+import { getCachedScanByHost } from "@/lib/radar/cache";
 import { fetchAllPlatforms } from "@/lib/radar/fetchers";
 import { extractProductProfile } from "@/lib/radar/profiler";
-import { applyServerPaywall } from "@/lib/radar/redact";
+import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
-import type { Platform, ScanResponse } from "@/lib/radar/types";
+import { saveCompletedScan } from "@/lib/radar/store";
 
 export const dynamic = "force-dynamic";
 
@@ -74,52 +71,6 @@ function checkAndRecordRateLimit(ip: string): {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-async function resolveUserPlan(_request: Request): Promise<boolean> {
-  void _request;
-  return false;
-}
-
-function buildScanResponse(
-  record: CachedScanRecord,
-  isPro: boolean
-): ScanResponse {
-  const publicLeads = applyServerPaywall(record.scoredLeads, isPro, 3);
-  const byPlatform: Record<Platform, number> = {
-    reddit: 0,
-    x: 0,
-    linkedin: 0,
-    hn: 0,
-  };
-
-  let unlockedCount = 0;
-  let lockedCount = 0;
-
-  for (const lead of publicLeads) {
-    byPlatform[lead.platform] += 1;
-    if (lead.locked) {
-      lockedCount += 1;
-    } else {
-      unlockedCount += 1;
-    }
-  }
-
-  return {
-    scanId: record.scanId,
-    scannedAt: record.scannedAt,
-    durationMs: record.durationMs,
-    isPro,
-    profile: record.profile,
-    sourcesUsed: record.sourcesUsed,
-    stats: {
-      totalFound: publicLeads.length,
-      unlockedCount,
-      lockedCount,
-      byPlatform,
-    },
-    leads: publicLeads,
-  };
-}
-
 export async function POST(request: Request) {
   let body: { url?: unknown; bypassCache?: unknown };
   try {
@@ -167,7 +118,8 @@ export async function POST(request: Request) {
   const bypassCache = body.bypassCache === true;
 
   try {
-    const isPro = await resolveUserPlan(request);
+    const userCtx = await getCurrentUserContext();
+    const isPro = userCtx.isPro;
 
     if (!bypassCache) {
       const cached = getCachedScanByHost(validated.host);
@@ -189,26 +141,29 @@ export async function POST(request: Request) {
       profile
     );
 
-    const record = setCachedScan({
-      scanId: crypto.randomUUID(),
-      scannedAt: new Date().toISOString(),
-      durationMs: Math.max(1, Date.now() - startedAt),
-      profile: {
-        url: profile.url,
-        host: profile.host,
-        productName: profile.productName,
-        oneLiner: profile.oneLiner,
-        category: profile.category,
-        competitors: profile.competitors,
-        painKeywords: profile.painKeywords,
+    const record = await saveCompletedScan(
+      {
+        scanId: crypto.randomUUID(),
+        scannedAt: new Date().toISOString(),
+        durationMs: Math.max(1, Date.now() - startedAt),
+        profile: {
+          url: profile.url,
+          host: profile.host,
+          productName: profile.productName,
+          oneLiner: profile.oneLiner,
+          category: profile.category,
+          competitors: profile.competitors,
+          painKeywords: profile.painKeywords,
+        },
+        sourcesUsed: {
+          serper: fetchSources.serper,
+          hnAlgolia: fetchSources.hnAlgolia,
+          llm: scorerLlm ?? profilerLlm,
+        },
+        scoredLeads,
       },
-      sourcesUsed: {
-        serper: fetchSources.serper,
-        hnAlgolia: fetchSources.hnAlgolia,
-        llm: scorerLlm ?? profilerLlm,
-      },
-      scoredLeads,
-    });
+      userCtx.user?.id
+    );
 
     return NextResponse.json(buildScanResponse(record, isPro), {
       status: 200,

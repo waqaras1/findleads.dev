@@ -133,8 +133,7 @@ body {
   pointer-events: none;
 }
 
-.fl-sweep:not(:disabled):hover::before,
-.fl-sweep:not(:disabled):focus-visible::before {
+.fl-sweep:not(:disabled):hover::before {
   transform: translate3d(0, 0, 0);
 }
 
@@ -166,8 +165,7 @@ body {
     transition: opacity 0.01ms linear !important;
   }
 
-  .fl-sweep:not(:disabled):hover::before,
-  .fl-sweep:not(:disabled):focus-visible::before {
+  .fl-sweep:not(:disabled):hover::before {
     opacity: 1;
   }
 

@@ -138,7 +138,7 @@ export function normalizeProductUrl(rawInput: string): {
 interface HeroSectionProps {
   urlInput: string;
   onUrlInputChange: (value: string) => void;
-  onStartScan: (parsed: ParsedProductUrl) => void;
+  onStartScan: (parsed: ParsedProductUrl, trigger: "form" | "preset") => void;
   inputRef?: RefObject<HTMLInputElement | null>;
 }
 
@@ -185,7 +185,7 @@ export function HeroSection({
     }
 
     setValidationError(null);
-    onStartScan(result.data);
+    onStartScan(result.data, "form");
   };
 
   const handlePresetClick = (domain: string, url: string) => {
@@ -193,7 +193,7 @@ export function HeroSection({
     onUrlInputChange(domain);
     const parsed = normalizeProductUrl(url);
     if (parsed.ok) {
-      onStartScan(parsed.data);
+      onStartScan(parsed.data, "preset");
     }
   };
 

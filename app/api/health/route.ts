@@ -1,0 +1,32 @@
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return NextResponse.json(
+    {
+      ok: true,
+      timestamp: new Date().toISOString(),
+      services: {
+        serper: Boolean(process.env.SERPER_API_KEY),
+        llm: Boolean(
+          process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY
+        ),
+        supabasePublic: Boolean(
+          process.env.NEXT_PUBLIC_SUPABASE_URL &&
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+        ),
+        supabaseServiceRole: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+        stripeCheckout: Boolean(process.env.STRIPE_SECRET_KEY),
+        stripeWebhook: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
+        posthog: Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY),
+      },
+    },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    }
+  );
+}

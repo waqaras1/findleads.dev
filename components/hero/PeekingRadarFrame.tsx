@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { trackEvent } from "@/lib/analytics/posthog";
 import {
   BookmarkIcon,
   CheckIcon,
@@ -186,6 +187,8 @@ export function PeekingRadarFrame({
     filter: "all" | Platform;
   }>({ scanId: null, filter: "all" });
   const [nowMs, setNowMs] = useState(0);
+  const paywallCardRef = useRef<HTMLDivElement | null>(null);
+  const trackedPaywallScansRef = useRef<Set<string>>(new Set());
 
   const currentScanId = scanData?.scanId ?? null;
   const platformFilter =
@@ -200,6 +203,44 @@ export function PeekingRadarFrame({
 
     return () => clearInterval(timer);
   }, [status, scanStartedAt]);
+
+  useEffect(() => {
+    if (
+      status !== "loaded" ||
+      isPro ||
+      !scanData ||
+      scanData.stats.lockedCount <= 0
+    ) {
+      return;
+    }
+    if (trackedPaywallScansRef.current.has(scanData.scanId)) {
+      return;
+    }
+    const target = paywallCardRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          if (!trackedPaywallScansRef.current.has(scanData.scanId)) {
+            trackedPaywallScansRef.current.add(scanData.scanId);
+            trackEvent("paywall_viewed", {
+              scanId: scanData.scanId,
+              lockedCount: scanData.stats.lockedCount,
+              surface: "feed",
+            });
+          }
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.25 }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [status, isPro, scanData]);
 
   const elapsedMs =
     status === "scanning" && scanStartedAt && nowMs >= scanStartedAt
@@ -796,7 +837,10 @@ export function PeekingRadarFrame({
               )}
 
               {scanData.stats.lockedCount > 0 && (
-                <div className="border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-6 sm:px-6">
+                <div
+                  ref={paywallCardRef}
+                  className="border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-6 sm:px-6"
+                >
                   <div className="flex flex-col gap-4 rounded-2xl border border-amber-500/25 bg-[#111114] p-5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="space-y-1.5">
                       <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.10] px-2.5 py-0.5 text-[11px] font-medium text-amber-300">

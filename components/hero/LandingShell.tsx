@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthUpgradeModal } from "@/components/auth/AuthUpgradeModal";
+import { Footer } from "@/components/hero/Footer";
 import { HeroRadarArt } from "@/components/hero/HeroRadarArt";
 import {
   HeroSection,
@@ -14,8 +15,14 @@ import {
   type RadarStatus,
 } from "@/components/hero/PeekingRadarFrame";
 import { PricingSection } from "@/components/hero/PricingSection";
+import { ReplyStudioSection } from "@/components/hero/ReplyStudioSection";
 import { PipelineDrawer } from "@/components/radar/PipelineDrawer";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
+import {
+  identifyUser,
+  resetAnalyticsUser,
+  trackEvent,
+} from "@/lib/analytics/posthog";
 import type { AlertFrequency } from "@/lib/auth/plan";
 import { evaluateReplySafety } from "@/lib/radar/reply-safety";
 import type {
@@ -37,6 +44,24 @@ const SAMPLE_PROFILE: ReplyProfileSummary = {
     "Open-source scheduling infrastructure with team round-robin and custom workflows.",
   category: "Scheduling Infrastructure",
   competitors: ["Calendly", "SavvyCal", "Chili Piper"],
+};
+
+const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
+  id: "sample-reddit-saas",
+  platform: "reddit",
+  community: "r/SaaS",
+  postedAt: "22m ago",
+  score: 9.6,
+  intentType: "Competitor Switch",
+  locked: false,
+  author: null,
+  title:
+    "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat",
+  snippet:
+    "Our 8-person sales team is outgrowing basic scheduling links and needs CRM routing without enterprise tier pricing.",
+  url: "",
+  matchReason:
+    "Direct competitor switch query matching Cal.com round-robin routing.",
 };
 
 const SAMPLE_REPLY_TEXTS: Record<string, string[]> = {
@@ -192,6 +217,10 @@ export function LandingShell() {
       setAlertFrequency(me.alertFrequency);
       setAlertPlatforms(me.alertPlatforms);
 
+      if (me.user) {
+        identifyUser(me.user.id, { plan: me.plan });
+      }
+
       if (me.isPro) {
         setFreeRepliesRemaining(null);
         setQuotaBlocked(false);
@@ -222,6 +251,7 @@ export function LandingShell() {
             { cache: "no-store" }
           );
           if (verifyRes.ok && active) {
+            trackEvent("upgraded", { scanId: scanIdParam ?? null });
             setStatusToast(
               "Pro unlocked — all live buyer threads and Reply Studio tones are now active."
             );
@@ -258,11 +288,16 @@ export function LandingShell() {
 
   const runLiveScan = async (
     parsed: ParsedProductUrl,
-    options?: { bypassCache?: boolean }
+    options?: { bypassCache?: boolean; trigger?: "form" | "preset" | "rescan" }
   ) => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
+
+    trackEvent("scan_started", {
+      host: parsed.host,
+      trigger: options?.trigger ?? "form",
+    });
 
     setActiveScan(parsed);
     setScanStartedAt(Date.now());
@@ -311,6 +346,16 @@ export function LandingShell() {
       setScanData(payload);
       setScanStatus("loaded");
       setIsPro(payload.isPro);
+
+      trackEvent("leads_loaded", {
+        scanId: payload.scanId,
+        host: payload.profile.host,
+        totalFound: payload.stats.totalFound,
+        unlockedCount: payload.stats.unlockedCount,
+        lockedCount: payload.stats.lockedCount,
+        durationMs: payload.durationMs,
+        isPro: payload.isPro,
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -376,6 +421,11 @@ export function LandingShell() {
         } else {
           setFreeRepliesRemaining(0);
         }
+        trackEvent("paywall_viewed", {
+          scanId: scanData?.scanId ?? null,
+          leadId: lead.id,
+          surface: "drawer_quota",
+        });
         setQuotaBlocked(true);
         setIsGeneratingDraft(false);
         return;
@@ -567,6 +617,7 @@ export function LandingShell() {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    resetAnalyticsUser();
     setUser(null);
     setIsPro(false);
     setSavedLeads([]);
@@ -589,20 +640,27 @@ export function LandingShell() {
     setAuthModalOpen(true);
   };
 
-  const handleStartScan = (parsed: ParsedProductUrl) => {
-    void runLiveScan(parsed);
+  const handleStartScan = (
+    parsed: ParsedProductUrl,
+    trigger: "form" | "preset" = "form"
+  ) => {
+    void runLiveScan(parsed, { trigger });
   };
 
   const handleRescan = () => {
     if (!activeScan) return;
-    void runLiveScan(activeScan, { bypassCache: true });
+    void runLiveScan(activeScan, { bypassCache: true, trigger: "rescan" });
   };
 
   const handleQuickPreset = (rawUrl: string) => {
     const parsed = normalizeProductUrl(rawUrl);
     if (!parsed.ok) return;
     setUrlInput(parsed.data.host);
-    void runLiveScan(parsed.data);
+    void runLiveScan(parsed.data, { trigger: "preset" });
+  };
+
+  const handlePreviewReplyStudio = () => {
+    handleOpenReplyStudio(SAMPLE_PREVIEW_LEAD);
   };
 
   const handleFocusCommandBar = () => {
@@ -666,16 +724,19 @@ export function LandingShell() {
           onOpenPipeline={() => setPipelineOpen(true)}
           onOpenUpgrade={handleOpenUpgrade}
         />
+        <ReplyStudioSection onPreviewReplyStudio={handlePreviewReplyStudio} />
         <PricingSection
           isPro={isPro}
           onFocusScanBar={handleFocusCommandBar}
           onUpgradeClick={handleOpenUpgrade}
         />
       </main>
+      <Footer onOpenAuth={handleOpenAuth} />
 
       <ReplyStudioDrawer
         open={drawerOpen}
         mode={drawerMode}
+        scanId={scanData?.scanId ?? null}
         lead={activeReplyLead}
         profile={currentProfile}
         activeTone={activeReplyTone}

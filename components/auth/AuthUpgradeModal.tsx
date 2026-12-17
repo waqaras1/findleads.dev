@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AuthCredentialsForm } from "@/components/auth/AuthCredentialsForm";
+import { trackEvent } from "@/lib/analytics/posthog";
 import {
   CheckIcon,
   FindLeadsMark,
@@ -87,6 +88,7 @@ export function AuthUpgradeModal({
         return;
       }
 
+      trackEvent("checkout_started", { scanId: activeScanId ?? null });
       window.location.assign(payload.url);
     } catch {
       setCheckoutError("Network error connecting to Stripe Checkout.");

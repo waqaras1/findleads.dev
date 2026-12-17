@@ -17,6 +17,7 @@ import {
   XCloseIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
+import { trackEvent } from "@/lib/analytics/posthog";
 import {
   evaluateReplySafety,
   TONE_OPTIONS,
@@ -45,6 +46,7 @@ function renderPlatformIcon(platform: Platform): ReactNode {
 interface ReplyStudioDrawerProps {
   open: boolean;
   mode: "live" | "sample";
+  scanId?: string | null;
   lead: UnlockedPublicLead | null;
   profile: ReplyProfileSummary | null;
   activeTone: ReplyTone;
@@ -67,6 +69,7 @@ interface ReplyStudioDrawerProps {
 export function ReplyStudioDrawer({
   open,
   mode,
+  scanId = null,
   lead,
   profile,
   activeTone,
@@ -146,6 +149,11 @@ export function ReplyStudioDrawer({
   const handleToneClick = (toneId: ReplyTone, proOnly: boolean) => {
     if (proOnly && !isPro) {
       setLockedTonePreview(toneId);
+      trackEvent("paywall_viewed", {
+        scanId,
+        tone: toneId,
+        surface: "drawer_tone",
+      });
       return;
     }
     setLockedTonePreview(null);
@@ -172,6 +180,12 @@ export function ReplyStudioDrawer({
     }
     setCopiedKey(draftStateKey);
     setHasCopiedLeadId(lead.id);
+    trackEvent("reply_copied", {
+      platform: lead.platform,
+      tone: activeTone,
+      isSample: mode === "sample",
+      safetyPassed: liveSafety.passed,
+    });
     window.setTimeout(() => {
       setCopiedKey((prev) => (prev === draftStateKey ? null : prev));
     }, 2200);

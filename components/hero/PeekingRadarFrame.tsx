@@ -26,6 +26,7 @@ interface PreviewLead {
   intentTag: string;
   excerpt: string;
   isRedacted?: boolean;
+  sampleLead?: UnlockedPublicLead;
   renderIcon: () => ReactNode;
 }
 
@@ -37,6 +38,23 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
     intentTag: "Competitor Switch",
     excerpt:
       '"Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat..."',
+    sampleLead: {
+      id: "sample-reddit-saas",
+      platform: "reddit",
+      community: "r/SaaS",
+      postedAt: "22m ago",
+      score: 9.6,
+      intentType: "Competitor Switch",
+      locked: false,
+      author: null,
+      title:
+        "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat",
+      snippet:
+        "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat across an 8-person AE team.",
+      url: "",
+      matchReason:
+        "Actively switching from Calendly due to per-seat round-robin pricing.",
+    },
     renderIcon: () => <RedditIcon className="h-3.5 w-3.5" />,
   },
   {
@@ -46,6 +64,23 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
     intentTag: "Tool Request",
     excerpt:
       '"Ask HN: What open-source scheduling tool are you actually running in production for sales demos?"',
+    sampleLead: {
+      id: "sample-hn-ask",
+      platform: "hn",
+      community: "Ask HN",
+      postedAt: "1h ago",
+      score: 9.2,
+      intentType: "Tool Request",
+      locked: false,
+      author: null,
+      title:
+        "Ask HN: What open-source scheduling tool are you actually running in production for sales demos?",
+      snippet:
+        "Ask HN: What open-source scheduling tool are you actually running in production for sales demos with multi-rep round-robin?",
+      url: "",
+      matchReason:
+        "Evaluating production-ready open-source scheduling for sales demos.",
+    },
     renderIcon: () => <HackerNewsIcon className="h-3.5 w-3.5" />,
   },
   {
@@ -348,7 +383,11 @@ export function PeekingRadarFrame({
                     ) : (
                       <button
                         type="button"
-                        onClick={onFocusCommandBar}
+                        onClick={() =>
+                          lead.sampleLead
+                            ? onSelectLeadForReply?.(lead.sampleLead)
+                            : onFocusCommandBar?.()
+                        }
                         className="group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                       >
                         <MessageSquareIcon className="h-3.5 w-3.5 text-zinc-400 transition-colors duration-300 group-hover/reply:text-[#04120C] group-focus-visible/reply:text-[#04120C]" />

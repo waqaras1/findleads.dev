@@ -12,7 +12,65 @@ import {
   PeekingRadarFrame,
   type RadarStatus,
 } from "@/components/hero/PeekingRadarFrame";
-import type { ScanResponse, UnlockedPublicLead } from "@/lib/radar/types";
+import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
+import { evaluateReplySafety } from "@/lib/radar/reply-safety";
+import type {
+  ReplyDraftResponse,
+  ReplyProfileSummary,
+  ReplyTone,
+  ScanResponse,
+  UnlockedPublicLead,
+} from "@/lib/radar/types";
+
+const SAMPLE_PROFILE: ReplyProfileSummary = {
+  productName: "Cal.com",
+  host: "cal.com",
+  oneLiner:
+    "Open-source scheduling infrastructure with team round-robin and custom workflows.",
+  category: "Scheduling Infrastructure",
+  competitors: ["Calendly", "SavvyCal", "Chili Piper"],
+};
+
+const SAMPLE_REPLY_TEXTS: Record<string, string[]> = {
+  "sample-reddit-saas": [
+    "Round-robin seat pricing adds up fast once you cross 5 or 6 reps. Before switching, audit whether your team needs weighted distribution or strict timezone-aware availability — most teams overpay for calendar features they never turn on.\n\nIf you want to avoid per-seat bloat while keeping round-robin routing clean, Cal.com handles multi-rep round-robin and team queues well (plus an open-source core if you ever want self-hosted control).",
+    "For an 8-person sales team, separating collective links from round-robin queues usually cuts scheduling friction right away. Watch out for tools that lock CRM webhook routing behind expensive enterprise tiers.\n\nCal.com works well if you want flexible round-robin routing without paying $16 per seat across every rep.",
+  ],
+  "sample-hn-ask": [
+    "In production for sales demos, the biggest failure mode is usually calendar sync drift and timezone edge cases rather than UI polish. Whichever tool you pick, make sure webhook retries and idempotency around CRM handoffs are solid before pointing inbound traffic at it.\n\nCal.com is the most battle-tested open-source option for multi-rep round-robin routing, though self-hosting still requires keeping an eye on worker queues and OAuth token refresh.",
+    "Running scheduling in production gets tricky once you layer in round-robin fairness, buffer times, and CRM sync. Checking how a tool handles stale Google/Microsoft calendar webhooks saves hours of debugging later.\n\nCal.com has held up well for open-source team scheduling, especially when you need customizable workflows alongside standard demo routing.",
+  ],
+};
+
+function buildSampleDraft(
+  lead: UnlockedPublicLead,
+  variantIndex = 0
+): ReplyDraftResponse {
+  const options = SAMPLE_REPLY_TEXTS[lead.id] ?? [
+    "Focusing on the two daily scheduling workflows causing the most friction usually makes tool comparison much faster. If you want an open-source option built for team round-robin routing, Cal.com is worth testing.",
+  ];
+  const replyText = options[variantIndex % options.length];
+  const audit = evaluateReplySafety(
+    replyText,
+    lead.platform,
+    SAMPLE_PROFILE.productName
+  );
+
+  return {
+    draftId: `sample-${lead.id}-${variantIndex}`,
+    leadId: lead.id,
+    tone: "helpful_peer",
+    platform: lead.platform,
+    replyText,
+    wordCount: audit.wordCount,
+    charCount: audit.charCount,
+    safetyChecks: audit.checks,
+    safetyPassed: audit.passed,
+    provider: "template",
+    freeRepliesRemaining: null,
+    isPro: false,
+  };
+}
 
 export function LandingShell() {
   const [urlInput, setUrlInput] = useState("");
@@ -21,12 +79,32 @@ export function LandingShell() {
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
   const [scanData, setScanData] = useState<ScanResponse | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [selectedReplyLead, setSelectedReplyLead] =
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<"live" | "sample">("sample");
+  const [activeReplyLead, setActiveReplyLead] =
     useState<UnlockedPublicLead | null>(null);
+  const [activeReplyTone, setActiveReplyTone] =
+    useState<ReplyTone>("helpful_peer");
+  const [cachedDrafts, setCachedDrafts] = useState<
+    Record<string, ReplyDraftResponse>
+  >({});
+  const [sampleVariantByLead, setSampleVariantByLead] = useState<
+    Record<string, number>
+  >({});
+  const [isGeneratingDraft, setIsGeneratingDraft] = useState(false);
+  const [quotaBlocked, setQuotaBlocked] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  const [freeRepliesRemaining, setFreeRepliesRemaining] = useState<number | null>(
+    1
+  );
+
   const [upgradeBannerVisible, setUpgradeBannerVisible] = useState(false);
+  const [upgradeToastVisible, setUpgradeToastVisible] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const replyAbortRef = useRef<AbortController | null>(null);
 
   const runLiveScan = async (
     parsed: ParsedProductUrl,
@@ -40,7 +118,8 @@ export function LandingShell() {
     setScanStartedAt(Date.now());
     setScanStatus("scanning");
     setScanError(null);
-    setSelectedReplyLead(null);
+    setDrawerOpen(false);
+    setActiveReplyLead(null);
     setUpgradeBannerVisible(false);
 
     const radarEl = document.getElementById("radar");
@@ -90,6 +169,153 @@ export function LandingShell() {
     }
   };
 
+  const fetchLiveReplyDraft = async (
+    lead: UnlockedPublicLead,
+    tone: ReplyTone,
+    options?: { forceRegenerate?: boolean }
+  ) => {
+    const cacheKey = `${lead.id}:${tone}`;
+    if (!options?.forceRegenerate && cachedDrafts[cacheKey]) {
+      setQuotaBlocked(false);
+      setReplyError(null);
+      return;
+    }
+
+    replyAbortRef.current?.abort();
+    const controller = new AbortController();
+    replyAbortRef.current = controller;
+
+    setIsGeneratingDraft(true);
+    setQuotaBlocked(false);
+    setReplyError(null);
+
+    try {
+      const response = await fetch("/api/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          scanId: scanData?.scanId,
+          leadId: lead.id,
+          tone,
+          lead: {
+            platform: lead.platform,
+            community: lead.community,
+            title: lead.title,
+            snippet: lead.snippet,
+            url: lead.url,
+            intentType: lead.intentType,
+            matchReason: lead.matchReason,
+          },
+          profile: scanData?.profile,
+        }),
+      });
+
+      const payload = (await response.json()) as ReplyDraftResponse & {
+        error?: string;
+        code?: string;
+        freeRepliesRemaining?: number;
+      };
+
+      if (controller.signal.aborted) return;
+
+      if (response.status === 402) {
+        if (typeof payload.freeRepliesRemaining === "number") {
+          setFreeRepliesRemaining(payload.freeRepliesRemaining);
+        } else {
+          setFreeRepliesRemaining(0);
+        }
+        setQuotaBlocked(true);
+        setIsGeneratingDraft(false);
+        return;
+      }
+
+      if (!response.ok) {
+        setReplyError(
+          payload.error ?? "Unable to draft reply right now. Please try again."
+        );
+        setIsGeneratingDraft(false);
+        return;
+      }
+
+      setCachedDrafts((prev) => ({ ...prev, [cacheKey]: payload }));
+      if (payload.freeRepliesRemaining !== undefined) {
+        setFreeRepliesRemaining(payload.freeRepliesRemaining);
+      }
+      setIsGeneratingDraft(false);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      setReplyError("Network error while drafting reply. Please try again.");
+      setIsGeneratingDraft(false);
+    }
+  };
+
+  const handleOpenReplyStudio = (lead: UnlockedPublicLead) => {
+    const isSample = lead.id.startsWith("sample-");
+    const mode: "live" | "sample" = isSample ? "sample" : "live";
+
+    setActiveReplyLead(lead);
+    setDrawerMode(mode);
+    setActiveReplyTone("helpful_peer");
+    setDrawerOpen(true);
+    setReplyError(null);
+
+    if (mode === "sample") {
+      setQuotaBlocked(false);
+      setIsGeneratingDraft(false);
+      const cacheKey = `${lead.id}:helpful_peer`;
+      if (!cachedDrafts[cacheKey]) {
+        const draft = buildSampleDraft(lead, sampleVariantByLead[lead.id] ?? 0);
+        setCachedDrafts((prev) => ({ ...prev, [cacheKey]: draft }));
+      }
+      return;
+    }
+
+    void fetchLiveReplyDraft(lead, "helpful_peer");
+  };
+
+  const handleSelectTone = (tone: ReplyTone) => {
+    setActiveReplyTone(tone);
+    if (!activeReplyLead || drawerMode === "sample") return;
+    void fetchLiveReplyDraft(activeReplyLead, tone);
+  };
+
+  const handleRegenerateReply = () => {
+    if (!activeReplyLead) return;
+
+    if (drawerMode === "sample") {
+      const nextVariant = (sampleVariantByLead[activeReplyLead.id] ?? 0) + 1;
+      setSampleVariantByLead((prev) => ({
+        ...prev,
+        [activeReplyLead.id]: nextVariant,
+      }));
+      const draft = buildSampleDraft(activeReplyLead, nextVariant);
+      setCachedDrafts((prev) => ({
+        ...prev,
+        [`${activeReplyLead.id}:${activeReplyTone}`]: draft,
+      }));
+      return;
+    }
+
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      forceRegenerate: true,
+    });
+  };
+
+  const handleRetryReply = () => {
+    if (!activeReplyLead || drawerMode === "sample") return;
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      forceRegenerate: true,
+    });
+  };
+
+  const handleOpenUpgrade = () => {
+    setUpgradeBannerVisible(true);
+    setUpgradeToastVisible(true);
+  };
+
   const handleStartScan = (parsed: ParsedProductUrl) => {
     void runLiveScan(parsed);
   };
@@ -110,6 +336,15 @@ export function LandingShell() {
     inputRef.current?.focus();
   };
 
+  const currentProfile: ReplyProfileSummary =
+    drawerMode === "sample"
+      ? SAMPLE_PROFILE
+      : (scanData?.profile ?? SAMPLE_PROFILE);
+
+  const activeDraft = activeReplyLead
+    ? (cachedDrafts[`${activeReplyLead.id}:${activeReplyTone}`] ?? null)
+    : null;
+
   return (
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
       <Navbar />
@@ -127,15 +362,53 @@ export function LandingShell() {
           activeHost={activeScan?.host ?? null}
           scanData={scanData}
           errorMessage={scanError}
-          selectedReplyLeadId={selectedReplyLead?.id ?? null}
+          selectedReplyLeadId={activeReplyLead?.id ?? null}
           upgradeBannerVisible={upgradeBannerVisible}
           onFocusCommandBar={handleFocusCommandBar}
           onRescan={handleRescan}
           onQuickPreset={handleQuickPreset}
-          onSelectLeadForReply={(lead) => setSelectedReplyLead(lead)}
-          onOpenUpgrade={() => setUpgradeBannerVisible(true)}
+          onSelectLeadForReply={handleOpenReplyStudio}
+          onOpenUpgrade={handleOpenUpgrade}
         />
       </main>
+
+      <ReplyStudioDrawer
+        open={drawerOpen}
+        mode={drawerMode}
+        lead={activeReplyLead}
+        profile={currentProfile}
+        activeTone={activeReplyTone}
+        draft={activeDraft}
+        isLoading={isGeneratingDraft}
+        quotaBlocked={quotaBlocked}
+        errorMessage={replyError}
+        isPro={scanData?.isPro ?? false}
+        freeRepliesRemaining={freeRepliesRemaining}
+        onSelectTone={handleSelectTone}
+        onRegenerate={handleRegenerateReply}
+        onRetry={handleRetryReply}
+        onClose={() => setDrawerOpen(false)}
+        onOpenUpgrade={handleOpenUpgrade}
+      />
+
+      {upgradeToastVisible && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 z-[60] flex w-[calc(100%-2rem)] max-w-[460px] -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-[#141418]/95 px-4 py-3 text-xs text-zinc-200 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.9)] backdrop-blur-md"
+        >
+          <span>
+            Pro plan ($29/mo) unlocks unlimited Reply Studio drafts and every
+            hidden live thread URL via Stripe Checkout.
+          </span>
+          <button
+            type="button"
+            onClick={() => setUpgradeToastVisible(false)}
+            className="shrink-0 cursor-pointer rounded-md border border-white/[0.10] bg-white/[0.04] px-2 py-1 font-mono text-[10.5px] text-zinc-300 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
   );
 }

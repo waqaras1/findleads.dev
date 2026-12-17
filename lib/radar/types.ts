@@ -5,6 +5,30 @@ export type IntentType =
   | "Competitor Switch"
   | "Pain Point";
 
+export type ReplyTone = "helpful_peer" | "founder_story" | "soft_mention";
+
+export interface ReplySafetyCheck {
+  id: "no_cliches" | "link_safe" | "length_fit" | "value_first";
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ReplyDraftResponse {
+  draftId: string;
+  leadId: string;
+  tone: ReplyTone;
+  platform: Platform;
+  replyText: string;
+  wordCount: number;
+  charCount: number;
+  safetyChecks: ReplySafetyCheck[];
+  safetyPassed: boolean;
+  provider: "gemini" | "openai" | "template";
+  freeRepliesRemaining: number | null;
+  isPro: boolean;
+}
+
 export interface ProductProfile {
   url: string;
   host: string;
@@ -20,6 +44,11 @@ export interface ProductProfile {
     hn: string[];
   };
 }
+
+export type ReplyProfileSummary = Pick<
+  ProductProfile,
+  "productName" | "host" | "oneLiner" | "category" | "competitors"
+>;
 
 export interface RawCandidatePost {
   id: string;

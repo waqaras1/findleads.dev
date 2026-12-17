@@ -1,0 +1,276 @@
+import { callStructuredJson } from "./llm.ts";
+import {
+  evaluateReplySafety,
+  stripEmojisAndDingbats,
+} from "./reply-safety.ts";
+import type {
+  IntentType,
+  Platform,
+  ReplyProfileSummary,
+  ReplySafetyCheck,
+  ReplyTone,
+} from "./types.ts";
+
+export interface ReplyLeadContext {
+  id: string;
+  platform: Platform;
+  community: string;
+  title: string;
+  snippet: string;
+  url: string;
+  intentType: IntentType;
+  matchReason: string;
+}
+
+export interface GenerateReplyInput {
+  profile: ReplyProfileSummary;
+  lead: ReplyLeadContext;
+  tone: ReplyTone;
+}
+
+export interface GeneratedReplyResult {
+  replyText: string;
+  wordCount: number;
+  charCount: number;
+  safetyChecks: ReplySafetyCheck[];
+  safetyPassed: boolean;
+  provider: "gemini" | "openai" | "template";
+}
+
+const PLATFORM_PROMPTS: Record<Platform, string> = {
+  reddit:
+    "Write in a grounded, peer-to-peer Reddit voice that respects subreddit anti-promo norms. Use zero hashtags, zero emojis, and no raw marketing links. Keep it between 55 and 115 words.",
+  hn:
+    "Write in a technical, concise, candid Hacker News voice. Acknowledge trade-offs honestly with zero marketing fluff, zero emojis, and zero hashtags. Keep it between 50 and 110 words.",
+  x:
+    "Write one crisp conversational X reply STRICTLY under 260 characters total (never over 280). Use zero hashtags, zero emojis, and no marketing links.",
+  linkedin:
+    "Write a direct, thoughtful founder/operator LinkedIn comment between 55 and 100 words. Avoid 'Excited to announce' cliches, bullet spam, hashtags, and emojis.",
+};
+
+function getToneInstruction(tone: ReplyTone, productName: string): string {
+  switch (tone) {
+    case "helpful_peer":
+      return `Tone (helpful_peer): Give genuinely practical advice on the author's problem first, then mention ${productName} casually in one brief clause only as a relevant option.`;
+    case "founder_story":
+      return `Tone (founder_story): Open with transparent founder disclosure ("Full disclosure, I work on ${productName}..."), tie directly to the exact pain point in their post, and note one concrete reason it fits plus honest scope.`;
+    case "soft_mention":
+      return `Tone (soft_mention): Compare 2 to 3 real options neutrally using the provided competitors alongside ${productName} so moderators view it as balanced community advice.`;
+  }
+}
+
+function cleanGeneratedText(raw: string, platform: Platform): string {
+  let cleaned = stripEmojisAndDingbats(
+    raw
+      .trim()
+      .replace(/^```(?:\w+)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim()
+  );
+
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  cleaned = cleaned
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (platform === "x" && cleaned.length > 260) {
+    const sliced = cleaned.slice(0, 257);
+    const lastSpace = sliced.lastIndexOf(" ");
+    cleaned = `${(lastSpace > 180 ? sliced.slice(0, lastSpace) : sliced).replace(/[.,;:!?]+$/, "")}.`;
+  }
+
+  return cleaned;
+}
+
+function cleanTopicSnippet(title: string, category: string): string {
+  const cleaned = title
+    .replace(/^ask hn:\s*/i, "")
+    .replace(/^show hn:\s*/i, "")
+    .replace(/["`]/g, "")
+    .trim();
+
+  if (!cleaned) return category.toLowerCase();
+  if (cleaned.length <= 68) return cleaned;
+  const cut = cleaned.slice(0, 65);
+  const spaceIdx = cut.lastIndexOf(" ");
+  return `${spaceIdx > 30 ? cut.slice(0, spaceIdx) : cut}...`;
+}
+
+function buildCompetitorList(
+  competitors: string[],
+  productName: string
+): [string, string] {
+  const filtered = competitors
+    .map((c) => c.trim())
+    .filter((c) => c && c.toLowerCase() !== productName.toLowerCase());
+
+  if (filtered.length >= 2) {
+    return [filtered[0], filtered[1]];
+  }
+  if (filtered.length === 1) {
+    return [filtered[0], "a lightweight in-house setup"];
+  }
+  return ["established enterprise suites", "lighter self-hosted tools"];
+}
+
+function clampForX(text: string): string {
+  if (text.length <= 260) return text;
+  const sliced = text.slice(0, 257);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > 160 ? sliced.slice(0, lastSpace) : sliced).replace(/[.,;:!?]+$/, "")}.`;
+}
+
+function buildTemplateReply({
+  profile,
+  lead,
+  tone,
+}: GenerateReplyInput): string {
+  const productName = profile.productName;
+  const lowerCategory = profile.category.toLowerCase();
+  const [compA, compB] = buildCompetitorList(profile.competitors, productName);
+  const topic = cleanTopicSnippet(lead.title, profile.category);
+  const lowerOneLiner = profile.oneLiner
+    .trim()
+    .replace(/\.$/, "")
+    .replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+
+  if (lead.platform === "x") {
+    if (tone === "founder_story") {
+      return clampForX(
+        `Full disclosure, I work on ${productName}. Teams running into friction on ${lowerCategory} usually get relief once workflows are ${lowerOneLiner}. Happy to share trade-offs if helpful.`
+      );
+    }
+    if (tone === "soft_mention") {
+      return clampForX(
+        `If you are evaluating ${lowerCategory} options right now, comparing ${compA}, ${compB}, and ${productName} side by side usually makes the trade-offs clear quickly.`
+      );
+    }
+    return clampForX(
+      `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName} is worth a quick look.`
+    );
+  }
+
+  if (tone === "founder_story") {
+    const scopeNote =
+      lead.platform === "hn"
+        ? `If your team already relies heavily on deep custom ${compA} plugins, migrating probably is not worth the switching cost. If speed and simpler defaults matter more right now, happy to answer technical questions about how we built it.`
+        : `If you already depend on heavy custom ${compA} extensions, staying put might still make sense. Otherwise, happy to walk through what changed once we stripped out the setup overhead.`;
+
+    return [
+      `Full disclosure, I work on ${productName}, so take this with appropriate context.`,
+      `Reading your note on "${topic}", the friction you described is the exact reason we focused on ${lowerOneLiner}. Most teams do not struggle with missing checklists so much as slow daily handoffs and brittle configuration.`,
+      scopeNote,
+    ].join("\n\n");
+  }
+
+  if (tone === "soft_mention") {
+    return [
+      `Most teams weighing "${topic}" end up choosing based on team size and how much maintenance they want to own:`,
+      `- ${compA}: strongest when you already have dedicated admin bandwidth and complex legacy workflows.\n- ${compB}: solid middle ground if your team already lives inside its ecosystem.\n- ${productName}: built for teams prioritizing ${lowerOneLiner} without heavy setup.`,
+      `Listing the two workflows you cannot compromise on before running a short trial usually settles the choice within a week.`,
+    ].join("\n\n");
+  }
+
+  const peerClosing =
+    lead.platform === "hn"
+      ? `Most frustration around "${topic}" comes from tools optimizing for configuration breadth over daily latency. Auditing how many steps your team actually repeats every day helps narrow the shortlist fast. If you want a leaner option alongside ${compA}, ${productName} focuses on ${lowerOneLiner} without extra bloat.`
+      : `A practical way to evaluate options for "${topic}" is to test your two messiest daily workflows first instead of comparing feature matrices. Teams often outgrow ${compA} because routine actions start taking too many clicks. If you want a lighter alternative to test alongside your shortlist, ${productName} is built around ${lowerOneLiner}.`;
+
+  return [
+    `Having seen a few teams work through a similar ${lead.community} thread recently, the biggest trap is migrating before isolating where the current workflow slows people down.`,
+    peerClosing,
+  ].join("\n\n");
+}
+
+export async function generateRuleSafeReply(
+  input: GenerateReplyInput
+): Promise<GeneratedReplyResult> {
+  const { profile, lead, tone } = input;
+
+  const systemPrompt = [
+    "You are an experienced founder and practitioner writing an authentic, rule-safe reply to a live buyer thread.",
+    PLATFORM_PROMPTS[lead.platform],
+    getToneInstruction(tone, profile.productName),
+    "Strict safety rules:",
+    "- ZERO emojis or Unicode dingbats anywhere.",
+    "- ZERO hype clichés ('game-changer', 'revolutionize', 'supercharge', 'skyrocket', 'delve into', 'look no further', 'seamless solution').",
+    "- ZERO utm_ links, bit.ly links, or URLs in the opening 35 characters.",
+    "- NEVER open with 'Try ', 'Buy ', 'Sign up', 'Use my', or 'We built' without context.",
+    'Return valid JSON only: {"replyText": "..."}',
+  ].join("\n");
+
+  const userPrompt = JSON.stringify({
+    product: {
+      name: profile.productName,
+      oneLiner: profile.oneLiner,
+      category: profile.category,
+      competitors: profile.competitors,
+    },
+    thread: {
+      platform: lead.platform,
+      community: lead.community,
+      intentType: lead.intentType,
+      title: lead.title.slice(0, 180),
+      snippet: lead.snippet.slice(0, 420),
+      matchReason: lead.matchReason,
+    },
+    tone,
+  });
+
+  const llmResult = await callStructuredJson<{ replyText?: string }>(
+    systemPrompt,
+    userPrompt,
+    12_000
+  );
+
+  let replyText = "";
+  let provider: "gemini" | "openai" | "template" = "template";
+
+  if (
+    llmResult &&
+    typeof llmResult.data?.replyText === "string" &&
+    llmResult.data.replyText.trim().length >= 20
+  ) {
+    replyText = cleanGeneratedText(llmResult.data.replyText, lead.platform);
+    provider = llmResult.provider;
+  }
+
+  if (!replyText) {
+    replyText = cleanGeneratedText(buildTemplateReply(input), lead.platform);
+    provider = "template";
+  }
+
+  let audit = evaluateReplySafety(replyText, lead.platform, profile.productName);
+  if (!audit.passed && provider !== "template") {
+    const fallbackText = cleanGeneratedText(
+      buildTemplateReply(input),
+      lead.platform
+    );
+    const fallbackAudit = evaluateReplySafety(
+      fallbackText,
+      lead.platform,
+      profile.productName
+    );
+    if (fallbackAudit.passed) {
+      replyText = fallbackText;
+      audit = fallbackAudit;
+      provider = "template";
+    }
+  }
+
+  return {
+    replyText,
+    wordCount: audit.wordCount,
+    charCount: audit.charCount,
+    safetyChecks: audit.checks,
+    safetyPassed: audit.passed,
+    provider,
+  };
+}

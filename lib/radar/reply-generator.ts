@@ -377,7 +377,8 @@ export async function generateRuleSafeReply(
     systemPrompt,
     userPrompt,
     12_000,
-    input.trace && { ...input.trace, name: "generate_reply" }
+    input.trace && { ...input.trace, name: "generate_reply" },
+    { tier: "reply" }
   );
 
   let replyText = "";

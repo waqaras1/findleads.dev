@@ -441,7 +441,7 @@ export async function scoreCandidates(
     "- marketBrief.topPains: up to 4 short theme labels (<=36 chars) grouping matching candidate ids; switchingCatalyst: 1 crisp sentence (<=130 chars) summarizing why buyers are switching right now.",
   ].join("\n");
 
-  const compactCandidates = candidates.slice(0, 18).map((c) => ({
+  const compactCandidates = candidates.slice(0, 22).map((c) => ({
     id: c.id,
     platform: c.platform,
     community: c.community,
@@ -462,7 +462,7 @@ export async function scoreCandidates(
   const llmResult = await callStructuredJson<LlmScorerResponse>(
     systemPrompt,
     userPrompt,
-    7_500,
+    11_500,
     trace && { ...trace, name: "score_candidates" }
   );
 

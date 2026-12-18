@@ -184,6 +184,7 @@ export async function loadCompletedScan(
       nativeReddit: Boolean(row.sources_json?.nativeReddit),
       nativeX: Boolean(row.sources_json?.nativeX),
       nativeLinkedIn: Boolean(row.sources_json?.nativeLinkedIn),
+      voyageRerank: Boolean(row.sources_json?.voyageRerank),
       llm: row.sources_json?.llm ?? "heuristic",
     };
 

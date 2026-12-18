@@ -254,6 +254,7 @@ async function executeScanPipeline(params: {
         nativeReddit: fetchSources.nativeReddit,
         nativeX: fetchSources.nativeX,
         nativeLinkedIn: fetchSources.nativeLinkedIn,
+        voyageRerank: fetchSources.voyageRerank,
         llm: scorerLlm ?? profilerLlm,
       },
       scoredLeads: finalScoredLeads,

@@ -8,6 +8,7 @@ const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 3_500;
 const SUBPAGE_TIMEOUT_MS = 2_500;
 const JINA_TIMEOUT_MS = 3_000;
+const SPA_FALLBACK_TIMEOUT_MS = 5_500;
 const MAX_BODY_EXCERPT_CHARS = 2_400;
 const MAX_SUBPAGE_EXCERPT_CHARS = 1_200;
 
@@ -422,6 +423,104 @@ async function fetchJinaReaderFallback(
   }
 }
 
+async function fetchTavilyExtractFallback(
+  targetUrl: string
+): Promise<{ title: string; bodyExcerpt: string } | null> {
+  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  try {
+    const response = await fetch("https://api.tavily.com/extract", {
+      method: "POST",
+      signal: AbortSignal.timeout(SPA_FALLBACK_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        urls: [targetUrl],
+        extract_depth: "basic",
+        format: "markdown",
+      }),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      results?: Array<{
+        title?: string;
+        raw_content?: string;
+        content?: string;
+      }>;
+    };
+    const first = payload.results?.[0];
+    if (!first) return null;
+
+    const rawText =
+      typeof first.raw_content === "string"
+        ? first.raw_content
+        : typeof first.content === "string"
+          ? first.content
+          : "";
+    if (!rawText.trim()) return null;
+
+    const summary = extractJinaSummary(rawText);
+    const title =
+      typeof first.title === "string" && first.title.trim()
+        ? collapseWhitespace(first.title).slice(0, 180)
+        : summary.title;
+
+    if (summary.bodyExcerpt.length < 120) return null;
+    return { title, bodyExcerpt: summary.bodyExcerpt };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchExaContentsFallback(
+  targetUrl: string
+): Promise<{ title: string; bodyExcerpt: string } | null> {
+  const apiKey = process.env.EXA_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  try {
+    const response = await fetch("https://api.exa.ai/contents", {
+      method: "POST",
+      signal: AbortSignal.timeout(SPA_FALLBACK_TIMEOUT_MS),
+      headers: {
+        "x-api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        urls: [targetUrl],
+        text: { maxCharacters: 4000 },
+      }),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      results?: Array<{
+        title?: string;
+        text?: string;
+      }>;
+    };
+    const first = payload.results?.[0];
+    if (!first || typeof first.text !== "string") return null;
+
+    const cleaned = collapseWhitespace(first.text).slice(0, MAX_BODY_EXCERPT_CHARS);
+    if (cleaned.length < 120) return null;
+
+    const title =
+      typeof first.title === "string" && first.title.trim()
+        ? collapseWhitespace(first.title).slice(0, 180)
+        : "";
+    return { title, bodyExcerpt: cleaned };
+  } catch {
+    return null;
+  }
+}
+
 interface FetchedHtmlPage {
   ok: boolean;
   url: string;
@@ -611,7 +710,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
 
   const { page: directResult, rawHtml } = await scrapeDirectHtml(validated);
 
-  if (directResult.ok && directResult.bodyExcerpt.length >= 300) {
+  if (directResult.ok && directResult.bodyExcerpt.length >= 400) {
     const subpages = rawHtml
       ? discoverCandidateSubpages(rawHtml, directResult.url, directResult.host)
       : [];
@@ -658,24 +757,54 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
   }
 
   const jina = await fetchJinaReaderFallback(directResult.url);
-  if (!jina || jina.bodyExcerpt.length <= directResult.bodyExcerpt.length) {
-    return directResult;
+  let bestPage: ScrapedPage = directResult;
+
+  if (jina && jina.bodyExcerpt.length > directResult.bodyExcerpt.length) {
+    const betterTitle =
+      directResult.title && directResult.title !== validated.host
+        ? directResult.title
+        : jina.title || directResult.title;
+
+    bestPage = {
+      ok: true,
+      url: directResult.url,
+      host: directResult.host,
+      title: betterTitle,
+      description: directResult.description || jina.bodyExcerpt.slice(0, 240),
+      headings: directResult.headings,
+      bodyExcerpt: jina.bodyExcerpt,
+      pagesAnalyzed: ["/"],
+      usedJinaFallback: true,
+    };
   }
 
-  const betterTitle =
-    directResult.title && directResult.title !== validated.host
-      ? directResult.title
-      : jina.title || directResult.title;
+  if (bestPage.bodyExcerpt.length < 400) {
+    const spaExtract = process.env.TAVILY_API_KEY?.trim()
+      ? await fetchTavilyExtractFallback(bestPage.url)
+      : process.env.EXA_API_KEY?.trim()
+        ? await fetchExaContentsFallback(bestPage.url)
+        : null;
 
-  return {
-    ok: true,
-    url: directResult.url,
-    host: directResult.host,
-    title: betterTitle,
-    description: directResult.description || jina.bodyExcerpt.slice(0, 240),
-    headings: directResult.headings,
-    bodyExcerpt: jina.bodyExcerpt,
-    pagesAnalyzed: ["/"],
-    usedJinaFallback: true,
-  };
+    if (spaExtract && spaExtract.bodyExcerpt.length > bestPage.bodyExcerpt.length) {
+      const betterTitle =
+        bestPage.title && bestPage.title !== validated.host
+          ? bestPage.title
+          : spaExtract.title || bestPage.title;
+
+      bestPage = {
+        ok: true,
+        url: bestPage.url,
+        host: bestPage.host,
+        title: betterTitle,
+        description:
+          bestPage.description || spaExtract.bodyExcerpt.slice(0, 240),
+        headings: bestPage.headings,
+        bodyExcerpt: spaExtract.bodyExcerpt,
+        pagesAnalyzed: ["/"],
+        usedJinaFallback: true,
+      };
+    }
+  }
+
+  return bestPage;
 }

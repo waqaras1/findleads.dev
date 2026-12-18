@@ -1,14 +1,14 @@
 import { captureAiGeneration } from "../analytics/server.ts";
+import {
+  buildGeminiGenerationConfig,
+  buildOpenAiChatBody,
+  type LlmTier,
+  resolveGeminiModelChain,
+  resolveOpenAiModelChain,
+} from "./llm-models.ts";
 
 export type LlmProvider = "gemini" | "openai";
-
-const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-
-function resolveGeminiModel(): string {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  if (!configured) return DEFAULT_GEMINI_MODEL;
-  return configured.replace(/^models\//, "") || DEFAULT_GEMINI_MODEL;
-}
+export type { LlmTier } from "./llm-models.ts";
 
 // Identity for AI Observability. One trace id per user-facing turn (a scan or
 // a reply draft), shared by every LLM call in it; the session id groups the
@@ -113,13 +113,9 @@ async function attemptGeminiJson<T>(
   };
 
   try {
-    const generationConfig: Record<string, unknown> = {
-      responseMimeType: "application/json",
+    const generationConfig = buildGeminiGenerationConfig(model, {
       temperature: 0.2,
-    };
-    if (/gemini-3/i.test(model)) {
-      generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
-    }
+    });
 
     const response = await fetch(requestUrl, {
       method: "POST",
@@ -182,53 +178,72 @@ async function callGeminiJson<T>(
   systemPrompt: string,
   userPrompt: string,
   timeoutMs: number,
-  trace?: LlmTraceContext
+  trace: LlmTraceContext | undefined,
+  tier: LlmTier
 ): Promise<T | null> {
-  const model = resolveGeminiModel();
+  const models = resolveGeminiModelChain(tier);
   const startedAt = Date.now();
-  const first = await attemptGeminiJson<T>(
-    apiKey,
-    model,
-    systemPrompt,
-    userPrompt,
-    timeoutMs,
-    trace
-  );
-  if (first.data !== null) return first.data;
 
-  const remainingMs = timeoutMs - (Date.now() - startedAt);
-  if (first.transientError && remainingMs >= 2_500) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const retry = await attemptGeminiJson<T>(
-      apiKey,
-      model,
-      systemPrompt,
-      userPrompt,
-      remainingMs - 150,
-      trace
-    );
-    return retry.data;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    if (remainingMs < 1_500) break;
+
+    const perAttemptBudget =
+      i === 0 && models.length > 1 && remainingMs >= 8_000
+        ? Math.min(4_500, remainingMs - 5_000)
+        : remainingMs;
+
+    try {
+      const first = await attemptGeminiJson<T>(
+        apiKey,
+        model,
+        systemPrompt,
+        userPrompt,
+        perAttemptBudget,
+        trace
+      );
+      if (first.data !== null) return first.data;
+
+      const afterFirstMs = timeoutMs - (Date.now() - startedAt);
+      if (first.transientError && i === models.length - 1 && afterFirstMs >= 2_500) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const retry = await attemptGeminiJson<T>(
+          apiKey,
+          model,
+          systemPrompt,
+          userPrompt,
+          afterFirstMs - 150,
+          trace
+        );
+        if (retry.data !== null) return retry.data;
+      }
+    } catch {
+      // Try next Gemini model in chain
+    }
   }
 
   return null;
 }
 
-async function callOpenAiJson<T>(
+async function attemptOpenAiJson<T>(
   apiKey: string,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
   timeoutMs: number,
-  trace?: LlmTraceContext
-): Promise<T | null> {
+  trace: LlmTraceContext | undefined,
+  includeTemperature?: boolean
+): Promise<{ data: T | null; httpStatus: number }> {
   const requestUrl = "https://api.openai.com/v1/chat/completions";
   const gen: GenerationRecord = {
     provider: "openai",
-    model: "gpt-4o-mini",
+    model,
     baseUrl: "https://api.openai.com/v1",
     requestUrl,
     systemPrompt,
     userPrompt,
-    temperature: 0.2,
+    temperature: includeTemperature ? 0.2 : 1,
     startedAt: Date.now(),
   };
 
@@ -240,21 +255,19 @@ async function callOpenAiJson<T>(
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      }),
+      body: JSON.stringify(
+        buildOpenAiChatBody(model, systemPrompt, userPrompt, {
+          includeTemperature,
+          temperature: 0.2,
+          maxCompletionTokens: 1600,
+        })
+      ),
     });
 
     gen.httpStatus = response.status;
     if (!response.ok) {
       recordGeneration(trace, gen);
-      return null;
+      return { data: null, httpStatus: response.status };
     }
 
     const payload = (await response.json()) as {
@@ -274,23 +287,72 @@ async function callOpenAiJson<T>(
     gen.inputTokens = payload.usage?.prompt_tokens;
     gen.outputTokens = payload.usage?.completion_tokens;
     recordGeneration(trace, gen);
-    if (!text) return null;
-    return parseJsonPayload<T>(text);
+    if (!text) return { data: null, httpStatus: response.status };
+    return { data: parseJsonPayload<T>(text), httpStatus: response.status };
   } catch (error) {
     gen.error = error;
     recordGeneration(trace, gen);
-    throw error;
+    return { data: null, httpStatus: 0 };
   }
+}
+
+async function callOpenAiJson<T>(
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string,
+  timeoutMs: number,
+  trace: LlmTraceContext | undefined,
+  tier: LlmTier
+): Promise<T | null> {
+  const models = resolveOpenAiModelChain(tier);
+  const startedAt = Date.now();
+
+  for (const model of models) {
+    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    if (remainingMs < 1_500) break;
+
+    const first = await attemptOpenAiJson<T>(
+      apiKey,
+      model,
+      systemPrompt,
+      userPrompt,
+      remainingMs,
+      trace
+    );
+    if (first.data !== null) return first.data;
+
+    // Retry cleanly once without temperature if a model rejected optional parameters
+    const afterFirstMs = timeoutMs - (Date.now() - startedAt);
+    if (first.httpStatus === 400 && afterFirstMs >= 1_500) {
+      const retry = await attemptOpenAiJson<T>(
+        apiKey,
+        model,
+        systemPrompt,
+        userPrompt,
+        afterFirstMs,
+        trace,
+        false
+      );
+      if (retry.data !== null) return retry.data;
+    }
+  }
+
+  return null;
 }
 
 export async function callStructuredJson<T>(
   systemPrompt: string,
   userPrompt: string,
   timeoutMs = 10_000,
-  trace?: LlmTraceContext
+  trace?: LlmTraceContext,
+  options?: { tier?: LlmTier }
 ): Promise<{ data: T; provider: LlmProvider } | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const tier: LlmTier = options?.tier ?? "fast";
+  const geminiModels = resolveGeminiModelChain(tier);
+  const geminiCap =
+    tier === "reply" ? 10_500 : geminiModels.length > 1 ? 9_500 : 6_500;
 
   if (geminiKey) {
     try {
@@ -298,8 +360,9 @@ export async function callStructuredJson<T>(
         geminiKey,
         systemPrompt,
         userPrompt,
-        Math.min(timeoutMs, 6_500),
-        trace
+        Math.min(timeoutMs, geminiCap),
+        trace,
+        tier
       );
       if (data !== null) {
         return { data, provider: "gemini" };
@@ -315,8 +378,9 @@ export async function callStructuredJson<T>(
         openaiKey,
         systemPrompt,
         userPrompt,
-        Math.min(timeoutMs, 6_500),
-        trace
+        Math.min(timeoutMs, 9_500),
+        trace,
+        tier
       );
       if (data !== null) {
         return { data, provider: "openai" };

@@ -647,6 +647,7 @@ export async function executeMonitorRun(
         nativeReddit: fetchSources.nativeReddit,
         nativeX: fetchSources.nativeX,
         nativeLinkedIn: fetchSources.nativeLinkedIn,
+        voyageRerank: fetchSources.voyageRerank,
         llm: scorerLlm ?? profilerLlm,
       },
       scoredLeads: enrichedLeads,

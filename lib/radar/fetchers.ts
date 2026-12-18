@@ -7,6 +7,7 @@ import {
   fetchNativeReddit,
   fetchNativeX,
 } from "./native-fetchers.ts";
+import { rerankCandidatesWithVoyage } from "./reranker.ts";
 import { decodeHtmlEntities } from "./scrape.ts";
 import {
   ALL_PLATFORMS,
@@ -20,6 +21,8 @@ const FETCH_TIMEOUT_MS = 3_400;
 const SO_TIMEOUT_MS = 3_000;
 const EXA_TIMEOUT_MS = 4_500;
 const MAX_CANDIDATES = 24;
+const MAX_RERANK_POOL = 60;
+const RERANK_TOP_K = 22;
 const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60;
 const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60;
 
@@ -1012,7 +1015,8 @@ function deduplicateAndBalance(
   rawList: RawCandidatePost[],
   scannedHost: string,
   excludeKeywords: readonly string[],
-  dismissedUrls?: ReadonlySet<string>
+  dismissedUrls?: ReadonlySet<string>,
+  maxCandidates = MAX_CANDIDATES
 ): RawCandidatePost[] {
   const merged = mergeAndDeduplicateCandidates(
     rawList,
@@ -1033,7 +1037,7 @@ function deduplicateAndBalance(
     ALL_PLATFORMS.map((platform) => [platform, 0])
   ) as Record<Platform, number>;
 
-  while (balanced.length < MAX_CANDIDATES) {
+  while (balanced.length < maxCandidates) {
     let addedInRound = false;
     for (const platform of ALL_PLATFORMS) {
       const idx = pointers[platform];
@@ -1042,7 +1046,7 @@ function deduplicateAndBalance(
         balanced.push(bucket[idx]);
         pointers[platform] = idx + 1;
         addedInRound = true;
-        if (balanced.length >= MAX_CANDIDATES) break;
+        if (balanced.length >= maxCandidates) break;
       }
     }
     if (!addedInRound) break;
@@ -1071,6 +1075,7 @@ export async function fetchAllPlatforms(
     nativeReddit: boolean;
     nativeX: boolean;
     nativeLinkedIn: boolean;
+    voyageRerank: boolean;
   };
 }> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
@@ -1248,13 +1253,23 @@ export async function fetchAllPlatforms(
     combined.push(...exaRes.value.candidates);
   }
 
+  const hasVoyage = Boolean(process.env.VOYAGE_API_KEY?.trim());
+  const balancedPool = deduplicateAndBalance(
+    combined,
+    profile.host,
+    excludeKeywords,
+    dismissedUrls,
+    hasVoyage ? MAX_RERANK_POOL : MAX_CANDIDATES
+  );
+
+  const reranked = await rerankCandidatesWithVoyage(
+    balancedPool,
+    profile,
+    RERANK_TOP_K
+  );
+
   return {
-    candidates: deduplicateAndBalance(
-      combined,
-      profile.host,
-      excludeKeywords,
-      dismissedUrls
-    ),
+    candidates: reranked.candidates,
     sourcesUsed: {
       serper: useSerper,
       hnAlgolia: hnOk,
@@ -1263,6 +1278,7 @@ export async function fetchAllPlatforms(
       nativeReddit: nativeRedditOk,
       nativeX: nativeXOk,
       nativeLinkedIn: nativeLinkedInOk,
+      voyageRerank: reranked.usedVoyage,
     },
   };
 }

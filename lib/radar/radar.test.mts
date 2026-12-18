@@ -16,13 +16,16 @@ import {
 import { isNoiseOrSelfPromo } from "./filters.ts";
 import { evaluateGeoCitationFit } from "./geo.ts";
 import {
+  buildRedditSearchQuery,
   parseApifyLinkedInPosts,
+  parseNativeRedditComments,
   parseScrapeCreatorsLinkedInPosts,
   parseScrapeCreatorsRedditPosts,
   parseTwitterApiIoTweets,
 } from "./native-fetchers.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
+import { resolveVoyageRerankEndpoint } from "./reranker.ts";
 import {
   isBlockedSsrfHost,
   isPrivateOrReservedIp,
@@ -640,4 +643,83 @@ test("applyServerPaywall redacts authorHeadline and authorFollowers on locked ro
     assert.equal(freePublic[3].url, null);
     assert.equal(freePublic[3].snippet, null);
   }
+});
+
+test("resolveVoyageRerankEndpoint routes Atlas al-, Voyage pa-, and custom overrides accurately", () => {
+  assert.equal(
+    resolveVoyageRerankEndpoint("al-example-atlas-key"),
+    "https://ai.mongodb.com/v1/rerank"
+  );
+  assert.equal(
+    resolveVoyageRerankEndpoint("pa-example-voyage-key"),
+    "https://api.voyageai.com/v1/rerank"
+  );
+  assert.equal(
+    resolveVoyageRerankEndpoint("pa-any", "https://custom.proxy.dev/v1/"),
+    "https://custom.proxy.dev/v1/rerank"
+  );
+  assert.equal(
+    resolveVoyageRerankEndpoint("al-any", "https://custom.proxy.dev/v1/rerank"),
+    "https://custom.proxy.dev/v1/rerank"
+  );
+});
+
+test("parseNativeRedditComments extracts comment buyer asks and buildRedditSearchQuery stays concise", () => {
+  const comments = parseNativeRedditComments(
+    {
+      comments: [
+        {
+          id: "c101",
+          subreddit: "startups",
+          author: "ops_lead",
+          link_title: "What stack are you using for internal ops?",
+          body: "We are looking for a Jira alternative that does not lag with 40 engineers.",
+          permalink:
+            "/r/startups/comments/xyz987/what_stack_are_you_using/c101/",
+          created_utc: Math.floor(Date.now() / 1000) - 3600,
+          score: 12,
+        },
+        {
+          id: "c102",
+          subreddit: "startups",
+          author: "AutoModerator",
+          body: "Reminder to read the sidebar rules before posting.",
+          permalink: "/r/startups/comments/xyz987/what_stack/c102/",
+        },
+      ],
+    },
+    "linear.app",
+    []
+  );
+
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].platform, "reddit");
+  assert.equal(comments[0].community, "r/startups");
+  assert.equal(comments[0].author, "u/ops_lead");
+  assert.equal(comments[0].title, "What stack are you using for internal ops?");
+  assert.ok(comments[0].fullBodyPreview?.includes("Jira alternative"));
+
+  const q = buildRedditSearchQuery({
+    url: "https://linear.app",
+    host: "linear.app",
+    productName: "Linear",
+    oneLiner: "Fast issue tracking",
+    category: "Issue Tracking",
+    isTechnical: true,
+    scanMode: "url",
+    competitors: ["Jira", "Asana"],
+    painKeywords: ["slow"],
+    queries: {
+      reddit: [],
+      x: [],
+      linkedin: [],
+      hn: [],
+      bluesky: [],
+      github: [],
+      indiehackers: [],
+      stackoverflow: [],
+    },
+  });
+  assert.ok(q.length <= 65);
+  assert.equal(/[()"]/.test(q), false);
 });

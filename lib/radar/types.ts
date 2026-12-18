@@ -309,6 +309,7 @@ export interface ScanSourcesUsed {
   stackExchange: boolean;
   jinaFallback: boolean;
   exaNeural?: boolean;
+  voyageRerank?: boolean;
   llm: "gemini" | "openai" | "heuristic";
 }
 

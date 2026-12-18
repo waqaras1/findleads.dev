@@ -7,6 +7,7 @@ import type {
 } from "./types.ts";
 
 const NATIVE_TIMEOUT_MS = 10_500;
+const REDDIT_SEARCH_TIMEOUT_MS = 8_500;
 const APIFY_TIMEOUT_MS = 12_000;
 
 export interface NativeFetchResult {
@@ -73,23 +74,21 @@ function buildStableId(prefix: string, url: string): string {
 
 export function buildRedditSearchQuery(
   profile: ProductProfile,
-  excludeKeywords: readonly string[]
+  excludeKeywords: readonly string[] = []
 ): string {
-  const compA = profile.competitors[0]?.trim();
-  const compB = profile.competitors[1]?.trim();
-  const base =
-    compA && compB
-      ? `("${compA}" OR "${compB}") (alternative OR switching OR recommend)`
-      : compA
-        ? `"${compA}" (alternative OR switching OR recommend)`
-        : `${profile.category} (alternative OR recommend OR switching)`;
-
-  const exclusions = excludeKeywords
-    .slice(0, 2)
-    .map((word) => (word.includes(" ") ? `-"${word}"` : `-${word}`))
+  void excludeKeywords;
+  const compA = profile.competitors[0]?.trim().replace(/["()]/g, "") ?? "";
+  const categoryWords = profile.category
+    .trim()
+    .replace(/["()]/g, "")
+    .split(/\s+/)
+    .slice(0, 3)
     .join(" ");
+  const raw = compA
+    ? `${compA} alternative`
+    : `${categoryWords || profile.productName} recommend`;
 
-  return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 260).trim();
+  return cleanText(raw).slice(0, 65).trim();
 }
 
 export function buildXAdvancedQuery(
@@ -144,45 +143,95 @@ export function buildLinkedInSearchQuery(
   return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 180).trim();
 }
 
+function extractRedditList(payload: unknown): unknown[] {
+  if (!payload || typeof payload !== "object") return [];
+  const root = payload as Record<string, unknown>;
+  if (Array.isArray(root.posts)) return root.posts;
+  if (Array.isArray(root.comments)) return root.comments;
+  if (Array.isArray(root.data)) return root.data;
+  if (Array.isArray(root.results)) return root.results;
+  return [];
+}
+
+function unwrapRedditNode(entry: unknown): Record<string, unknown> | null {
+  if (!entry || typeof entry !== "object") return null;
+  const rawObj = entry as Record<string, unknown>;
+  return rawObj.data && typeof rawObj.data === "object"
+    ? (rawObj.data as Record<string, unknown>)
+    : rawObj;
+}
+
+function resolveRedditCommentUrl(post: Record<string, unknown>): string {
+  const rawPermalink =
+    typeof post.permalink === "string"
+      ? post.permalink.trim()
+      : typeof post.link_permalink === "string"
+        ? post.link_permalink.trim()
+        : "";
+  const rawUrl =
+    typeof post.url === "string"
+      ? post.url.trim()
+      : typeof post.link_url === "string"
+        ? post.link_url.trim()
+        : "";
+
+  if (rawPermalink.startsWith("/")) {
+    return `https://www.reddit.com${rawPermalink}`;
+  }
+  if (rawUrl.includes("reddit.com") && rawUrl.includes("/comments/")) {
+    return rawUrl;
+  }
+  if (rawPermalink.startsWith("http")) {
+    return rawPermalink;
+  }
+  return "";
+}
+
+function formatRedditCommunity(post: Record<string, unknown>): string {
+  const rawSub =
+    typeof post.subreddit === "string"
+      ? post.subreddit.trim().replace(/^r\//i, "")
+      : typeof post.subreddit_name_prefixed === "string"
+        ? post.subreddit_name_prefixed.trim().replace(/^r\//i, "")
+        : "";
+  return rawSub ? `r/${rawSub}` : "Reddit";
+}
+
+function isSkippedRedditPostOrAuthor(
+  post: Record<string, unknown>,
+  rawAuthor: string,
+  trimmedRawBody: string
+): boolean {
+  if (
+    /^\[deleted\]$/i.test(rawAuthor) ||
+    rawAuthor.toLowerCase() === "automoderator" ||
+    Boolean(post.removed_by_category)
+  ) {
+    return true;
+  }
+  return /^\[(?:removed|deleted)\]$/i.test(trimmedRawBody);
+}
+
 export function parseScrapeCreatorsRedditPosts(
   payload: unknown,
   ownHost: string,
   excludeKeywords: readonly string[] = []
 ): RawCandidatePost[] {
-  if (!payload || typeof payload !== "object") return [];
-  const root = payload as Record<string, unknown>;
-  const rawList = Array.isArray(root.posts)
-    ? root.posts
-    : Array.isArray(root.data)
-      ? root.data
-      : Array.isArray(root.results)
-        ? root.results
-        : [];
+  const rawList = extractRedditList(payload);
+  if (rawList.length === 0) return [];
 
   const cleanOwnHost = ownHost.trim().toLowerCase().replace(/^www\./, "");
   const results: RawCandidatePost[] = [];
 
   for (const entry of rawList) {
-    if (!entry || typeof entry !== "object") continue;
-    const rawObj = entry as Record<string, unknown>;
-    const post =
-      rawObj.data && typeof rawObj.data === "object"
-        ? (rawObj.data as Record<string, unknown>)
-        : rawObj;
+    const post = unwrapRedditNode(entry);
+    if (!post) continue;
 
     const rawTitle = typeof post.title === "string" ? cleanText(post.title) : "";
     if (!rawTitle || rawTitle.length < 10) continue;
 
     const rawAuthor =
       typeof post.author === "string" ? post.author.trim() : "";
-    if (
-      /^\[deleted\]$/i.test(rawAuthor) ||
-      rawAuthor.toLowerCase() === "automoderator" ||
-      Boolean(post.removed_by_category)
-    ) {
-      continue;
-    }
-
     const rawBody =
       typeof post.selftext === "string"
         ? post.selftext
@@ -192,40 +241,21 @@ export function parseScrapeCreatorsRedditPosts(
             ? post.text
             : "";
     const trimmedRawBody = cleanText(rawBody);
-    if (/^\[(?:removed|deleted)\]$/i.test(trimmedRawBody)) {
+    if (isSkippedRedditPostOrAuthor(post, rawAuthor, trimmedRawBody)) {
       continue;
     }
-    const cleanedBody = trimmedRawBody;
 
-    const rawPermalink =
-      typeof post.permalink === "string" ? post.permalink.trim() : "";
-    const rawUrl = typeof post.url === "string" ? post.url.trim() : "";
-    const candidateUrl = rawPermalink.startsWith("/")
-      ? `https://www.reddit.com${rawPermalink}`
-      : rawUrl.includes("reddit.com") && rawUrl.includes("/comments/")
-        ? rawUrl
-        : rawPermalink.startsWith("http")
-          ? rawPermalink
-          : "";
-
+    const candidateUrl = resolveRedditCommentUrl(post);
     if (!candidateUrl || !candidateUrl.includes("/comments/")) continue;
     if (cleanOwnHost && candidateUrl.toLowerCase().includes(cleanOwnHost)) {
       continue;
     }
 
-    const combinedText = `${rawTitle} ${cleanedBody}`;
+    const combinedText = `${rawTitle} ${trimmedRawBody}`;
     if (matchesExcludedKeyword(combinedText, excludeKeywords)) continue;
 
-    const snippet = clampString(cleanedBody || rawTitle, 260);
+    const snippet = clampString(trimmedRawBody || rawTitle, 260);
     if (snippet.length < 18) continue;
-
-    const rawSub =
-      typeof post.subreddit === "string"
-        ? post.subreddit.trim().replace(/^r\//i, "")
-        : typeof post.subreddit_name_prefixed === "string"
-          ? post.subreddit_name_prefixed.trim().replace(/^r\//i, "")
-          : "";
-    const community = rawSub ? `r/${rawSub}` : "Reddit";
 
     const validAuthor = rawAuthor
       ? rawAuthor.startsWith("u/")
@@ -234,14 +264,19 @@ export function parseScrapeCreatorsRedditPosts(
       : null;
 
     const ts = parseTimestampSeconds(post.created_utc ?? post.createdAt);
-    const ups = typeof post.ups === "number" ? post.ups : typeof post.score === "number" ? post.score : 0;
+    const ups =
+      typeof post.ups === "number"
+        ? post.ups
+        : typeof post.score === "number"
+          ? post.score
+          : 0;
     const numComments =
       typeof post.num_comments === "number" ? post.num_comments : 0;
 
     results.push({
       id: buildStableId("reddit", candidateUrl),
       platform: "reddit",
-      community,
+      community: formatRedditCommunity(post),
       author: validAuthor,
       title: clampString(rawTitle, 145),
       snippet,
@@ -250,10 +285,98 @@ export function parseScrapeCreatorsRedditPosts(
       postedTimestamp: ts,
       ranksOnGoogle: false,
       engagementCount: Math.max(0, Math.round(ups + numComments)),
-      fullBodyPreview: cleanedBody ? cleanedBody.slice(0, 600) : null,
+      fullBodyPreview: trimmedRawBody ? trimmedRawBody.slice(0, 600) : null,
     });
 
     if (results.length >= 12) break;
+  }
+
+  return results;
+}
+
+export function parseNativeRedditComments(
+  payload: unknown,
+  ownHost: string,
+  excludeKeywords: readonly string[] = []
+): RawCandidatePost[] {
+  const rawList = extractRedditList(payload);
+  if (rawList.length === 0) return [];
+
+  const cleanOwnHost = ownHost.trim().toLowerCase().replace(/^www\./, "");
+  const results: RawCandidatePost[] = [];
+
+  for (const entry of rawList) {
+    const comment = unwrapRedditNode(entry);
+    if (!comment) continue;
+
+    const rawAuthor =
+      typeof comment.author === "string" ? comment.author.trim() : "";
+    const rawBody =
+      typeof comment.body === "string"
+        ? comment.body
+        : typeof comment.selftext === "string"
+          ? comment.selftext
+          : typeof comment.text === "string"
+            ? comment.text
+            : "";
+    const trimmedBody = cleanText(rawBody);
+    if (
+      !trimmedBody ||
+      trimmedBody.length < 24 ||
+      isSkippedRedditPostOrAuthor(comment, rawAuthor, trimmedBody)
+    ) {
+      continue;
+    }
+
+    const candidateUrl = resolveRedditCommentUrl(comment);
+    if (!candidateUrl || !candidateUrl.includes("/comments/")) continue;
+    if (cleanOwnHost && candidateUrl.toLowerCase().includes(cleanOwnHost)) {
+      continue;
+    }
+
+    const parentTitle =
+      typeof comment.link_title === "string"
+        ? cleanText(comment.link_title)
+        : typeof comment.title === "string"
+          ? cleanText(comment.title)
+          : "";
+    const combinedText = `${parentTitle} ${trimmedBody}`;
+    if (matchesExcludedKeyword(combinedText, excludeKeywords)) continue;
+
+    const title = clampString(parentTitle || trimmedBody, 145);
+    const snippet = clampString(trimmedBody, 260);
+    if (snippet.length < 20) continue;
+
+    const validAuthor = rawAuthor
+      ? rawAuthor.startsWith("u/")
+        ? rawAuthor
+        : `u/${rawAuthor}`
+      : null;
+
+    const ts = parseTimestampSeconds(comment.created_utc ?? comment.createdAt);
+    const score =
+      typeof comment.score === "number"
+        ? comment.score
+        : typeof comment.ups === "number"
+          ? comment.ups
+          : 0;
+
+    results.push({
+      id: buildStableId("reddit-comment", candidateUrl),
+      platform: "reddit",
+      community: formatRedditCommunity(comment),
+      author: validAuthor,
+      title,
+      snippet,
+      url: candidateUrl,
+      postedAt: formatRelativeSeconds(ts),
+      postedTimestamp: ts,
+      ranksOnGoogle: false,
+      engagementCount: Math.max(0, Math.round(score)),
+      fullBodyPreview: trimmedBody.slice(0, 600),
+    });
+
+    if (results.length >= 10) break;
   }
 
   return results;
@@ -545,45 +668,65 @@ export async function fetchNativeReddit(
   const apiKey = process.env.SCRAPECREATORS_API_KEY?.trim();
   if (!apiKey) return { candidates: [], ok: false };
 
-  const params = new URLSearchParams({
-    query: buildRedditSearchQuery(profile, excludeKeywords),
-    filter: "posts",
-    sort: timeWindow === "7d" ? "new" : "relevance",
-    timeframe:
-      timeWindow === "7d"
-        ? "week"
-        : timeWindow === "30d"
-          ? "month"
-          : "year",
-    trim: "true",
-  });
+  const query = buildRedditSearchQuery(profile, excludeKeywords);
+  const sort = timeWindow === "7d" ? "new" : "relevance";
+  const timeframe =
+    timeWindow === "7d" ? "week" : timeWindow === "30d" ? "month" : "year";
 
-  try {
-    const response = await fetch(
-      `https://api.scrapecreators.com/v1/reddit/search?${params.toString()}`,
-      {
-        method: "GET",
-        headers: {
-          "x-api-key": apiKey,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS),
-      }
-    );
-    if (!response.ok) return { candidates: [], ok: false };
+  const runSearch = async (
+    filter: "posts" | "comments"
+  ): Promise<{ ok: boolean; items: RawCandidatePost[] }> => {
+    const params = new URLSearchParams({
+      query,
+      filter,
+      sort,
+      timeframe,
+      trim: "true",
+    });
+    try {
+      const response = await fetch(
+        `https://api.scrapecreators.com/v1/reddit/search?${params.toString()}`,
+        {
+          method: "GET",
+          headers: {
+            "x-api-key": apiKey,
+            Accept: "application/json",
+          },
+          signal: AbortSignal.timeout(REDDIT_SEARCH_TIMEOUT_MS),
+        }
+      );
+      if (!response.ok) return { ok: false, items: [] };
+      const data = (await response.json()) as unknown;
+      return {
+        ok: true,
+        items:
+          filter === "comments"
+            ? parseNativeRedditComments(data, profile.host, excludeKeywords)
+            : parseScrapeCreatorsRedditPosts(data, profile.host, excludeKeywords),
+      };
+    } catch {
+      return { ok: false, items: [] };
+    }
+  };
 
-    const data = (await response.json()) as unknown;
-    return {
-      candidates: parseScrapeCreatorsRedditPosts(
-        data,
-        profile.host,
-        excludeKeywords
-      ),
-      ok: true,
-    };
-  } catch {
-    return { candidates: [], ok: false };
+  const [postsOutcome, commentsOutcome] = await Promise.all([
+    runSearch("posts"),
+    runSearch("comments"),
+  ]);
+
+  const seenUrls = new Set<string>();
+  const combined: RawCandidatePost[] = [];
+  for (const item of [...postsOutcome.items, ...commentsOutcome.items]) {
+    const key = item.url.split("?")[0].replace(/\/+$/, "").toLowerCase();
+    if (seenUrls.has(key)) continue;
+    seenUrls.add(key);
+    combined.push(item);
   }
+
+  return {
+    candidates: combined,
+    ok: postsOutcome.ok || commentsOutcome.ok,
+  };
 }
 
 export async function fetchNativeX(

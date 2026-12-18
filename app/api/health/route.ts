@@ -14,6 +14,7 @@ export async function GET() {
         nativeLinkedIn: Boolean(
           process.env.APIFY_API_TOKEN || process.env.SCRAPECREATORS_API_KEY
         ),
+        voyageRerank: Boolean(process.env.VOYAGE_API_KEY),
         llm: Boolean(
           process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY
         ),

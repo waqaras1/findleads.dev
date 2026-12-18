@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  buildGeminiGenerationConfig,
+  buildOpenAiChatBody,
+} from "./llm-models.ts";
 import { generateRuleSafeReply } from "./reply-generator.ts";
 import {
   defaultIncludeLinkForPlatform,
@@ -361,4 +365,26 @@ test("generateRuleSafeReply honors valueOnly mode and brandVoice avoidPhrases sa
     if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
     if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
   }
+});
+
+test("Gemini 4 and GPT-6 model config builders emit API-safe parameters", () => {
+  const g4Config = buildGeminiGenerationConfig("gemini-4-hydrogen");
+  assert.deepEqual(g4Config.thinkingConfig, { thinkingLevel: "LOW" });
+  assert.equal("thinkingBudget" in g4Config, false);
+  assert.notEqual(
+    (g4Config.thinkingConfig as { thinkingLevel?: string }).thinkingLevel,
+    "MINIMAL"
+  );
+  assert.ok(
+    typeof g4Config.maxOutputTokens === "number" &&
+      g4Config.maxOutputTokens >= 2048
+  );
+
+  const g3Config = buildGeminiGenerationConfig("gemini-3.5-flash-lite");
+  assert.deepEqual(g3Config.thinkingConfig, { thinkingLevel: "minimal" });
+
+  const gpt6Body = buildOpenAiChatBody("gpt-6.2-sol", "sys", "usr");
+  assert.equal("max_tokens" in gpt6Body, false);
+  assert.equal(typeof gpt6Body.max_completion_tokens, "number");
+  assert.equal("temperature" in gpt6Body, false);
 });

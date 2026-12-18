@@ -216,6 +216,9 @@ export interface RawCandidatePost {
   platform: Platform;
   community: string;
   author: string | null;
+  authorHeadline?: string | null;
+  authorFollowers?: number | null;
+  engagementCount?: number | null;
   title: string;
   snippet: string;
   url: string;
@@ -223,6 +226,7 @@ export interface RawCandidatePost {
   postedTimestamp: number | null;
   serperPosition?: number | null;
   ranksOnGoogle: boolean;
+  fullBodyPreview?: string | null;
 }
 
 export interface ScoredLead extends RawCandidatePost {
@@ -254,6 +258,9 @@ export interface UnlockedPublicLead {
   isNew?: boolean;
   locked: false;
   author: string | null;
+  authorHeadline?: string | null;
+  authorFollowers?: number | null;
+  engagementCount?: number | null;
   title: string;
   snippet: string;
   url: string;
@@ -277,6 +284,9 @@ export interface LockedPublicLead {
   isNew?: boolean;
   locked: true;
   author: null;
+  authorHeadline?: null;
+  authorFollowers?: null;
+  engagementCount?: null;
   title: null;
   snippet: null;
   url: null;
@@ -292,6 +302,9 @@ export type PublicLead = UnlockedPublicLead | LockedPublicLead;
 
 export interface ScanSourcesUsed {
   serper: boolean;
+  nativeReddit?: boolean;
+  nativeX?: boolean;
+  nativeLinkedIn?: boolean;
   hnAlgolia: boolean;
   stackExchange: boolean;
   jinaFallback: boolean;

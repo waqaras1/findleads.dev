@@ -10,10 +10,17 @@ import { getCommunityNormCue } from "./community-norms.ts";
 import { extractDomainPreview } from "./domain.ts";
 import {
   matchesExpectedPlatform,
+  mergeAndDeduplicateCandidates,
   unwrapSearchResultUrl,
 } from "./fetchers.ts";
 import { isNoiseOrSelfPromo } from "./filters.ts";
 import { evaluateGeoCitationFit } from "./geo.ts";
+import {
+  parseApifyLinkedInPosts,
+  parseScrapeCreatorsLinkedInPosts,
+  parseScrapeCreatorsRedditPosts,
+  parseTwitterApiIoTweets,
+} from "./native-fetchers.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
@@ -38,6 +45,9 @@ function makeScoredLead(index: number): ScoredLead {
     platform,
     community: platform === "reddit" ? "r/SaaS" : "Ask HN",
     author: `founder${index}`,
+    authorHeadline: `CTO at Acme ${index}`,
+    authorFollowers: 1500 + index * 100,
+    engagementCount: 12 + index,
     title: `Secret Thread Title ${index} Looking for Jira alternative`,
     snippet: `Secret snippet body ${index} discussing pricing and migration.`,
     url: `https://example-forum.com/thread/${index}`,
@@ -450,4 +460,184 @@ test("isNoiseOrSelfPromo drops threads matching excludeKeywords", () => {
     true
   );
   assert.equal(isNoiseOrSelfPromo(candidate, "linear.app", ["crypto"]), false);
+});
+
+test("parseScrapeCreatorsRedditPosts extracts full selftext and skips removed posts", () => {
+  const posts = parseScrapeCreatorsRedditPosts(
+    {
+      posts: [
+        {
+          subreddit: "SaaS",
+          author: "b2bfounder",
+          title: "Anyone switching off Jira for sprint tracking?",
+          selftext:
+            "Our 25-person engineering org finds Jira way too heavy and slow for weekly planning.",
+          permalink: "/r/SaaS/comments/abc123/anyone_switching_off_jira/",
+          created_utc: Math.floor(Date.now() / 1000) - 7200,
+          score: 18,
+          num_comments: 9,
+        },
+        {
+          subreddit: "SaaS",
+          author: "[deleted]",
+          title: "Deleted placeholder thread",
+          selftext: "[removed]",
+          permalink: "/r/SaaS/comments/del999/deleted/",
+        },
+      ],
+    },
+    "linear.app",
+    []
+  );
+
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].community, "r/SaaS");
+  assert.equal(posts[0].author, "u/b2bfounder");
+  assert.equal(posts[0].engagementCount, 27);
+  assert.ok(posts[0].fullBodyPreview?.includes("25-person engineering org"));
+});
+
+test("parseTwitterApiIoTweets parses author followers/bio and filters retweets", () => {
+  const posts = parseTwitterApiIoTweets(
+    {
+      tweets: [
+        {
+          id: "190001",
+          url: "https://x.com/sarahdev/status/190001",
+          text: "Looking for a fast Jira alternative for a 20-person product team.",
+          createdAt: new Date(Date.now() - 3600_000).toISOString(),
+          likeCount: 14,
+          replyCount: 5,
+          retweetCount: 1,
+          author: {
+            userName: "sarahdev",
+            description: "VP Engineering @ AcmeLabs",
+            followers: 8400,
+          },
+        },
+        {
+          id: "190002",
+          url: "https://x.com/spammer/status/190002",
+          text: "RT @someone: Looking for a fast Jira alternative right now",
+          isRetweet: true,
+          author: { userName: "spammer", followers: 10 },
+        },
+      ],
+    },
+    "linear.app",
+    []
+  );
+
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].author, "@sarahdev");
+  assert.equal(posts[0].authorHeadline, "VP Engineering @ AcmeLabs");
+  assert.equal(posts[0].authorFollowers, 8400);
+  assert.equal(posts[0].engagementCount, 20);
+});
+
+test("LinkedIn native parsers extract author headlines from ScrapeCreators and Apify payloads", () => {
+  const apifyPosts = parseApifyLinkedInPosts([
+    {
+      linkedinUrl: "https://www.linkedin.com/posts/alex-cto_pm-activity-12345",
+      content:
+        "Evaluating lighter issue trackers this quarter because Jira slows down triage.",
+      author: {
+        name: "Alex Rivera",
+        headline: "CTO at Horizon Cloud",
+      },
+      engagement: { likes: 22, comments: 7 },
+    },
+  ]);
+
+  assert.equal(apifyPosts.length, 1);
+  assert.equal(apifyPosts[0].author, "Alex Rivera");
+  assert.equal(apifyPosts[0].authorHeadline, "CTO at Horizon Cloud");
+  assert.equal(apifyPosts[0].engagementCount, 29);
+
+  const scPosts = parseScrapeCreatorsLinkedInPosts({
+    posts: [
+      {
+        url: "https://www.linkedin.com/posts/maya-ops_tools-activity-67890",
+        text: "Anyone using an alternative to Jira for customer engineering escalations?",
+        authorName: "Maya Chen",
+        authorHeadline: "Head of Operations",
+        numLikes: 11,
+        numComments: 4,
+      },
+    ],
+  });
+
+  assert.equal(scPosts.length, 1);
+  assert.equal(scPosts[0].author, "Maya Chen");
+  assert.equal(scPosts[0].authorHeadline, "Head of Operations");
+  assert.equal(scPosts[0].engagementCount, 15);
+});
+
+test("mergeAndDeduplicateCandidates preserves ranksOnGoogle while enriching native metadata", () => {
+  const merged = mergeAndDeduplicateCandidates(
+    [
+      {
+        id: "serper-1",
+        platform: "reddit",
+        community: "r/SaaS",
+        author: null,
+        title: "Looking for Jira alternative?",
+        snippet: "Short Google snippet about switching.",
+        url: "https://www.reddit.com/r/SaaS/comments/abc123/looking_for_jira_alternative/",
+        postedAt: "3d ago",
+        postedTimestamp: 1_700_000_000,
+        serperPosition: 2,
+        ranksOnGoogle: true,
+      },
+      {
+        id: "native-1",
+        platform: "reddit",
+        community: "r/SaaS",
+        author: "u/founder42",
+        authorHeadline: "SaaS Founder",
+        authorFollowers: 3200,
+        engagementCount: 24,
+        fullBodyPreview:
+          "Detailed native Reddit body explaining exact team workflow and frustration with legacy issue tracking.",
+        title: "Looking for Jira alternative?",
+        snippet:
+          "Detailed native Reddit body explaining exact team workflow and frustration with legacy issue tracking.",
+        url: "https://reddit.com/r/SaaS/comments/abc123/looking_for_jira_alternative/?utm_source=share",
+        postedAt: "3d ago",
+        postedTimestamp: 1_700_000_000,
+        ranksOnGoogle: false,
+      },
+    ],
+    "linear.app",
+    []
+  );
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].ranksOnGoogle, true);
+  assert.equal(merged[0].author, "u/founder42");
+  assert.equal(merged[0].authorHeadline, "SaaS Founder");
+  assert.equal(merged[0].authorFollowers, 3200);
+  assert.equal(merged[0].engagementCount, 24);
+  assert.ok(merged[0].fullBodyPreview?.includes("Detailed native Reddit body"));
+});
+
+test("applyServerPaywall redacts authorHeadline and authorFollowers on locked rows", () => {
+  const leads = Array.from({ length: 5 }, (_, idx) => makeScoredLead(idx));
+  const freePublic = applyServerPaywall(leads, false);
+
+  assert.equal(freePublic[0].locked, false);
+  if (!freePublic[0].locked) {
+    assert.equal(freePublic[0].authorHeadline, "CTO at Acme 0");
+    assert.equal(freePublic[0].authorFollowers, 1500);
+  }
+
+  assert.equal(freePublic[3].locked, true);
+  if (freePublic[3].locked) {
+    assert.equal(freePublic[3].author, null);
+    assert.equal(freePublic[3].authorHeadline, null);
+    assert.equal(freePublic[3].authorFollowers, null);
+    assert.equal(freePublic[3].engagementCount, null);
+    assert.equal(freePublic[3].url, null);
+    assert.equal(freePublic[3].snippet, null);
+  }
 });

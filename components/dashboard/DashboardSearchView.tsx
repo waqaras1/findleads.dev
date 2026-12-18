@@ -23,6 +23,7 @@ import { MarketSignalBrief } from "@/components/radar/MarketSignalBrief";
 import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
 import type { AlertFrequency } from "@/lib/auth/plan";
+import { formatBuyerContext } from "@/lib/radar/author-meta";
 import { sanitizeExcludeKeywords } from "@/lib/radar/filters";
 import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
 import {
@@ -1345,6 +1346,26 @@ export function DashboardSearchView({
                               <span className="font-mono text-[11.5px] text-zinc-400">
                                 {lead.community} · {lead.postedAt}
                               </span>
+                              {(() => {
+                                const buyerContext = formatBuyerContext(lead, {
+                                  includeAuthor: true,
+                                  maxHeadlineChars: 44,
+                                });
+                                if (!buyerContext) return null;
+                                return (
+                                  <>
+                                    <span
+                                      className="text-zinc-700"
+                                      aria-hidden="true"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="max-w-[280px] truncate text-[11.5px] text-zinc-500">
+                                      {buyerContext}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                               <span className="text-zinc-700" aria-hidden="true">
                                 ·
                               </span>

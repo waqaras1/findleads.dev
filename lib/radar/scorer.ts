@@ -150,7 +150,8 @@ function scoreCandidateHeuristically(
   candidate: RawCandidatePost,
   profile: ProductProfile
 ): ScoredLead {
-  const text = `${candidate.title} ${candidate.snippet}`.toLowerCase();
+  const bodyText = candidate.fullBodyPreview || candidate.snippet;
+  const text = `${candidate.title} ${bodyText}`.toLowerCase();
 
   let score = 4.6;
 
@@ -445,7 +446,7 @@ export async function scoreCandidates(
     platform: c.platform,
     community: c.community,
     title: c.title.slice(0, 130),
-    snippet: c.snippet.slice(0, 220),
+    snippet: (c.fullBodyPreview || c.snippet).slice(0, 360),
   }));
 
   const userPrompt = JSON.stringify({

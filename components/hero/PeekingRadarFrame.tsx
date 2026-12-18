@@ -17,6 +17,7 @@ import {
 import { LeadSortControl } from "@/components/radar/LeadSortControl";
 import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
+import { formatBuyerContext } from "@/lib/radar/author-meta";
 import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
 import {
   ALL_PLATFORMS,
@@ -735,6 +736,25 @@ export function PeekingRadarFrame({
                             <span className="font-mono text-[11.5px] text-zinc-400">
                               {formatLeadMeta(lead)}
                             </span>
+                            {(() => {
+                              const buyerContext = formatBuyerContext(lead, {
+                                maxHeadlineChars: 42,
+                              });
+                              if (!buyerContext) return null;
+                              return (
+                                <>
+                                  <span
+                                    className="text-zinc-700"
+                                    aria-hidden="true"
+                                  >
+                                    ·
+                                  </span>
+                                  <span className="max-w-[260px] truncate text-[11.5px] text-zinc-500">
+                                    {buyerContext}
+                                  </span>
+                                </>
+                              );
+                            })()}
                             <span className="text-zinc-700" aria-hidden="true">
                               ·
                             </span>

@@ -2,6 +2,11 @@ import {
   isNoiseOrSelfPromo,
   sanitizeExcludeKeywords,
 } from "./filters.ts";
+import {
+  fetchNativeLinkedIn,
+  fetchNativeReddit,
+  fetchNativeX,
+} from "./native-fetchers.ts";
 import { decodeHtmlEntities } from "./scrape.ts";
 import {
   ALL_PLATFORMS,
@@ -895,16 +900,76 @@ function normalizeUrlForFilter(rawUrl: string): string {
   }
 }
 
-function deduplicateAndBalance(
+export function mergeDuplicateCandidate(
+  existing: RawCandidatePost,
+  incoming: RawCandidatePost
+): RawCandidatePost {
+  const existingBody = existing.fullBodyPreview ?? "";
+  const incomingBody = incoming.fullBodyPreview ?? "";
+  const fullBodyPreview =
+    incomingBody.length > existingBody.length
+      ? incomingBody
+      : existingBody || undefined;
+
+  const snippet =
+    incoming.snippet.length > existing.snippet.length
+      ? incoming.snippet
+      : existing.snippet;
+
+  const title =
+    incoming.title.length > existing.title.length &&
+    !incoming.title.endsWith("...")
+      ? incoming.title
+      : existing.title;
+
+  const serperPosition =
+    typeof existing.serperPosition === "number" &&
+    typeof incoming.serperPosition === "number"
+      ? Math.min(existing.serperPosition, incoming.serperPosition)
+      : (existing.serperPosition ?? incoming.serperPosition ?? null);
+
+  const authorFollowers =
+    typeof existing.authorFollowers === "number" &&
+    typeof incoming.authorFollowers === "number"
+      ? Math.max(existing.authorFollowers, incoming.authorFollowers)
+      : (existing.authorFollowers ?? incoming.authorFollowers ?? null);
+
+  const engagementCount =
+    typeof existing.engagementCount === "number" &&
+    typeof incoming.engagementCount === "number"
+      ? Math.max(existing.engagementCount, incoming.engagementCount)
+      : (existing.engagementCount ?? incoming.engagementCount ?? null);
+
+  const postedTimestamp =
+    existing.postedTimestamp ?? incoming.postedTimestamp ?? null;
+  const postedAt =
+    existing.postedAt === "recent" && incoming.postedAt !== "recent"
+      ? incoming.postedAt
+      : existing.postedAt;
+
+  return {
+    ...existing,
+    title,
+    snippet,
+    author: incoming.author ?? existing.author ?? null,
+    authorHeadline: existing.authorHeadline ?? incoming.authorHeadline ?? null,
+    authorFollowers,
+    engagementCount,
+    fullBodyPreview,
+    postedAt,
+    postedTimestamp,
+    serperPosition,
+    ranksOnGoogle: Boolean(existing.ranksOnGoogle || incoming.ranksOnGoogle),
+  };
+}
+
+export function mergeAndDeduplicateCandidates(
   rawList: RawCandidatePost[],
   scannedHost: string,
-  excludeKeywords: readonly string[],
+  excludeKeywords: readonly string[] = [],
   dismissedUrls?: ReadonlySet<string>
 ): RawCandidatePost[] {
-  const seenUrls = new Set<string>();
-  const buckets = Object.fromEntries(
-    ALL_PLATFORMS.map((platform) => [platform, [] as RawCandidatePost[]])
-  ) as Record<Platform, RawCandidatePost[]>;
+  const dedupeMap = new Map<string, RawCandidatePost>();
 
   for (const item of rawList) {
     const canonical = canonicalizeUrl(item.url);
@@ -925,13 +990,42 @@ function deduplicateAndBalance(
     }
 
     const dedupeKey = getDedupeKey(canonical);
-    if (seenUrls.has(dedupeKey)) continue;
-    seenUrls.add(dedupeKey);
-
-    buckets[item.platform].push({
+    const normalizedItem: RawCandidatePost = {
       ...item,
       url: canonical,
-    });
+    };
+    const existing = dedupeMap.get(dedupeKey);
+    if (existing) {
+      dedupeMap.set(
+        dedupeKey,
+        mergeDuplicateCandidate(existing, normalizedItem)
+      );
+    } else {
+      dedupeMap.set(dedupeKey, normalizedItem);
+    }
+  }
+
+  return Array.from(dedupeMap.values());
+}
+
+function deduplicateAndBalance(
+  rawList: RawCandidatePost[],
+  scannedHost: string,
+  excludeKeywords: readonly string[],
+  dismissedUrls?: ReadonlySet<string>
+): RawCandidatePost[] {
+  const merged = mergeAndDeduplicateCandidates(
+    rawList,
+    scannedHost,
+    excludeKeywords,
+    dismissedUrls
+  );
+  const buckets = Object.fromEntries(
+    ALL_PLATFORMS.map((platform) => [platform, [] as RawCandidatePost[]])
+  ) as Record<Platform, RawCandidatePost[]>;
+
+  for (const item of merged) {
+    buckets[item.platform].push(item);
   }
 
   const balanced: RawCandidatePost[] = [];
@@ -974,6 +1068,9 @@ export async function fetchAllPlatforms(
     hnAlgolia: boolean;
     stackExchange: boolean;
     exaNeural: boolean;
+    nativeReddit: boolean;
+    nativeX: boolean;
+    nativeLinkedIn: boolean;
   };
 }> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
@@ -990,28 +1087,70 @@ export async function fetchAllPlatforms(
         !isNoiseOrSelfPromo(item, profile.host, excludeKeywords)
     );
 
+  const runSerperRaw = async (
+    platform: SerperPlatform,
+    queries: string[]
+  ): Promise<RawCandidatePost[]> => {
+    if (!useSerper || !serperKey) return [];
+    try {
+      return filterPlatformHits(
+        await fetchSerperPlatform(
+          serperKey,
+          platform,
+          queries,
+          timeWindow,
+          excludeKeywords
+        )
+      );
+    } catch {
+      return [];
+    }
+  };
+
   const runSerperTask = async (
     platform: SerperPlatform,
     queries: string[]
   ): Promise<RawCandidatePost[]> => {
     try {
-      const items =
-        useSerper && serperKey
-          ? filterPlatformHits(
-              await fetchSerperPlatform(
-                serperKey,
-                platform,
-                queries,
-                timeWindow,
-                excludeKeywords
-              )
-            )
-          : [];
+      const items = await runSerperRaw(platform, queries);
       emit?.(platform, items.length);
       return items;
     } catch {
       emit?.(platform, 0);
       return [];
+    }
+  };
+
+  const runBigThreeTask = async (
+    platform: "reddit" | "x" | "linkedin",
+    queries: string[],
+    nativeFn: () => Promise<{ candidates: RawCandidatePost[]; ok: boolean }>
+  ): Promise<{ candidates: RawCandidatePost[]; nativeOk: boolean }> => {
+    try {
+      const [serperResult, nativeResult] = await Promise.allSettled([
+        runSerperRaw(platform, queries),
+        nativeFn(),
+      ]);
+      const serperHits =
+        serperResult.status === "fulfilled" ? serperResult.value : [];
+      const nativeHits =
+        nativeResult.status === "fulfilled"
+          ? filterPlatformHits(nativeResult.value.candidates)
+          : [];
+      const nativeOk =
+        nativeResult.status === "fulfilled" ? nativeResult.value.ok : false;
+
+      const combinedPlatform = mergeAndDeduplicateCandidates(
+        [...serperHits, ...nativeHits],
+        profile.host,
+        excludeKeywords,
+        dismissedUrls
+      );
+      emit?.(platform, combinedPlatform.length);
+      return { candidates: combinedPlatform, nativeOk };
+    } catch {
+      emit?.(platform, 0);
+      return { candidates: [], nativeOk: false };
     }
   };
 
@@ -1050,9 +1189,15 @@ export async function fetchAllPlatforms(
     soRes,
     exaRes,
   ] = await Promise.allSettled([
-    runSerperTask("reddit", profile.queries.reddit),
-    runSerperTask("x", profile.queries.x),
-    runSerperTask("linkedin", profile.queries.linkedin),
+    runBigThreeTask("reddit", profile.queries.reddit, () =>
+      fetchNativeReddit(profile, timeWindow, excludeKeywords)
+    ),
+    runBigThreeTask("x", profile.queries.x, () =>
+      fetchNativeX(profile, timeWindow, excludeKeywords)
+    ),
+    runBigThreeTask("linkedin", profile.queries.linkedin, () =>
+      fetchNativeLinkedIn(profile, timeWindow, excludeKeywords)
+    ),
     runSerperTask("bluesky", profile.queries.bluesky),
     runSerperTask("github", profile.queries.github),
     runSerperTask("indiehackers", profile.queries.indiehackers),
@@ -1062,14 +1207,26 @@ export async function fetchAllPlatforms(
   ]);
 
   const combined: RawCandidatePost[] = [];
-  for (const res of [
-    redditRes,
-    xRes,
-    linkedinRes,
-    blueskyRes,
-    githubRes,
-    ihRes,
-  ]) {
+
+  let nativeRedditOk = false;
+  if (redditRes.status === "fulfilled") {
+    nativeRedditOk = redditRes.value.nativeOk;
+    combined.push(...redditRes.value.candidates);
+  }
+
+  let nativeXOk = false;
+  if (xRes.status === "fulfilled") {
+    nativeXOk = xRes.value.nativeOk;
+    combined.push(...xRes.value.candidates);
+  }
+
+  let nativeLinkedInOk = false;
+  if (linkedinRes.status === "fulfilled") {
+    nativeLinkedInOk = linkedinRes.value.nativeOk;
+    combined.push(...linkedinRes.value.candidates);
+  }
+
+  for (const res of [blueskyRes, githubRes, ihRes]) {
     if (res.status === "fulfilled") combined.push(...res.value);
   }
 
@@ -1103,6 +1260,9 @@ export async function fetchAllPlatforms(
       hnAlgolia: hnOk,
       stackExchange: soOk,
       exaNeural: exaOk,
+      nativeReddit: nativeRedditOk,
+      nativeX: nativeXOk,
+      nativeLinkedIn: nativeLinkedInOk,
     },
   };
 }

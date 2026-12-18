@@ -14,6 +14,7 @@ import {
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
+import { formatBuyerContext } from "@/lib/radar/author-meta";
 import { getCommunityNormCue } from "@/lib/radar/community-norms";
 import {
   defaultIncludeLinkForPlatform,
@@ -432,6 +433,19 @@ export function ReplyStudioDrawer({
                 </a>
               )}
             </div>
+
+            {(() => {
+              const buyerContext = formatBuyerContext(lead, {
+                includeAuthor: true,
+                maxHeadlineChars: 84,
+              });
+              if (!buyerContext) return null;
+              return (
+                <p className="mt-2 truncate text-[11.5px] text-zinc-400">
+                  {buyerContext}
+                </p>
+              );
+            })()}
 
             <h3 className="mt-2.5 text-[13.5px] font-medium leading-[1.45] text-white">
               {lead.title}

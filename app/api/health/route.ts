@@ -9,6 +9,11 @@ export async function GET() {
       timestamp: new Date().toISOString(),
       services: {
         serper: Boolean(process.env.SERPER_API_KEY),
+        nativeReddit: Boolean(process.env.SCRAPECREATORS_API_KEY),
+        nativeX: Boolean(process.env.TWITTERAPI_IO_KEY),
+        nativeLinkedIn: Boolean(
+          process.env.APIFY_API_TOKEN || process.env.SCRAPECREATORS_API_KEY
+        ),
         llm: Boolean(
           process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY
         ),

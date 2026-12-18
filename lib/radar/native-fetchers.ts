@@ -1,0 +1,712 @@
+import crypto from "node:crypto";
+import { matchesExcludedKeyword } from "./filters.ts";
+import type {
+  ProductProfile,
+  RawCandidatePost,
+  TimeWindow,
+} from "./types.ts";
+
+const NATIVE_TIMEOUT_MS = 10_500;
+const APIFY_TIMEOUT_MS = 12_000;
+
+export interface NativeFetchResult {
+  candidates: RawCandidatePost[];
+  ok: boolean;
+}
+
+function cleanText(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function clampString(raw: string, maxLen: number): string {
+  const cleaned = cleanText(raw);
+  if (cleaned.length <= maxLen) return cleaned;
+  const sliced = cleaned.slice(0, maxLen - 3);
+  const spaceIdx = sliced.lastIndexOf(" ");
+  return `${(spaceIdx > Math.floor(maxLen * 0.5) ? sliced.slice(0, spaceIdx) : sliced).trim()}...`;
+}
+
+function formatRelativeSeconds(timestampSeconds: number | null): string {
+  if (!timestampSeconds || !Number.isFinite(timestampSeconds)) return "Recent";
+  const now = Math.floor(Date.now() / 1000);
+  const diff = Math.max(0, now - Math.floor(timestampSeconds));
+  if (diff < 3_600) return `${Math.max(1, Math.floor(diff / 60))}m ago`;
+  if (diff < 86_400) return `${Math.floor(diff / 3_600)}h ago`;
+  if (diff < 30 * 86_400) return `${Math.floor(diff / 86_400)}d ago`;
+  if (diff < 365 * 86_400) return `${Math.floor(diff / (30 * 86_400))}mo ago`;
+  return `${Math.floor(diff / (365 * 86_400))}y ago`;
+}
+
+function parseTimestampSeconds(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+  }
+  if (typeof value === "string" && value.trim()) {
+    const num = Number(value.trim());
+    if (Number.isFinite(num) && num > 1_000_000_000) {
+      return num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+    }
+    const parsedMs = Date.parse(value.trim());
+    if (!Number.isNaN(parsedMs) && parsedMs > 0) {
+      return Math.floor(parsedMs / 1000);
+    }
+  }
+  return null;
+}
+
+function formatUtcSinceDate(daysAgo: number): string {
+  const date = new Date(Date.now() - daysAgo * 86_400 * 1_000);
+  return date.toISOString().slice(0, 10);
+}
+
+function buildStableId(prefix: string, url: string): string {
+  const digest = crypto
+    .createHash("sha256")
+    .update(url)
+    .digest("base64url")
+    .slice(0, 16);
+  return `${prefix}-${digest}`;
+}
+
+export function buildRedditSearchQuery(
+  profile: ProductProfile,
+  excludeKeywords: readonly string[]
+): string {
+  const compA = profile.competitors[0]?.trim();
+  const compB = profile.competitors[1]?.trim();
+  const base =
+    compA && compB
+      ? `("${compA}" OR "${compB}") (alternative OR switching OR recommend)`
+      : compA
+        ? `"${compA}" (alternative OR switching OR recommend)`
+        : `${profile.category} (alternative OR recommend OR switching)`;
+
+  const exclusions = excludeKeywords
+    .slice(0, 2)
+    .map((word) => (word.includes(" ") ? `-"${word}"` : `-${word}`))
+    .join(" ");
+
+  return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 260).trim();
+}
+
+export function buildXAdvancedQuery(
+  profile: ProductProfile,
+  timeWindow: TimeWindow,
+  excludeKeywords: readonly string[]
+): string {
+  const compA = profile.competitors[0]?.trim();
+  const compB = profile.competitors[1]?.trim();
+  const targets =
+    compA && compB
+      ? `("${compA}" OR "${compB}")`
+      : compA
+        ? `"${compA}"`
+        : `"${profile.category}"`;
+
+  const sinceClause =
+    timeWindow === "7d"
+      ? `since:${formatUtcSinceDate(7)}`
+      : timeWindow === "30d"
+        ? `since:${formatUtcSinceDate(30)}`
+        : "";
+
+  const exclusions = excludeKeywords
+    .slice(0, 3)
+    .map((word) => (word.includes(" ") ? `-"${word}"` : `-${word}`))
+    .join(" ");
+
+  const parts = [
+    targets,
+    "(alternative OR switching OR recommend OR pricing)",
+    "-filter:retweets lang:en",
+    sinceClause,
+    exclusions,
+  ].filter(Boolean);
+
+  return parts.join(" ").slice(0, 420).trim();
+}
+
+export function buildLinkedInSearchQuery(
+  profile: ProductProfile,
+  excludeKeywords: readonly string[]
+): string {
+  const comp = profile.competitors[0]?.trim();
+  const base = comp
+    ? `${comp} alternative recommend`
+    : `${profile.category} software recommend`;
+  const exclusions = excludeKeywords
+    .slice(0, 2)
+    .map((word) => `-${word}`)
+    .join(" ");
+  return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 180).trim();
+}
+
+export function parseScrapeCreatorsRedditPosts(
+  payload: unknown,
+  ownHost: string,
+  excludeKeywords: readonly string[] = []
+): RawCandidatePost[] {
+  if (!payload || typeof payload !== "object") return [];
+  const root = payload as Record<string, unknown>;
+  const rawList = Array.isArray(root.posts)
+    ? root.posts
+    : Array.isArray(root.data)
+      ? root.data
+      : Array.isArray(root.results)
+        ? root.results
+        : [];
+
+  const cleanOwnHost = ownHost.trim().toLowerCase().replace(/^www\./, "");
+  const results: RawCandidatePost[] = [];
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object") continue;
+    const rawObj = entry as Record<string, unknown>;
+    const post =
+      rawObj.data && typeof rawObj.data === "object"
+        ? (rawObj.data as Record<string, unknown>)
+        : rawObj;
+
+    const rawTitle = typeof post.title === "string" ? cleanText(post.title) : "";
+    if (!rawTitle || rawTitle.length < 10) continue;
+
+    const rawAuthor =
+      typeof post.author === "string" ? post.author.trim() : "";
+    if (
+      /^\[deleted\]$/i.test(rawAuthor) ||
+      rawAuthor.toLowerCase() === "automoderator" ||
+      Boolean(post.removed_by_category)
+    ) {
+      continue;
+    }
+
+    const rawBody =
+      typeof post.selftext === "string"
+        ? post.selftext
+        : typeof post.body === "string"
+          ? post.body
+          : typeof post.text === "string"
+            ? post.text
+            : "";
+    const trimmedRawBody = cleanText(rawBody);
+    if (/^\[(?:removed|deleted)\]$/i.test(trimmedRawBody)) {
+      continue;
+    }
+    const cleanedBody = trimmedRawBody;
+
+    const rawPermalink =
+      typeof post.permalink === "string" ? post.permalink.trim() : "";
+    const rawUrl = typeof post.url === "string" ? post.url.trim() : "";
+    const candidateUrl = rawPermalink.startsWith("/")
+      ? `https://www.reddit.com${rawPermalink}`
+      : rawUrl.includes("reddit.com") && rawUrl.includes("/comments/")
+        ? rawUrl
+        : rawPermalink.startsWith("http")
+          ? rawPermalink
+          : "";
+
+    if (!candidateUrl || !candidateUrl.includes("/comments/")) continue;
+    if (cleanOwnHost && candidateUrl.toLowerCase().includes(cleanOwnHost)) {
+      continue;
+    }
+
+    const combinedText = `${rawTitle} ${cleanedBody}`;
+    if (matchesExcludedKeyword(combinedText, excludeKeywords)) continue;
+
+    const snippet = clampString(cleanedBody || rawTitle, 260);
+    if (snippet.length < 18) continue;
+
+    const rawSub =
+      typeof post.subreddit === "string"
+        ? post.subreddit.trim().replace(/^r\//i, "")
+        : typeof post.subreddit_name_prefixed === "string"
+          ? post.subreddit_name_prefixed.trim().replace(/^r\//i, "")
+          : "";
+    const community = rawSub ? `r/${rawSub}` : "Reddit";
+
+    const validAuthor = rawAuthor
+      ? rawAuthor.startsWith("u/")
+        ? rawAuthor
+        : `u/${rawAuthor}`
+      : null;
+
+    const ts = parseTimestampSeconds(post.created_utc ?? post.createdAt);
+    const ups = typeof post.ups === "number" ? post.ups : typeof post.score === "number" ? post.score : 0;
+    const numComments =
+      typeof post.num_comments === "number" ? post.num_comments : 0;
+
+    results.push({
+      id: buildStableId("reddit", candidateUrl),
+      platform: "reddit",
+      community,
+      author: validAuthor,
+      title: clampString(rawTitle, 145),
+      snippet,
+      url: candidateUrl,
+      postedAt: formatRelativeSeconds(ts),
+      postedTimestamp: ts,
+      ranksOnGoogle: false,
+      engagementCount: Math.max(0, Math.round(ups + numComments)),
+      fullBodyPreview: cleanedBody ? cleanedBody.slice(0, 600) : null,
+    });
+
+    if (results.length >= 12) break;
+  }
+
+  return results;
+}
+
+export function parseTwitterApiIoTweets(
+  payload: unknown,
+  ownHost: string,
+  excludeKeywords: readonly string[] = []
+): RawCandidatePost[] {
+  if (!payload || typeof payload !== "object") return [];
+  const root = payload as Record<string, unknown>;
+  const rawList = Array.isArray(root.tweets)
+    ? root.tweets
+    : Array.isArray(root.data)
+      ? root.data
+      : [];
+
+  const cleanOwnHost = ownHost.trim().toLowerCase().replace(/^www\./, "");
+  const ownBrandSlug = (cleanOwnHost.split(".")[0] ?? "").toLowerCase();
+  const results: RawCandidatePost[] = [];
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object") continue;
+    const tweet = entry as Record<string, unknown>;
+
+    if (tweet.retweeted_tweet) continue;
+    const rawText = typeof tweet.text === "string" ? cleanText(tweet.text) : "";
+    if (!rawText || rawText.length < 24 || rawText.startsWith("RT @")) continue;
+    if (/\b(airdrop|giveaway|whitelist spot|follow & retweet)\b/i.test(rawText)) {
+      continue;
+    }
+    if (matchesExcludedKeyword(rawText, excludeKeywords)) continue;
+
+    const authorObj =
+      tweet.author && typeof tweet.author === "object"
+        ? (tweet.author as Record<string, unknown>)
+        : null;
+    const userName =
+      typeof authorObj?.userName === "string"
+        ? authorObj.userName.trim().replace(/^@/, "")
+        : typeof authorObj?.username === "string"
+          ? authorObj.username.trim().replace(/^@/, "")
+          : "";
+
+    if (
+      ownBrandSlug &&
+      userName &&
+      userName.toLowerCase() === ownBrandSlug
+    ) {
+      continue;
+    }
+
+    const tweetId =
+      typeof tweet.id === "string"
+        ? tweet.id.trim()
+        : typeof tweet.id === "number"
+          ? String(tweet.id)
+          : "";
+    const rawUrl = typeof tweet.url === "string" ? tweet.url.trim() : "";
+    const canonicalTweetUrl = rawUrl
+      ? rawUrl.replace(/^https?:\/\/(?:www\.)?twitter\.com/i, "https://x.com")
+      : userName && tweetId
+        ? `https://x.com/${userName}/status/${tweetId}`
+        : "";
+
+    if (!canonicalTweetUrl || !canonicalTweetUrl.includes("/status/")) continue;
+    if (cleanOwnHost && rawText.toLowerCase().includes(`https://${cleanOwnHost}`)) {
+      continue;
+    }
+
+    const bio =
+      typeof authorObj?.description === "string"
+        ? clampString(authorObj.description, 90)
+        : null;
+    const followers =
+      typeof authorObj?.followers === "number" && Number.isFinite(authorObj.followers)
+        ? Math.max(0, Math.round(authorObj.followers))
+        : null;
+
+    const likes = typeof tweet.likeCount === "number" ? tweet.likeCount : 0;
+    const replies = typeof tweet.replyCount === "number" ? tweet.replyCount : 0;
+    const retweets =
+      typeof tweet.retweetCount === "number" ? tweet.retweetCount : 0;
+    const ts = parseTimestampSeconds(tweet.createdAt ?? tweet.created_at);
+
+    results.push({
+      id: buildStableId("x", canonicalTweetUrl),
+      platform: "x",
+      community: userName ? `@${userName}` : "X.com",
+      author: userName ? `@${userName}` : null,
+      authorHeadline: bio || null,
+      authorFollowers: followers,
+      title: clampString(rawText, 135),
+      snippet: clampString(rawText, 260),
+      url: canonicalTweetUrl,
+      postedAt: formatRelativeSeconds(ts),
+      postedTimestamp: ts,
+      ranksOnGoogle: false,
+      engagementCount: Math.max(0, Math.round(likes + replies + retweets)),
+      fullBodyPreview: rawText.slice(0, 500),
+    });
+
+    if (results.length >= 10) break;
+  }
+
+  return results;
+}
+
+export function parseApifyLinkedInPosts(
+  items: unknown,
+  excludeKeywords: readonly string[] = []
+): RawCandidatePost[] {
+  if (!Array.isArray(items)) return [];
+  const results: RawCandidatePost[] = [];
+
+  for (const entry of items) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Record<string, unknown>;
+
+    const url =
+      typeof item.linkedinUrl === "string"
+        ? item.linkedinUrl.trim()
+        : typeof item.url === "string"
+          ? item.url.trim()
+          : "";
+    if (!url || !url.includes("linkedin.com")) continue;
+
+    const rawText =
+      typeof item.content === "string"
+        ? cleanText(item.content)
+        : typeof item.text === "string"
+          ? cleanText(item.text)
+          : "";
+    if (!rawText || rawText.length < 24) continue;
+    if (matchesExcludedKeyword(rawText, excludeKeywords)) continue;
+
+    const authorObj =
+      item.author && typeof item.author === "object"
+        ? (item.author as Record<string, unknown>)
+        : null;
+    const authorName =
+      typeof authorObj?.name === "string" ? cleanText(authorObj.name) : null;
+    const authorHeadlineRaw =
+      typeof authorObj?.info === "string"
+        ? authorObj.info
+        : typeof authorObj?.headline === "string"
+          ? authorObj.headline
+          : typeof authorObj?.position === "string"
+            ? authorObj.position
+            : "";
+    const authorHeadline = authorHeadlineRaw
+      ? clampString(authorHeadlineRaw, 90)
+      : null;
+
+    const postedAtObj =
+      item.postedAt && typeof item.postedAt === "object"
+        ? (item.postedAt as Record<string, unknown>)
+        : null;
+    const ts = parseTimestampSeconds(
+      postedAtObj?.timestamp ?? postedAtObj?.date ?? item.postedAt
+    );
+
+    const engObj =
+      item.engagement && typeof item.engagement === "object"
+        ? (item.engagement as Record<string, unknown>)
+        : null;
+    const likes = typeof engObj?.likes === "number" ? engObj.likes : 0;
+    const comments = typeof engObj?.comments === "number" ? engObj.comments : 0;
+
+    results.push({
+      id: buildStableId("linkedin", url),
+      platform: "linkedin",
+      community: authorName || "LinkedIn Post",
+      author: authorName || null,
+      authorHeadline,
+      title: clampString(rawText, 135),
+      snippet: clampString(rawText, 260),
+      url,
+      postedAt: formatRelativeSeconds(ts),
+      postedTimestamp: ts,
+      ranksOnGoogle: false,
+      engagementCount: Math.max(0, Math.round(likes + comments)),
+      fullBodyPreview: rawText.slice(0, 600),
+    });
+
+    if (results.length >= 8) break;
+  }
+
+  return results;
+}
+
+export function parseScrapeCreatorsLinkedInPosts(
+  payload: unknown,
+  excludeKeywords: readonly string[] = []
+): RawCandidatePost[] {
+  if (!payload || typeof payload !== "object") return [];
+  const root = payload as Record<string, unknown>;
+  const rawList = Array.isArray(root.posts)
+    ? root.posts
+    : Array.isArray(root.data)
+      ? root.data
+      : [];
+
+  const results: RawCandidatePost[] = [];
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object") continue;
+    const post = entry as Record<string, unknown>;
+
+    const url =
+      typeof post.url === "string"
+        ? post.url.trim()
+        : typeof post.linkedinUrl === "string"
+          ? post.linkedinUrl.trim()
+          : "";
+    if (!url || !url.includes("linkedin.com")) continue;
+
+    const rawText =
+      typeof post.text === "string"
+        ? cleanText(post.text)
+        : typeof post.content === "string"
+          ? cleanText(post.content)
+          : "";
+    if (!rawText || rawText.length < 24) continue;
+    if (matchesExcludedKeyword(rawText, excludeKeywords)) continue;
+
+    const authorObj =
+      post.author && typeof post.author === "object"
+        ? (post.author as Record<string, unknown>)
+        : null;
+    const authorName =
+      typeof post.authorName === "string"
+        ? cleanText(post.authorName)
+        : typeof post.author === "string"
+          ? cleanText(post.author)
+          : typeof authorObj?.name === "string"
+            ? cleanText(authorObj.name)
+            : null;
+    const authorHeadlineRaw =
+      typeof post.authorHeadline === "string"
+        ? post.authorHeadline
+        : typeof authorObj?.headline === "string"
+          ? authorObj.headline
+          : "";
+    const authorHeadline = authorHeadlineRaw
+      ? clampString(authorHeadlineRaw, 90)
+      : null;
+
+    const ts = parseTimestampSeconds(post.datePublished ?? post.timestamp);
+    const postedAgo =
+      typeof post.publishedTimeAgo === "string" && post.publishedTimeAgo.trim()
+        ? post.publishedTimeAgo.trim().slice(0, 24)
+        : formatRelativeSeconds(ts);
+    const commentsCount = Array.isArray(post.comments)
+      ? post.comments.length
+      : typeof post.numComments === "number"
+        ? post.numComments
+        : 0;
+    const likesCount = typeof post.numLikes === "number" ? post.numLikes : 0;
+
+    results.push({
+      id: buildStableId("linkedin", url),
+      platform: "linkedin",
+      community: authorName || "LinkedIn Post",
+      author: authorName || null,
+      authorHeadline,
+      title: clampString(rawText, 135),
+      snippet: clampString(rawText, 260),
+      url,
+      postedAt: postedAgo,
+      postedTimestamp: ts,
+      ranksOnGoogle: false,
+      engagementCount: Math.max(0, Math.round(likesCount + commentsCount)),
+      fullBodyPreview: rawText.slice(0, 600),
+    });
+
+    if (results.length >= 8) break;
+  }
+
+  return results;
+}
+
+export async function fetchNativeReddit(
+  profile: ProductProfile,
+  timeWindow: TimeWindow,
+  excludeKeywords: readonly string[]
+): Promise<NativeFetchResult> {
+  const apiKey = process.env.SCRAPECREATORS_API_KEY?.trim();
+  if (!apiKey) return { candidates: [], ok: false };
+
+  const params = new URLSearchParams({
+    query: buildRedditSearchQuery(profile, excludeKeywords),
+    filter: "posts",
+    sort: timeWindow === "7d" ? "new" : "relevance",
+    timeframe:
+      timeWindow === "7d"
+        ? "week"
+        : timeWindow === "30d"
+          ? "month"
+          : "year",
+    trim: "true",
+  });
+
+  try {
+    const response = await fetch(
+      `https://api.scrapecreators.com/v1/reddit/search?${params.toString()}`,
+      {
+        method: "GET",
+        headers: {
+          "x-api-key": apiKey,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) return { candidates: [], ok: false };
+
+    const data = (await response.json()) as unknown;
+    return {
+      candidates: parseScrapeCreatorsRedditPosts(
+        data,
+        profile.host,
+        excludeKeywords
+      ),
+      ok: true,
+    };
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}
+
+export async function fetchNativeX(
+  profile: ProductProfile,
+  timeWindow: TimeWindow,
+  excludeKeywords: readonly string[]
+): Promise<NativeFetchResult> {
+  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
+  if (!apiKey) return { candidates: [], ok: false };
+
+  const params = new URLSearchParams({
+    query: buildXAdvancedQuery(profile, timeWindow, excludeKeywords),
+    queryType: timeWindow === "7d" ? "Latest" : "Top",
+  });
+
+  try {
+    const response = await fetch(
+      `https://api.twitterapi.io/twitter/tweet/advanced_search?${params.toString()}`,
+      {
+        method: "GET",
+        headers: {
+          "X-API-Key": apiKey,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) return { candidates: [], ok: false };
+
+    const data = (await response.json()) as unknown;
+    return {
+      candidates: parseTwitterApiIoTweets(
+        data,
+        profile.host,
+        excludeKeywords
+      ),
+      ok: true,
+    };
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}
+
+export async function fetchNativeLinkedIn(
+  profile: ProductProfile,
+  timeWindow: TimeWindow,
+  excludeKeywords: readonly string[]
+): Promise<NativeFetchResult> {
+  const apifyToken = process.env.APIFY_API_TOKEN?.trim();
+  const query = buildLinkedInSearchQuery(profile, excludeKeywords);
+
+  if (apifyToken) {
+    try {
+      const response = await fetch(
+        `https://api.apify.com/v2/actors/harvestapi~linkedin-post-search/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            searchQueries: [query],
+            postedLimit:
+              timeWindow === "7d"
+                ? "week"
+                : timeWindow === "30d"
+                  ? "month"
+                  : "year",
+            sortBy: timeWindow === "7d" ? "date" : "relevance",
+            maxPosts: 8,
+            scrapeComments: false,
+            scrapeReactions: false,
+          }),
+          signal: AbortSignal.timeout(APIFY_TIMEOUT_MS),
+        }
+      );
+
+      if (response.ok) {
+        const items = (await response.json()) as unknown;
+        return {
+          candidates: parseApifyLinkedInPosts(items, excludeKeywords),
+          ok: true,
+        };
+      }
+    } catch {
+      // Fall through cleanly to Path B if ScrapeCreators is available
+    }
+  }
+
+  const scKey = process.env.SCRAPECREATORS_API_KEY?.trim();
+  if (!scKey) return { candidates: [], ok: false };
+
+  const params = new URLSearchParams({
+    query,
+    date_posted:
+      timeWindow === "7d"
+        ? "last-week"
+        : timeWindow === "30d"
+          ? "last-month"
+          : "last-year",
+  });
+
+  try {
+    const response = await fetch(
+      `https://api.scrapecreators.com/v1/linkedin/search/posts?${params.toString()}`,
+      {
+        method: "GET",
+        headers: {
+          "x-api-key": scKey,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS + 500),
+      }
+    );
+    if (!response.ok) return { candidates: [], ok: false };
+
+    const data = (await response.json()) as unknown;
+    return {
+      candidates: parseScrapeCreatorsLinkedInPosts(data, excludeKeywords),
+      ok: true,
+    };
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}

@@ -2,12 +2,43 @@ import { decodeHtmlEntities } from "./scrape.ts";
 import type { Platform } from "./types.ts";
 
 const HYDRATE_TIMEOUT_MS = 3_200;
+const NATIVE_HYDRATE_TIMEOUT_MS = 6_500;
 const MAX_CONTEXT_CHARS = 1_400;
 const MAX_GITHUB_CONTEXT_CHARS = 1_500;
+const THREAD_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_THREAD_CACHE_ENTRIES = 250;
 
 export interface HydratedThreadContext {
   text: string;
   replyCount: number;
+  source?: "full_thread";
+}
+
+interface ThreadCacheEntry {
+  value: HydratedThreadContext;
+  expiresAt: number;
+}
+
+const globalForThreadCache = globalThis as typeof globalThis & {
+  __findLeadsThreadCache?: Map<string, ThreadCacheEntry>;
+};
+
+function getThreadCache(): Map<string, ThreadCacheEntry> {
+  if (!globalForThreadCache.__findLeadsThreadCache) {
+    globalForThreadCache.__findLeadsThreadCache = new Map();
+  }
+  return globalForThreadCache.__findLeadsThreadCache;
+}
+
+function normalizeThreadCacheUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    return `${host}${pathname}`.toLowerCase();
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
 }
 
 export interface ParsedGitHubIssue {
@@ -273,25 +304,336 @@ async function hydrateGitHubIssue(
   return { text, replyCount };
 }
 
+async function hydrateReddit(
+  url: string
+): Promise<HydratedThreadContext | null> {
+  const apiKey = process.env.SCRAPECREATORS_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!/reddit\.com/i.test(url) || !url.includes("/comments/")) return null;
+
+  const params = new URLSearchParams({
+    url,
+    trim: "true",
+  });
+
+  const response = await fetch(
+    `https://api.scrapecreators.com/v1/reddit/post/comments?${params.toString()}`,
+    {
+      method: "GET",
+      headers: {
+        "x-api-key": apiKey,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(NATIVE_HYDRATE_TIMEOUT_MS),
+    }
+  );
+  if (!response.ok) return null;
+
+  const payload = (await response.json()) as Record<string, unknown>;
+  const root =
+    payload.data && typeof payload.data === "object"
+      ? (payload.data as Record<string, unknown>)
+      : payload;
+  const postObj =
+    root.post && typeof root.post === "object"
+      ? (root.post as Record<string, unknown>)
+      : root;
+
+  const parts: string[] = [];
+  const rawBody =
+    typeof postObj.selftext === "string"
+      ? postObj.selftext
+      : typeof postObj.body === "string"
+        ? postObj.body
+        : typeof postObj.title === "string"
+          ? postObj.title
+          : "";
+  const cleanedBody = rawBody ? cleanPlainText(rawBody) : "";
+  if (cleanedBody && !/^\[(deleted|removed)\]$/i.test(cleanedBody)) {
+    parts.push(`Post:\n${cleanedBody.slice(0, 620)}`);
+  }
+
+  const rawComments = Array.isArray(root.comments)
+    ? root.comments
+    : Array.isArray(payload.comments)
+      ? payload.comments
+      : [];
+
+  const replies: string[] = [];
+  for (const item of rawComments) {
+    if (!item || typeof item !== "object") continue;
+    const comment = item as Record<string, unknown>;
+    const author =
+      typeof comment.author === "string" ? comment.author.trim() : "";
+    if (/^automoderator$/i.test(author)) continue;
+
+    const textRaw =
+      typeof comment.body === "string"
+        ? comment.body
+        : typeof comment.text === "string"
+          ? comment.text
+          : "";
+    const cleaned = textRaw ? cleanPlainText(textRaw) : "";
+    if (
+      !cleaned ||
+      cleaned.length <= 15 ||
+      /^\[(deleted|removed)\]$/i.test(cleaned)
+    ) {
+      continue;
+    }
+    replies.push(`- ${cleaned.slice(0, 220)}`);
+    if (replies.length >= 5) break;
+  }
+
+  if (replies.length > 0) {
+    parts.push(`Existing replies:\n${replies.join("\n")}`);
+  }
+
+  const text = clampContext(parts, MAX_GITHUB_CONTEXT_CHARS);
+  if (!text) return null;
+  return {
+    text,
+    replyCount: replies.length,
+    source: "full_thread",
+  };
+}
+
+async function hydrateX(url: string): Promise<HydratedThreadContext | null> {
+  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
+  if (!apiKey) return null;
+
+  const idMatch = url.match(/\/status(?:es)?\/(\d+)/i);
+  const tweetId = idMatch?.[1];
+  if (!tweetId) return null;
+
+  const params = new URLSearchParams({ tweetId });
+  const response = await fetch(
+    `https://api.twitterapi.io/twitter/tweet/replies?${params.toString()}`,
+    {
+      method: "GET",
+      headers: {
+        "X-API-Key": apiKey,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(NATIVE_HYDRATE_TIMEOUT_MS),
+    }
+  );
+  if (!response.ok) return null;
+
+  const payload = (await response.json()) as Record<string, unknown>;
+  const rootObj =
+    payload.data && typeof payload.data === "object"
+      ? (payload.data as Record<string, unknown>)
+      : payload;
+
+  const parts: string[] = [];
+  const parentTweet =
+    rootObj.parentTweet && typeof rootObj.parentTweet === "object"
+      ? (rootObj.parentTweet as Record<string, unknown>)
+      : rootObj.tweet && typeof rootObj.tweet === "object"
+        ? (rootObj.tweet as Record<string, unknown>)
+        : null;
+
+  if (parentTweet && typeof parentTweet.text === "string") {
+    const cleaned = cleanPlainText(parentTweet.text);
+    if (cleaned) {
+      parts.push(`Post:\n${cleaned.slice(0, 500)}`);
+    }
+  }
+
+  const rawReplies = Array.isArray(rootObj.replies)
+    ? rootObj.replies
+    : Array.isArray(rootObj.tweets)
+      ? rootObj.tweets
+      : Array.isArray(payload.tweets)
+        ? payload.tweets
+        : [];
+
+  const replies: string[] = [];
+  for (const item of rawReplies) {
+    if (!item || typeof item !== "object") continue;
+    const tweet = item as Record<string, unknown>;
+    if (String(tweet.id ?? "") === tweetId && parts.length === 0) {
+      if (typeof tweet.text === "string") {
+        const cleanedRoot = cleanPlainText(tweet.text);
+        if (cleanedRoot) {
+          parts.push(`Post:\n${cleanedRoot.slice(0, 500)}`);
+        }
+      }
+      continue;
+    }
+
+    const rawText = typeof tweet.text === "string" ? cleanPlainText(tweet.text) : "";
+    if (!rawText || rawText.length <= 12) continue;
+
+    const authorObj =
+      tweet.author && typeof tweet.author === "object"
+        ? (tweet.author as Record<string, unknown>)
+        : null;
+    const handle =
+      typeof authorObj?.userName === "string" && authorObj.userName.trim()
+        ? `@${authorObj.userName.trim().replace(/^@/, "")}`
+        : "";
+    replies.push(`- ${handle ? `${handle}: ` : ""}${rawText.slice(0, 210)}`);
+    if (replies.length >= 5) break;
+  }
+
+  if (replies.length > 0) {
+    parts.push(`Existing replies:\n${replies.join("\n")}`);
+  }
+
+  const text = clampContext(parts);
+  if (!text) return null;
+  return {
+    text,
+    replyCount: replies.length,
+    source: "full_thread",
+  };
+}
+
+async function hydrateLinkedIn(
+  url: string
+): Promise<HydratedThreadContext | null> {
+  const apiKey = process.env.SCRAPECREATORS_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!/linkedin\.com/i.test(url)) return null;
+
+  const params = new URLSearchParams({ url });
+  const response = await fetch(
+    `https://api.scrapecreators.com/v1/linkedin/post?${params.toString()}`,
+    {
+      method: "GET",
+      headers: {
+        "x-api-key": apiKey,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(NATIVE_HYDRATE_TIMEOUT_MS + 400),
+    }
+  );
+  if (!response.ok) return null;
+
+  const payload = (await response.json()) as Record<string, unknown>;
+  const root =
+    payload.data && typeof payload.data === "object"
+      ? (payload.data as Record<string, unknown>)
+      : payload;
+
+  const parts: string[] = [];
+  const rawBody =
+    typeof root.text === "string"
+      ? root.text
+      : typeof root.content === "string"
+        ? root.content
+        : typeof root.description === "string"
+          ? root.description
+          : "";
+  const cleanedBody = rawBody ? cleanPlainText(rawBody) : "";
+  if (cleanedBody) {
+    parts.push(`Post:\n${cleanedBody.slice(0, 620)}`);
+  }
+
+  const authorObj =
+    root.author && typeof root.author === "object"
+      ? (root.author as Record<string, unknown>)
+      : null;
+  const headline =
+    typeof root.authorHeadline === "string"
+      ? root.authorHeadline
+      : typeof authorObj?.headline === "string"
+        ? authorObj.headline
+        : "";
+  if (headline.trim()) {
+    parts.push(`Author role: ${cleanPlainText(headline).slice(0, 110)}`);
+  }
+
+  const rawComments = Array.isArray(root.comments)
+    ? root.comments
+    : Array.isArray(payload.comments)
+      ? payload.comments
+      : [];
+  const replies: string[] = [];
+  for (const item of rawComments) {
+    if (!item || typeof item !== "object") continue;
+    const comment = item as Record<string, unknown>;
+    const commentText =
+      typeof comment.text === "string"
+        ? comment.text
+        : typeof comment.comment === "string"
+          ? comment.comment
+          : "";
+    const cleaned = commentText ? cleanPlainText(commentText) : "";
+    if (!cleaned || cleaned.length <= 15) continue;
+    replies.push(`- ${cleaned.slice(0, 210)}`);
+    if (replies.length >= 5) break;
+  }
+
+  if (replies.length > 0) {
+    parts.push(`Existing comments:\n${replies.join("\n")}`);
+  }
+
+  const text = clampContext(parts);
+  if (!text) return null;
+  return {
+    text,
+    replyCount: replies.length,
+    source: "full_thread",
+  };
+}
+
 export async function hydrateThreadContext(
   platform: Platform,
   url: string
 ): Promise<HydratedThreadContext | null> {
   if (!url) return null;
 
+  const cache = getThreadCache();
+  const cacheKey = `${platform}:${normalizeThreadCacheUrl(url)}`;
+  const cached = cache.get(cacheKey);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
   try {
+    let result: HydratedThreadContext | null = null;
     switch (platform) {
       case "hn":
-        return await hydrateHackerNews(url);
+        result = await hydrateHackerNews(url);
+        break;
       case "bluesky":
-        return await hydrateBluesky(url);
+        result = await hydrateBluesky(url);
+        break;
       case "stackoverflow":
-        return await hydrateStackOverflow(url);
+        result = await hydrateStackOverflow(url);
+        break;
       case "github":
-        return await hydrateGitHubIssue(url);
+        result = await hydrateGitHubIssue(url);
+        break;
+      case "reddit":
+        result = await hydrateReddit(url);
+        break;
+      case "x":
+        result = await hydrateX(url);
+        break;
+      case "linkedin":
+        result = await hydrateLinkedIn(url);
+        break;
       default:
-        return null;
+        result = null;
     }
+
+    if (result) {
+      if (cache.size >= MAX_THREAD_CACHE_ENTRIES) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      cache.set(cacheKey, {
+        value: result,
+        expiresAt: now + THREAD_CACHE_TTL_MS,
+      });
+    }
+
+    return result;
   } catch {
     return null;
   }

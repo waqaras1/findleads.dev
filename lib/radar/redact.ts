@@ -32,6 +32,11 @@ export function applyServerPaywall(
         ...(lead.isNew !== undefined ? { isNew: Boolean(lead.isNew) } : {}),
         locked: false,
         author: lead.author,
+        authorHeadline: lead.authorHeadline ?? null,
+        authorFollowers:
+          typeof lead.authorFollowers === "number" ? lead.authorFollowers : null,
+        engagementCount:
+          typeof lead.engagementCount === "number" ? lead.engagementCount : null,
         title: lead.title,
         snippet: lead.snippet,
         url: lead.url,
@@ -56,6 +61,9 @@ export function applyServerPaywall(
       ...(lead.isNew !== undefined ? { isNew: Boolean(lead.isNew) } : {}),
       locked: true,
       author: null,
+      authorHeadline: null,
+      authorFollowers: null,
+      engagementCount: null,
       title: null,
       snippet: null,
       url: null,

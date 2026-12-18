@@ -181,6 +181,9 @@ export async function loadCompletedScan(
       stackExchange: Boolean(row.sources_json?.stackExchange),
       jinaFallback: Boolean(row.sources_json?.jinaFallback),
       exaNeural: Boolean(row.sources_json?.exaNeural),
+      nativeReddit: Boolean(row.sources_json?.nativeReddit),
+      nativeX: Boolean(row.sources_json?.nativeX),
+      nativeLinkedIn: Boolean(row.sources_json?.nativeLinkedIn),
       llm: row.sources_json?.llm ?? "heuristic",
     };
 
@@ -205,6 +208,11 @@ export async function loadCompletedScan(
       buyerStage: lead.buyerStage ?? "Comparing Options",
       replyAngle: lead.replyAngle ?? null,
       supportingQuote: lead.supportingQuote ?? null,
+      authorHeadline: lead.authorHeadline ?? null,
+      authorFollowers:
+        typeof lead.authorFollowers === "number" ? lead.authorFollowers : null,
+      engagementCount:
+        typeof lead.engagementCount === "number" ? lead.engagementCount : null,
       isNew: lead.isNew,
     }));
 

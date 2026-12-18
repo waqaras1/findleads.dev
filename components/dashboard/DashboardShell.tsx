@@ -15,11 +15,15 @@ import {
   DashboardSearchView,
   type SearchStatus,
 } from "@/components/dashboard/DashboardSearchView";
+import { ProWelcomeModal } from "@/components/dashboard/ProWelcomeModal";
 import {
+  ArrowRightIcon,
   BellIcon,
   BookmarkIcon,
+  CheckIcon,
   FindLeadsMark,
   MenuIcon,
+  PlatformIcon,
   RadarMonitorIcon,
   SearchIcon,
   XCloseIcon,
@@ -35,20 +39,21 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
-import type {
-  BrandVoiceProfile,
-  MonitorHitRecord,
-  MonitorRecord,
-  MonitorRunSummary,
-  Platform,
-  PipelineStatus,
-  ProductProfile,
-  ReplyDraftResponse,
-  ReplyProfileSummary,
-  ReplyTone,
-  SavedLead,
-  ScanResponse,
-  UnlockedPublicLead,
+import {
+  ALL_PLATFORMS,
+  type BrandVoiceProfile,
+  type MonitorHitRecord,
+  type MonitorRecord,
+  type MonitorRunSummary,
+  type Platform,
+  type PipelineStatus,
+  type ProductProfile,
+  type ReplyDraftResponse,
+  type ReplyProfileSummary,
+  type ReplyTone,
+  type SavedLead,
+  type ScanResponse,
+  type UnlockedPublicLead,
 } from "@/lib/radar/types";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
@@ -77,6 +82,7 @@ interface DashboardShellProps {
   initialRecentScans: RecentScanSummary[];
   initialView: DashboardViewTab;
   initialScanId: string | null;
+  initialUpgraded?: boolean;
 }
 
 const DEFAULT_REPLY_PROFILE: ReplyProfileSummary = {
@@ -98,10 +104,15 @@ export function DashboardShell({
   initialRecentScans,
   initialView,
   initialScanId,
+  initialUpgraded = false,
 }: DashboardShellProps) {
   const router = useRouter();
   const [user, setUser] = useState(initialUser);
   const [isPro, setIsPro] = useState(initialIsPro);
+  const [proWelcomeOpen, setProWelcomeOpen] = useState(
+    Boolean(initialUpgraded && initialIsPro)
+  );
+  const [focusSearchSignal, setFocusSearchSignal] = useState(0);
   const [alertFrequency, setAlertFrequency] = useState(initialAlertFrequency);
   const [alertPlatforms, setAlertPlatforms] = useState(initialAlertPlatforms);
   const [alertWebhookUrl, setAlertWebhookUrl] = useState<string | null>(
@@ -175,6 +186,7 @@ export function DashboardShell({
   const scanAbortRef = useRef<AbortController | null>(null);
   const replyAbortRef = useRef<AbortController | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const proWelcomeDismissedRef = useRef(false);
 
   const fetchPipeline = useCallback(async () => {
     try {
@@ -295,7 +307,22 @@ export function DashboardShell({
       const canceled = params.get("checkout_canceled") === "true";
       const wantsUpgrade = params.get("upgrade") === "1";
 
+      if (upgraded || canceled || sessionId || wantsUpgrade) {
+        const cleanParams = new URLSearchParams();
+        const viewParam = params.get("view");
+        if (viewParam) {
+          cleanParams.set("view", viewParam);
+        }
+        const nextQuery = cleanParams.toString()
+          ? `?${cleanParams.toString()}`
+          : "";
+        window.history.replaceState({}, "", `/dashboard${nextQuery}`);
+      }
+
       if (upgraded && sessionId) {
+        if (!initialIsPro && active) {
+          setBannerNotice("Confirming your Pro subscription...");
+        }
         try {
           const verifyRes = await fetch(
             `/api/stripe/verify-session?session_id=${encodeURIComponent(sessionId)}`,
@@ -303,9 +330,11 @@ export function DashboardShell({
           );
           if (verifyRes.ok && active) {
             trackEvent("upgraded", { scanId: scanIdParam ?? null });
-            setBannerNotice(
-              "Pro plan active — all live threads and Reply Studio tones are unlocked."
-            );
+            setBannerNotice(null);
+            setIsPro(true);
+            if (!proWelcomeDismissedRef.current) {
+              setProWelcomeOpen(true);
+            }
           } else if (active) {
             const verifyErr = (await verifyRes.json().catch(() => ({}))) as {
               error?: string;
@@ -317,6 +346,12 @@ export function DashboardShell({
         } catch {
           // Webhook may complete asynchronously
         }
+      } else if (upgraded && active && initialIsPro) {
+        trackEvent("upgraded", { scanId: scanIdParam ?? null });
+        setBannerNotice(null);
+        if (!proWelcomeDismissedRef.current) {
+          setProWelcomeOpen(true);
+        }
       } else if (canceled && active) {
         setBannerNotice(
           "Checkout canceled — your Free workspace remains ready."
@@ -325,6 +360,10 @@ export function DashboardShell({
 
       const me = await refreshMe();
       const effectiveIsPro = me?.isPro ?? initialIsPro;
+      if (upgraded && effectiveIsPro && active && !proWelcomeDismissedRef.current) {
+        setBannerNotice(null);
+        setProWelcomeOpen(true);
+      }
       if (wantsUpgrade && !effectiveIsPro && active) {
         setActiveView("billing");
         setBannerNotice("Signed in — ready to unlock Pro below.");
@@ -338,18 +377,6 @@ export function DashboardShell({
         if (effectiveIsPro) {
           await Promise.all([fetchPipeline(), fetchMonitors()]);
         }
-      }
-
-      if (upgraded || canceled || sessionId || wantsUpgrade) {
-        const cleanParams = new URLSearchParams();
-        const viewParam = params.get("view");
-        if (viewParam) {
-          cleanParams.set("view", viewParam);
-        }
-        const nextQuery = cleanParams.toString()
-          ? `?${cleanParams.toString()}`
-          : "";
-        window.history.replaceState({}, "", `/dashboard${nextQuery}`);
       }
     };
 
@@ -1072,6 +1099,7 @@ export function DashboardShell({
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
   const unreadHitsCount = monitorHits.filter((hit) => !hit.isRead).length;
+  const activeMonitorsCount = monitors.filter((m) => m.active).length;
   const isCurrentScanMonitored = Boolean(
     scanData &&
       monitors.some(
@@ -1115,11 +1143,11 @@ export function DashboardShell({
 
         <div className="flex items-center gap-2">
           {isPro ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-200">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
-              />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <span className="relative flex h-[5.5px] w-[5.5px]" aria-hidden="true">
+                <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                <span className="relative inline-flex h-[5.5px] w-[5.5px] rounded-full bg-[#10B981]" />
+              </span>
               <span>Pro</span>
             </span>
           ) : (
@@ -1279,8 +1307,88 @@ export function DashboardShell({
         )}
       </div>
 
-      <div className="space-y-3 border-t border-white/[0.06] p-3">
-        {!isPro && (
+      <div className="space-y-3 border-t border-white/[0.06] p-3 pb-3.5">
+        {isPro ? (
+          <div className="relative overflow-hidden rounded-xl border border-white/[0.10] bg-gradient-to-b from-[#141418] to-[#0D0D10] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/55 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "radial-gradient(circle at 100% 0%, rgba(16, 185, 129, 0.12), transparent 62%)",
+              }}
+            />
+
+            <div className="relative flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-white">
+                <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                  <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                </span>
+                <span>Pro Radar Active</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                8/8
+              </span>
+            </div>
+
+            <p className="relative mt-1.5 text-[11.5px] leading-relaxed text-zinc-400">
+              {activeMonitorsCount}{" "}
+              {activeMonitorsCount === 1 ? "monitor" : "monitors"} ·{" "}
+              {savedLeads.length} saved
+            </p>
+
+            <div
+              className="relative mt-2 flex items-center gap-1.5 opacity-80"
+              aria-label="All 8 supported communities"
+            >
+              {ALL_PLATFORMS.map((platform) => (
+                <PlatformIcon
+                  key={platform}
+                  platform={platform}
+                  className="h-[11px] w-[11px]"
+                />
+              ))}
+            </div>
+
+            <div className="relative mt-2.5 border-t border-white/[0.07] pt-2.5">
+              {monitors.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView("monitors");
+                    setMobileNavOpen(false);
+                  }}
+                  className="group/side flex w-full cursor-pointer items-center justify-between text-[11.5px] font-medium text-zinc-200 transition-colors hover:text-white"
+                >
+                  <span>Arm a 24/7 monitor</span>
+                  <ArrowRightIcon className="h-3 w-3 text-zinc-400 transition-transform duration-200 group-hover/side:translate-x-0.5 group-hover/side:text-white" />
+                </button>
+              ) : !brandVoice?.persona ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView("billing");
+                    setMobileNavOpen(false);
+                  }}
+                  className="group/side flex w-full cursor-pointer items-center justify-between text-[11.5px] font-medium text-zinc-200 transition-colors hover:text-white"
+                >
+                  <span>Set your brand voice</span>
+                  <ArrowRightIcon className="h-3 w-3 text-zinc-400 transition-transform duration-200 group-hover/side:translate-x-0.5 group-hover/side:text-white" />
+                </button>
+              ) : (
+                <div className="flex items-center justify-between text-[11.5px] text-zinc-300">
+                  <span>All systems armed · Full radar</span>
+                  <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
           <div className="relative overflow-hidden rounded-xl border border-white/[0.11] bg-gradient-to-b from-[#151519] to-[#0E0E11] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div
               aria-hidden="true"
@@ -1335,7 +1443,7 @@ export function DashboardShell({
 
   return (
     <div className="flex min-h-screen bg-[#09090B] text-[#FAFAFA]">
-      <aside className="hidden w-[252px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0B0B0E] lg:flex">
+      <aside className="hidden h-screen sticky top-0 w-[252px] shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#0B0B0E] lg:flex">
         {renderSidebarBody()}
       </aside>
 
@@ -1380,9 +1488,11 @@ export function DashboardShell({
             <span>
               {activeView === "search"
                 ? "Live Search"
-                : activeView === "pipeline"
-                  ? "Pipeline"
-                  : "Alerts & Billing"}
+                : activeView === "monitors"
+                  ? "Monitors"
+                  : activeView === "pipeline"
+                    ? "Pipeline"
+                    : "Alerts & Billing"}
             </span>
           </button>
         </header>
@@ -1424,10 +1534,13 @@ export function DashboardShell({
               repliedCount={repliedOrWonCount}
               alertFrequency={alertFrequency}
               hasWebhook={Boolean(alertWebhookUrl)}
-              keyboardShortcutsPaused={Boolean(activeReplyLead)}
+              keyboardShortcutsPaused={Boolean(
+                activeReplyLead || proWelcomeOpen
+              )}
               dismissedBannerVisible={Boolean(lastDismissed)}
               isMonitoredTarget={isCurrentScanMonitored}
               monitoringBusy={monitoringBusy}
+              focusSearchSignal={focusSearchSignal}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
@@ -1571,6 +1684,29 @@ export function DashboardShell({
         }}
         onClose={() => setDrawerOpen(false)}
         onOpenUpgrade={() => void handleUpgradeCheckout()}
+      />
+
+      <ProWelcomeModal
+        open={proWelcomeOpen}
+        hasActiveScan={Boolean(scanData)}
+        activeScanHost={scanData?.profile.host ?? null}
+        onPrimaryAction={() => {
+          proWelcomeDismissedRef.current = true;
+          setProWelcomeOpen(false);
+          setActiveView("search");
+          if (!scanData) {
+            setFocusSearchSignal((n) => n + 1);
+          }
+        }}
+        onSetupMonitor={() => {
+          proWelcomeDismissedRef.current = true;
+          setProWelcomeOpen(false);
+          setActiveView("monitors");
+        }}
+        onClose={() => {
+          proWelcomeDismissedRef.current = true;
+          setProWelcomeOpen(false);
+        }}
       />
     </div>
   );

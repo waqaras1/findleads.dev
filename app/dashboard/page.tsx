@@ -21,6 +21,7 @@ export default async function DashboardPage({
   searchParams: Promise<{
     scanId?: string;
     view?: string;
+    upgraded?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -28,11 +29,13 @@ export default async function DashboardPage({
 
   const scanId = params.scanId?.trim() || null;
   const initialView = resolveInitialView(params.view);
+  const initialUpgraded = params.upgraded === "true";
 
   if (!ctx.user) {
     const query = new URLSearchParams();
     if (scanId) query.set("scanId", scanId);
     if (params.view) query.set("view", params.view);
+    if (initialUpgraded) query.set("upgraded", "true");
     const qs = query.toString();
     const nextPath = qs ? `/dashboard?${qs}` : "/dashboard";
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
@@ -56,6 +59,7 @@ export default async function DashboardPage({
       initialRecentScans={recentScans}
       initialView={initialView}
       initialScanId={scanId}
+      initialUpgraded={initialUpgraded}
     />
   );
 }

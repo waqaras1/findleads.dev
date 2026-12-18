@@ -104,6 +104,7 @@ interface DashboardSearchViewProps {
   dismissedBannerVisible?: boolean;
   isMonitoredTarget?: boolean;
   monitoringBusy?: boolean;
+  focusSearchSignal?: number;
   onNavigateTab: (tab: "search" | "monitors" | "pipeline" | "billing") => void;
   onStartScan: (params: DashboardScanTrigger) => void;
   onRescan: (options?: {
@@ -143,6 +144,7 @@ export function DashboardSearchView({
   dismissedBannerVisible = false,
   isMonitoredTarget = false,
   monitoringBusy = false,
+  focusSearchSignal = 0,
   onNavigateTab,
   onStartScan,
   onRescan,
@@ -206,6 +208,14 @@ export function DashboardSearchView({
     status === "loaded" && scanData?.timeWindow
       ? scanData.timeWindow
       : timeWindow;
+
+  useEffect(() => {
+    if (focusSearchSignal <= 0) return;
+    const id = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [focusSearchSignal]);
 
   useEffect(() => {
     if (status !== "scanning" || !scanStartedAt) return;

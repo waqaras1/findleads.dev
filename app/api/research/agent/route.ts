@@ -147,6 +147,7 @@ export async function POST(request: Request) {
                 role: "assistant",
                 content: followUp.reply,
                 steps: followUp.steps,
+                ...(followUp.draft ? { draft: followUp.draft } : {}),
                 createdAt: new Date().toISOString(),
               };
               const saved = await upsertDossierForUser(

@@ -23,10 +23,12 @@ import type {
   DiscoveredEmail,
   LeadDossier,
   LeadSocials,
+  OutreachDraftPayload,
   ResearchInput,
   ResearchSourceCitation,
   ResearchTraceStep,
 } from "./types.ts";
+import { buildStructuredOutreachDraft } from "./utils.ts";
 import {
   extractCanonicalSocialProfiles,
   extractJsonLdPeople,
@@ -36,6 +38,9 @@ import {
 } from "./web-enrichment.ts";
 
 const RESEARCH_DEADLINE_MS = 20_000;
+
+const BANNED_HOOK_RE =
+  /\b(?:synerg(?:y|ies)|low-friction diagnostic question|practical peer observation|explore potential|initiatives in (?:the )?[a-z ]+)\b/i;
 
 function stripEmojis(raw: string): string {
   return raw
@@ -103,6 +108,35 @@ function extractReadableTextSnippet(html: string, maxChars = 1600): string {
     .slice(0, maxChars);
 }
 
+function extractSiteSnapshot(html: string, url: string): string {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const descMatch =
+    html.match(
+      /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i
+    ) ??
+    html.match(
+      /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i
+    );
+  const headingMatches = [...html.matchAll(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi)]
+    .map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const parts = [
+    `URL: ${url}`,
+    titleMatch?.[1]
+      ? `Title: ${titleMatch[1].replace(/\s+/g, " ").trim().slice(0, 120)}`
+      : "",
+    descMatch?.[1]
+      ? `Description: ${descMatch[1].replace(/\s+/g, " ").trim().slice(0, 220)}`
+      : "",
+    headingMatches.length > 0 ? `Headings: ${headingMatches.join(" | ")}` : "",
+    `Body: ${extractReadableTextSnippet(html, 750)}`,
+  ].filter(Boolean);
+
+  return parts.join("\n").slice(0, 1200);
+}
+
 /**
  * Enforces deterministic tool provenance: LLM synthesis may ONLY provide
  * grounded prose (`bioSummary`) and outreach suggestions (`outreachHooks`).
@@ -127,7 +161,7 @@ export function sanitizeSynthesizedDossier(params: {
     ? llmSynthesis.outreachHooks
         .filter((item): item is string => typeof item === "string")
         .map((item) => stripEmojis(item).slice(0, 180))
-        .filter((item) => item.length >= 12)
+        .filter((item) => item.length >= 14 && !BANNED_HOOK_RE.test(item))
         .slice(0, 3)
     : verifiedDossier.outreachHooks;
 
@@ -175,33 +209,59 @@ function buildDeterministicSummary(dossier: {
   );
 }
 
-function buildDeterministicHooks(params: {
+export function buildGroundedDeterministicHooks(params: {
   fullName: string | null;
+  headline?: string | null;
   companyName: string | null;
+  companyDomain?: string | null;
+  websiteSnapshot?: string | null;
+  githubRepos?: Array<{ name: string; description: string | null }>;
   recentSignals: LeadDossier["recentSignals"];
   leadContext?: ResearchInput["leadContext"];
 }): string[] {
   const hooks: string[] = [];
   if (params.leadContext?.title) {
     hooks.push(
-      `Reference their active discussion "${params.leadContext.title.slice(0, 95)}" rather than opening with a cold template.`
+      `Reference their live thread "${params.leadContext.title.slice(0, 95)}" rather than sending an unprompted cold intro.`
     );
   }
   if (params.recentSignals[0]) {
     hooks.push(
-      `Acknowledge their recent post ("${params.recentSignals[0].text.slice(0, 90)}") before introducing a concrete solution.`
+      `Mention their recent note ("${params.recentSignals[0].text.slice(0, 90)}") as context for why you are reaching out.`
     );
   }
-  if (params.companyName) {
+  if (params.githubRepos && params.githubRepos.length > 0) {
+    const repo = params.githubRepos[0];
     hooks.push(
-      `Keep the ask specific to ${params.companyName}'s current workflow and offer a direct 2-minute benchmark or teardown.`
-    );
-  } else {
-    hooks.push(
-      "Lead with a practical peer observation first and ask one low-friction diagnostic question."
+      `Reference their public repository ${repo.name}${
+        repo.description ? ` (${repo.description.slice(0, 70)})` : ""
+      } to open on technical common ground.`
     );
   }
-  return hooks.slice(0, 3);
+  if (params.websiteSnapshot && (params.companyDomain || params.companyName)) {
+    const siteName = params.companyDomain || params.companyName || "their site";
+    const titleLine = params.websiteSnapshot
+      .split("\n")
+      .find((line) => line.startsWith("Title:"))
+      ?.replace(/^Title:\s*/i, "")
+      .trim();
+    hooks.push(
+      titleLine
+        ? `Tie your opener directly to ${siteName} ("${titleLine.slice(0, 75)}") and the workflow gap you help solve.`
+        : `Anchor your first message to what they are shipping on ${siteName} and keep the ask to one specific teardown.`
+    );
+  } else if (params.headline) {
+    hooks.push(
+      `Speak directly to their priorities as ${params.headline.slice(0, 85)} rather than pitching broad team benefits.`
+    );
+  } else if (params.companyDomain || params.companyName) {
+    const label = params.companyDomain || params.companyName;
+    hooks.push(
+      `Open with one concrete observation about ${label}'s product positioning and offer a concise 2-minute benchmark.`
+    );
+  }
+
+  return hooks.filter((h) => !BANNED_HOOK_RE.test(h)).slice(0, 3);
 }
 
 export async function runLeadResearchWaterfall(params: {
@@ -409,6 +469,13 @@ export async function runLeadResearchWaterfall(params: {
     });
   }
 
+  let githubContext: {
+    username: string;
+    bio: string | null;
+    topRepos: Array<{ name: string; description: string | null; stars: number }>;
+  } | null = null;
+  let websiteSnapshot: string | null = null;
+
   if (ghRes) {
     if (!fullName && ghRes.fullName && isPlausiblePersonName(ghRes.fullName)) {
       fullName = ghRes.fullName;
@@ -424,6 +491,11 @@ export async function runLeadResearchWaterfall(params: {
       ...(ghRes.websiteUrl ? { website: ghRes.websiteUrl } : {}),
     });
     collectedEmails.push(...ghRes.emails);
+    githubContext = {
+      username: ghRes.username,
+      bio: ghRes.bio,
+      topRepos: ghRes.topRepos,
+    };
     addCitation(citations, {
       title: `${ghRes.username} on GitHub`,
       url: ghRes.profileUrl,
@@ -466,15 +538,34 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  // Opportunistic enrichment if cross-web search discovered a LinkedIn URL we haven't fetched yet
+  // Opportunistic enrichment if cross-web search discovered a LinkedIn or GitHub URL we haven't fetched yet
   if (
-    !liRes &&
-    socials.linkedin &&
+    ((!liRes && socials.linkedin) || (!ghRes && socials.github)) &&
     externalDiscoveryCalls < 5 &&
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 8_000
   ) {
-    externalDiscoveryCalls += 1;
-    const discoveredLi = await fetchLinkedInProfile(socials.linkedin);
+    const oppLiPromise =
+      !liRes && socials.linkedin
+        ? (() => {
+            externalDiscoveryCalls += 1;
+            return fetchLinkedInProfile(socials.linkedin);
+          })()
+        : Promise.resolve(null);
+    const oppGhPromise =
+      !ghRes && socials.github && externalDiscoveryCalls < 5
+        ? (() => {
+            const ghUser = socials.github.split("github.com/")[1]?.split("/")[0] ?? "";
+            if (!ghUser) return Promise.resolve(null);
+            externalDiscoveryCalls += 1;
+            return fetchGitHubProfile(ghUser);
+          })()
+        : Promise.resolve(null);
+
+    const [discoveredLi, discoveredGh] = await Promise.all([
+      oppLiPromise,
+      oppGhPromise,
+    ]);
+
     if (discoveredLi) {
       fullName = fullName || discoveredLi.fullName;
       headline = headline || discoveredLi.headline;
@@ -491,6 +582,33 @@ export async function runLeadResearchWaterfall(params: {
         kind: "linkedin",
       });
     }
+
+    if (discoveredGh) {
+      if (!fullName && discoveredGh.fullName && isPlausiblePersonName(discoveredGh.fullName)) {
+        fullName = discoveredGh.fullName;
+      }
+      if (!headline && discoveredGh.bio) headline = discoveredGh.bio.slice(0, 140);
+      companyName = companyName || discoveredGh.companyName;
+      companyDomain = companyDomain || discoveredGh.companyDomain;
+      location = location || discoveredGh.location;
+      avatarUrl = avatarUrl || discoveredGh.avatarUrl;
+      socials = mergeLeadSocials(socials, {
+        github: discoveredGh.profileUrl,
+        ...(discoveredGh.xHandle ? { x: `https://x.com/${discoveredGh.xHandle}` } : {}),
+        ...(discoveredGh.websiteUrl ? { website: discoveredGh.websiteUrl } : {}),
+      });
+      collectedEmails.push(...discoveredGh.emails);
+      githubContext = {
+        username: discoveredGh.username,
+        bio: discoveredGh.bio,
+        topRepos: discoveredGh.topRepos,
+      };
+      addCitation(citations, {
+        title: `${discoveredGh.username} on GitHub`,
+        url: discoveredGh.profileUrl,
+        kind: "github",
+      });
+    }
   }
 
   const profileCountFound = Object.values(socials).filter(Boolean).length;
@@ -504,34 +622,37 @@ export async function runLeadResearchWaterfall(params: {
         : "Completed public profile pass",
   });
 
-  // ── Step 2: Crawl company domain, subpages & RDAP ────────────────────────
+  // ── Step 2: Crawl company domain, portfolio & RDAP ───────────────────────
   emitStep({
     id: "company",
-    label: "Scanning company domain and contact pages",
-    status: companyDomain ? "running" : "skipped",
-    detail: companyDomain ?? "No company domain resolved yet",
+    label: "Cross-referencing web & socials",
+    status: companyDomain || socials.website ? "running" : "skipped",
+    detail: companyDomain ?? socials.website ?? "No website domain resolved",
   });
 
   const extraSubpageUrls: string[] = [];
+  const primarySiteUrl = companyDomain
+    ? `https://${companyDomain}`
+    : socials.website || null;
   if (
-    companyDomain &&
+    primarySiteUrl &&
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 5_500
   ) {
-    const siteUrl = `https://${companyDomain}`;
     const [homepageRes, rdapRes] = await Promise.all([
-      safeFetchPublicUrl(siteUrl, {
+      safeFetchPublicUrl(primarySiteUrl, {
         timeoutMs: 4_500,
         headers: {
           "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
           Accept: "text/html",
         },
       }).catch(() => null),
-      lookupDomainRdap(siteUrl),
+      lookupDomainRdap(primarySiteUrl),
     ]);
 
     if (homepageRes && homepageRes.status >= 200 && homepageRes.status < 400) {
+      websiteSnapshot = extractSiteSnapshot(homepageRes.bodyText, homepageRes.url);
       addCitation(citations, {
-        title: companyDomain,
+        title: companyDomain || homepageRes.url,
         url: homepageRes.url,
         kind: "website",
       });
@@ -581,9 +702,9 @@ export async function runLeadResearchWaterfall(params: {
 
     emitStep({
       id: "company",
-      label: "Scanning company domain and contact pages",
+      label: "Cross-referencing web & socials",
       status: "done",
-      detail: `Scanned ${companyDomain}`,
+      detail: `Scanned ${companyDomain || primarySiteUrl}`,
     });
   }
 
@@ -610,7 +731,7 @@ export async function runLeadResearchWaterfall(params: {
   // ── Step 3: Run Email Waterfall + Verification ───────────────────────────
   emitStep({
     id: "email",
-    label: "Verifying work email",
+    label: "Scanning domain & verifying mailbox",
     status: "running",
   });
 
@@ -635,7 +756,7 @@ export async function runLeadResearchWaterfall(params: {
 
   emitStep({
     id: "email",
-    label: "Verifying work email",
+    label: "Scanning domain & verifying mailbox",
     status: "done",
     detail: emailDetail,
   });
@@ -643,7 +764,7 @@ export async function runLeadResearchWaterfall(params: {
   // ── Step 4: Synthesize grounded bio & hooks (zero hallucinated facts) ────
   emitStep({
     id: "synthesize",
-    label: "Synthesizing contact dossier",
+    label: "Synthesizing dossier & hooks",
     status: "running",
   });
 
@@ -669,9 +790,13 @@ export async function runLeadResearchWaterfall(params: {
     whatsappUrl: buildWhatsAppUrl(phone),
     socials,
     recentSignals: recentSignals.slice(0, 4),
-    outreachHooks: buildDeterministicHooks({
+    outreachHooks: buildGroundedDeterministicHooks({
       fullName,
+      headline,
       companyName,
+      companyDomain,
+      websiteSnapshot,
+      githubRepos: githubContext?.topRepos,
       recentSignals,
       leadContext: input.leadContext,
     }),
@@ -686,8 +811,9 @@ export async function runLeadResearchWaterfall(params: {
     const systemPrompt = [
       "You are an executive B2B lead researcher summarizing verified dossier findings.",
       "CRITICAL RULE: NEVER invent or guess any email address, phone number, job title, or URL that is not in the provided verified JSON.",
-      "Keep bioSummary concise (2 sentences max, <= 280 chars), grounded strictly in the provided facts, and zero emojis.",
-      "Return 2 to 3 specific outreachHooks (<= 150 chars each) based only on the verified signals/headline/company — ZERO buzzwords ('synergy', 'synergies', 'revolutionize', 'game-changer', 'delve into').",
+      "bioSummary: Write a crisp 2-3 sentence executive brief explaining who the person is, what they build or lead using concrete details (domain, GitHub repos, or website copy), and the single sharpest outreach channel (<= 340 chars, zero emojis).",
+      "outreachHooks: Return 2 to 3 concrete, specific hooks (<= 150 chars each) grounded directly in their actual website/project, GitHub repositories, headline, or thread context.",
+      "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
       'Return valid JSON only: {"bioSummary":"...","outreachHooks":["...","..."]}',
     ].join("\n");
 
@@ -707,6 +833,8 @@ export async function runLeadResearchWaterfall(params: {
         (key) => Boolean(baseDossier.socials[key as keyof LeadSocials])
       ),
       recentSignals: baseDossier.recentSignals,
+      websiteSnapshot,
+      githubContext,
       leadThread: input.leadContext?.title ?? null,
     });
 
@@ -732,7 +860,7 @@ export async function runLeadResearchWaterfall(params: {
 
   emitStep({
     id: "synthesize",
-    label: "Synthesizing contact dossier",
+    label: "Synthesizing dossier & hooks",
     status: "done",
     detail: finalDossier.fullName ?? finalDossier.companyDomain ?? "Ready",
   });
@@ -764,6 +892,7 @@ export async function runLeadFollowUpTurn(params: {
   switchToNewResearch: boolean;
   reply: string;
   steps: ResearchTraceStep[];
+  draft?: OutreachDraftPayload | null;
 }> {
   const { prompt, dossier, brandVoice, history, trace } = params;
   const trimmed = prompt.trim();
@@ -832,7 +961,8 @@ export async function runLeadFollowUpTurn(params: {
   const wantsLinkedInNote = /\blinkedin\b.*\b(note|connect|invite|message)\b/i.test(
     trimmed
   );
-  const wantsColdEmail = /\b(cold\s*email|email|draft|rewrite|shorter)\b/i.test(
+  const wantsXdm = /\b(x\s*dm|twitter\s*dm|dm\b)/i.test(trimmed);
+  const wantsColdEmail = /\b(cold\s*email|email|draft|rewrite|shorter|direct|softer)\b/i.test(
     trimmed
   );
 
@@ -916,13 +1046,22 @@ export async function runLeadFollowUpTurn(params: {
     }
   }
 
-  if (wantsLinkedInNote && reply.length > 280) {
+  if ((wantsLinkedInNote || wantsXdm) && reply.length > 280) {
     reply = `${reply.slice(0, 276).trimEnd()}...`;
   }
+
+  const draftChannel: OutreachDraftPayload["channel"] | null = wantsLinkedInNote
+    ? "linkedin_note"
+    : wantsXdm
+      ? "x_dm"
+      : wantsColdEmail
+        ? "cold_email"
+        : null;
 
   return {
     switchToNewResearch: false,
     reply,
     steps,
+    draft: draftChannel ? buildStructuredOutreachDraft(draftChannel, reply) : null,
   };
 }

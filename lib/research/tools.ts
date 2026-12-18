@@ -671,6 +671,12 @@ export async function fetchXUserProfile(
   }
 }
 
+export interface GitHubRepoHighlight {
+  name: string;
+  description: string | null;
+  stars: number;
+}
+
 export interface GitHubProfileData {
   username: string;
   fullName: string | null;
@@ -682,6 +688,7 @@ export interface GitHubProfileData {
   xHandle: string | null;
   avatarUrl: string | null;
   emails: DiscoveredEmail[];
+  topRepos: GitHubRepoHighlight[];
   profileUrl: string;
 }
 
@@ -701,7 +708,7 @@ export async function fetchGitHubProfile(
   }
 
   try {
-    const [userRes, eventsRes] = await Promise.allSettled([
+    const [userRes, eventsRes, reposRes] = await Promise.allSettled([
       fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
         headers,
         signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
@@ -710,6 +717,15 @@ export async function fetchGitHubProfile(
         `https://api.github.com/users/${encodeURIComponent(
           username
         )}/events/public?per_page=15`,
+        {
+          headers,
+          signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+        }
+      ),
+      fetch(
+        `https://api.github.com/users/${encodeURIComponent(
+          username
+        )}/repos?sort=updated&per_page=4`,
         {
           headers,
           signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
@@ -783,6 +799,35 @@ export async function fetchGitHubProfile(
       }
     }
 
+    const topRepos: GitHubRepoHighlight[] = [];
+    if (reposRes.status === "fulfilled" && reposRes.value.ok) {
+      const repos = (await reposRes.value.json()) as Array<{
+        name?: string;
+        description?: string | null;
+        stargazers_count?: number;
+        fork?: boolean;
+      }>;
+      if (Array.isArray(repos)) {
+        for (const repo of repos) {
+          if (repo.fork || typeof repo.name !== "string" || !repo.name.trim()) {
+            continue;
+          }
+          topRepos.push({
+            name: repo.name.trim(),
+            description:
+              typeof repo.description === "string" && repo.description.trim()
+                ? cleanText(repo.description).slice(0, 120)
+                : null,
+            stars:
+              typeof repo.stargazers_count === "number"
+                ? repo.stargazers_count
+                : 0,
+          });
+          if (topRepos.length >= 3) break;
+        }
+      }
+    }
+
     const companyDomain = normalizeCompanyDomainFromUrl(userJson.blog);
     const companyName =
       typeof userJson.company === "string" && userJson.company.trim()
@@ -800,6 +845,7 @@ export async function fetchGitHubProfile(
       xHandle: userJson.twitter_username?.trim() || null,
       avatarUrl: userJson.avatar_url || null,
       emails,
+      topRepos,
       profileUrl,
     };
   } catch {

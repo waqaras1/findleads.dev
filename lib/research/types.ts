@@ -83,11 +83,20 @@ export interface ResearchTraceStep {
   detail?: string;
 }
 
+export interface OutreachDraftPayload {
+  channel: "cold_email" | "linkedin_note" | "x_dm";
+  subject?: string | null;
+  body: string;
+  wordCount: number;
+  charCount: number;
+}
+
 export interface ResearchChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   steps?: ResearchTraceStep[];
+  draft?: OutreachDraftPayload | null;
   createdAt: string;
 }
 

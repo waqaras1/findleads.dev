@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { callStructuredJson } from "@/lib/radar/llm";
-import { getDossierById } from "@/lib/research/store";
+import { getDossierById, upsertDossierForUser } from "@/lib/research/store";
+import { buildStructuredOutreachDraft } from "@/lib/research/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -147,11 +148,28 @@ export async function POST(request: Request) {
     messageText = `${messageText.slice(0, 276).trimEnd()}...`;
   }
 
+  const draft = buildStructuredOutreachDraft(channel, messageText);
+  const savedMessage = {
+    id: crypto.randomUUID(),
+    role: "assistant" as const,
+    content: messageText,
+    draft,
+    createdAt: new Date().toISOString(),
+  };
+
+  await upsertDossierForUser(
+    ctx.user.id,
+    record.inputQuery,
+    record.dossier,
+    [...record.messages, savedMessage]
+  );
+
   return NextResponse.json(
     {
       dossierId: record.id,
       channel,
       messageText,
+      draft,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

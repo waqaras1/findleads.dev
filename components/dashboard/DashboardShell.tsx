@@ -44,6 +44,7 @@ import { runStreamingScan } from "@/lib/radar/stream-client";
 import type {
   DossierHistoryRecord,
   LeadDossier,
+  OutreachDraftPayload,
   ResearchAgentStreamEvent,
   ResearchChatMessage,
   ResearchLeadContext,
@@ -154,15 +155,11 @@ export function DashboardShell({
   const [dossiers, setDossiers] = useState<DossierHistoryRecord[]>(
     initialRecentDossiers
   );
-  const [activeDossierId, setActiveDossierId] = useState<string | null>(
-    initialRecentDossiers[0]?.id ?? null
-  );
-  const [activeDossier, setActiveDossier] = useState<LeadDossier | null>(
-    initialRecentDossiers[0]?.dossier ?? null
-  );
+  const [activeDossierId, setActiveDossierId] = useState<string | null>(null);
+  const [activeDossier, setActiveDossier] = useState<LeadDossier | null>(null);
   const [researchMessages, setResearchMessages] = useState<
     ResearchChatMessage[]
-  >(initialRecentDossiers[0]?.messages ?? []);
+  >([]);
   const [researchSteps, setResearchSteps] = useState<ResearchTraceStep[]>([]);
   const [researchStreaming, setResearchStreaming] = useState(false);
   const [outreachBusy, setOutreachBusy] = useState(false);
@@ -1380,6 +1377,7 @@ export function DashboardShell({
       });
       const data = (await response.json().catch(() => ({}))) as {
         messageText?: string;
+        draft?: OutreachDraftPayload | null;
         error?: string;
         code?: string;
       };
@@ -1396,11 +1394,32 @@ export function DashboardShell({
           id: `outreach-${Date.now()}`,
           role: "assistant",
           content: data.messageText!,
+          ...(data.draft ? { draft: data.draft } : {}),
           createdAt: new Date().toISOString(),
         },
       ]);
+      void fetchDossiers();
     } finally {
       setOutreachBusy(false);
+    }
+  };
+
+  const handleDeleteDossier = async (id: string) => {
+    try {
+      const res = await fetch(`/api/research/dossiers/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) return;
+      setDossiers((prev) => prev.filter((item) => item.id !== id));
+      if (activeDossierId === id) {
+        setActiveDossierId(null);
+        setActiveDossier(null);
+        setResearchMessages([]);
+        setResearchSteps([]);
+        setResearchError(null);
+      }
+    } catch {
+      // Ignore network errors silently
     }
   };
 
@@ -2026,6 +2045,7 @@ export function DashboardShell({
                 setResearchError(null);
               }}
               onDraftOutreach={handleDraftOutreachFromResearch}
+              onDeleteDossier={handleDeleteDossier}
               onSaveToPipeline={handleSaveDossierToPipeline}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />

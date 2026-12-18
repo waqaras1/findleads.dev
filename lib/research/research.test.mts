@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sanitizeSynthesizedDossier } from "./agent.ts";
+import {
+  buildGroundedDeterministicHooks,
+  sanitizeSynthesizedDossier,
+} from "./agent.ts";
+import {
+  buildStructuredOutreachDraft,
+  isFreeEmailDomain,
+  looksLikeNewResearchTarget,
+} from "./utils.ts";
 import {
   buildPriorityOwnerPatterns,
   decodeCloudflareEmail,
@@ -341,4 +349,98 @@ test("email waterfall short-circuits on first catch_all pattern to conserve cred
   assert.equal(verifiedCalls[0], "jane@acme.io");
   assert.equal(res.bestEmail?.email, "jane@acme.io");
   assert.equal(res.bestEmail?.status, "catch_all");
+});
+
+test("sanitizeSynthesizedDossier strips banned generic boilerplate hooks and buildGroundedDeterministicHooks uses site & GitHub proof", () => {
+  const baseDossier: LeadDossier = {
+    cacheKey: "gh:janedev",
+    fullName: "Jane Dev",
+    headline: "Creator of FastQueue",
+    companyName: "FastQueue",
+    companyDomain: "fastqueue.dev",
+    location: null,
+    bioSummary: "Deterministic summary",
+    emails: [],
+    bestEmail: null,
+    socials: {
+      github: "https://github.com/janedev",
+      website: "https://fastqueue.dev",
+    },
+    recentSignals: [
+      {
+        text: "GitHub fastqueue/worker-pool: lightweight job runner",
+        url: "https://github.com/janedev/worker-pool",
+        source: "GitHub",
+      },
+    ],
+    outreachHooks: buildGroundedDeterministicHooks({
+      fullName: "Jane Dev",
+      companyName: "FastQueue",
+      companyDomain: "fastqueue.dev",
+      websiteSnapshot:
+        "Title: FastQueue - Sub-10ms background jobs for TypeScript\nSummary: Zero-config TypeScript worker queues without Redis.",
+      githubRepos: [
+        { name: "worker-pool", description: "lightweight TypeScript runner" },
+      ],
+      recentSignals: [
+        {
+          text: "GitHub fastqueue/worker-pool: lightweight job runner",
+          url: "https://github.com/janedev/worker-pool",
+          source: "GitHub",
+        },
+      ],
+    }),
+    sources: [],
+    updatedAt: "2026-12-19T00:00:00.000Z",
+  };
+
+  assert.ok(baseDossier.outreachHooks.length >= 1);
+  assert.ok(
+    baseDossier.outreachHooks.some(
+      (hook) =>
+        hook.includes("FastQueue") ||
+        hook.includes("worker-pool") ||
+        hook.includes("Sub-10ms")
+    )
+  );
+
+  const sanitized = sanitizeSynthesizedDossier({
+    verifiedDossier: baseDossier,
+    llmSynthesis: {
+      bioSummary: "Jane builds FastQueue and maintains worker-pool.",
+      outreachHooks: [
+        "Ask one low-friction diagnostic question about their roadmap.",
+        "Offer to explore potential synergies across teams.",
+        "Ask how FastQueue handles retry backpressure on bursty workloads.",
+      ],
+    },
+  });
+
+  assert.deepEqual(sanitized.outreachHooks, [
+    "Ask how FastQueue handles retry backpressure on bursty workloads.",
+  ]);
+});
+
+test("isFreeEmailDomain distinguishes direct consumer providers from company work domains", () => {
+  assert.equal(isFreeEmailDomain("founder@gmail.com"), true);
+  assert.equal(isFreeEmailDomain("hello@proton.me"), true);
+  assert.equal(isFreeEmailDomain("peer@cal.com"), false);
+  assert.equal(isFreeEmailDomain(null), false);
+});
+
+test("buildStructuredOutreachDraft extracts Subject, body, counts and looksLikeNewResearchTarget distinguishes follow-ups", () => {
+  const coldDraft = buildStructuredOutreachDraft(
+    "cold_email",
+    "Subject: Quick note on FastQueue\n\nSaw worker-pool crossed 140 stars. Curious how you benchmark queue throughput?\n\nBest,\nAlex"
+  );
+  assert.equal(coldDraft.channel, "cold_email");
+  assert.equal(coldDraft.subject, "Quick note on FastQueue");
+  assert.match(coldDraft.body, /^Saw worker-pool/);
+  assert.ok(coldDraft.wordCount >= 10);
+  assert.equal(coldDraft.charCount, coldDraft.body.length);
+
+  assert.equal(looksLikeNewResearchTarget("https://linkedin.com/in/peer-richelsen"), true);
+  assert.equal(looksLikeNewResearchTarget("@levelsio"), true);
+  assert.equal(looksLikeNewResearchTarget("Guillermo Rauch at Vercel"), true);
+  assert.equal(looksLikeNewResearchTarget("Make the last email shorter"), false);
 });

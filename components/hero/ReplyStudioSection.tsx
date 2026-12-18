@@ -13,6 +13,7 @@ import {
 import {
   ArrowRightIcon,
   CheckIcon,
+  CopyIcon,
   HackerNewsIcon,
   PlatformIcon,
   RedditIcon,
@@ -168,6 +169,7 @@ export function ReplyStudioSection({
     useState<ShowcaseToneId>("helpful_peer");
   const [selectedPlatformId, setSelectedPlatformId] =
     useState<ShowcasePlatformId>("reddit");
+  const [copiedExampleKey, setCopiedExampleKey] = useState<string | null>(null);
 
   const activeTone =
     SHOWCASE_TONES.find((tone) => tone.id === selectedToneId) ??
@@ -177,6 +179,30 @@ export function ReplyStudioSection({
     SHOWCASE_PLATFORMS[0];
   const activeDraftText = activePlatform.drafts[activeTone.id];
   const lengthReadout = formatLengthReadout(activePlatform.id, activeDraftText);
+  const currentExampleKey = `${activePlatform.id}-${activeTone.id}`;
+  const isExampleCopied = copiedExampleKey === currentExampleKey;
+
+  const handleCopyExample = async () => {
+    try {
+      await navigator.clipboard.writeText(activeDraftText);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = activeDraftText;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    setCopiedExampleKey(currentExampleKey);
+    window.setTimeout(() => {
+      setCopiedExampleKey((prev) => (prev === currentExampleKey ? null : prev));
+    }, 1800);
+  };
 
   return (
     <section
@@ -192,7 +218,8 @@ export function ReplyStudioSection({
               tilt="left"
               initialDelayMs={300}
               items={HEADLINE_SQUIRCLE_ITEMS}
-            />{" "}
+            />
+            <br className="hidden sm:block" />{" "}
             <MetallicText>not a</MetallicText>{" "}
             <span className="text-[#34D399]">spam bot.</span>
           </SectionHeadline>
@@ -265,8 +292,30 @@ export function ReplyStudioSection({
               </div>
             </div>
 
-            <div className="flex flex-col justify-between bg-[#0B0B0E] p-6 sm:p-8 lg:col-span-7">
-              <div>
+            <div className="relative flex flex-col justify-between overflow-hidden bg-[#0B0B0E] p-6 sm:p-8 lg:col-span-7">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-[0.07]"
+                style={{
+                  backgroundImage:
+                    "radial-gradient(rgba(255, 255, 255, 0.35) 1px, transparent 1px)",
+                  backgroundSize: "22px 22px",
+                  maskImage:
+                    "radial-gradient(ellipse 80% 70% at 65% 45%, #000 10%, transparent 80%)",
+                  WebkitMaskImage:
+                    "radial-gradient(ellipse 80% 70% at 65% 45%, #000 10%, transparent 80%)",
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-3.5 right-3.5 h-2 w-2 border-t border-r border-white/[0.10]"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-3.5 bottom-3.5 h-2 w-2 border-r border-b border-white/[0.10]"
+              />
+
+              <div className="relative z-10">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div
                     role="tablist"
@@ -304,19 +353,18 @@ export function ReplyStudioSection({
                   </span>
                 </div>
 
-                <blockquote className="mt-5 border-l-2 border-white/[0.12] pl-3.5 text-[13.5px] leading-[1.55] text-zinc-400">
-                  &ldquo;{activePlatform.quote}&rdquo;
-                </blockquote>
+                <div key={currentExampleKey} className="fl-draft-swap">
+                  <blockquote className="mt-5 border-l-2 border-white/[0.12] pl-3.5 text-[13.5px] leading-[1.55] text-zinc-400">
+                    &ldquo;{activePlatform.quote}&rdquo;
+                  </blockquote>
 
-                <div
-                  key={`${activePlatform.id}-${activeTone.id}`}
-                  className="animate-placeholder-in mt-5 whitespace-pre-line text-[14px] leading-[1.68] text-zinc-100"
-                >
-                  {activeDraftText}
+                  <div className="mt-5 whitespace-pre-line text-[14px] leading-[1.68] text-zinc-100">
+                    {activeDraftText}
+                  </div>
                 </div>
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-5">
+              <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-5">
                 <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-zinc-400">
                   {QUIET_CHECKS.map((label) => (
                     <li key={label} className="inline-flex items-center gap-1.5">
@@ -326,9 +374,29 @@ export function ReplyStudioSection({
                   ))}
                 </ul>
 
-                <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
-                  {lengthReadout}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                    {lengthReadout}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyExample()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.10] bg-white/[0.03] px-2.5 py-1 text-[11.5px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    {isExampleCopied ? (
+                      <>
+                        <CheckIcon className="h-3 w-3 text-[#10B981]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon className="h-3 w-3 text-zinc-400" />
+                        <span>Copy example</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

@@ -72,18 +72,70 @@ export function ClosingCtaSection({
 
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-[calc(100%-38px)] left-1/2 h-[1600px] w-[1600px] -translate-x-1/2 rounded-full border border-emerald-400/35 bg-gradient-to-b from-emerald-500/[0.08] via-transparent to-transparent shadow-[0_-18px_60px_-10px_rgba(16,185,129,0.25)]"
+            className="pointer-events-none absolute top-[calc(100%-52px)] left-1/2 h-[1600px] w-[1600px] -translate-x-1/2 rounded-full border border-emerald-400/55 bg-gradient-to-b from-emerald-500/[0.12] via-transparent to-transparent shadow-[0_-18px_70px_-8px_rgba(16,185,129,0.42)]"
             style={{
               maskImage:
-                "radial-gradient(ellipse 52% 16% at 50% 0%, #000 18%, transparent 80%)",
+                "radial-gradient(ellipse 52% 18% at 50% 0%, #000 22%, transparent 80%)",
               WebkitMaskImage:
-                "radial-gradient(ellipse 52% 16% at 50% 0%, #000 18%, transparent 80%)",
+                "radial-gradient(ellipse 52% 18% at 50% 0%, #000 22%, transparent 80%)",
             }}
           />
 
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 1000 420"
+            fill="none"
+            className="pointer-events-none absolute inset-0 hidden h-full w-full select-none md:block"
+          >
+            <g stroke="rgba(255, 255, 255, 0.06)" strokeWidth="1">
+              <circle cx="500" cy="460" r="360" />
+              <circle cx="500" cy="460" r="460" strokeDasharray="3 8" />
+            </g>
+
+            <path
+              d="M 88 92 C 88 215, 210 295, 290 385"
+              stroke="rgba(255, 255, 255, 0.09)"
+              strokeWidth="1"
+            />
+            <path
+              d="M 142 225 C 142 290, 235 335, 315 392"
+              stroke="rgba(16, 185, 129, 0.24)"
+              strokeWidth="1"
+            />
+            <path
+              d="M 912 92 C 912 215, 790 295, 710 385"
+              stroke="rgba(255, 255, 255, 0.09)"
+              strokeWidth="1"
+            />
+            <path
+              d="M 858 225 C 858 290, 765 335, 685 392"
+              stroke="rgba(16, 185, 129, 0.24)"
+              strokeWidth="1"
+            />
+
+            {[
+              { cx: 88, cy: 92, color: "#FF4500" },
+              { cx: 142, cy: 225, color: "#FF6600" },
+              { cx: 912, cy: 92, color: "#FAFAFA" },
+              { cx: 858, cy: 225, color: "#0A66C2" },
+            ].map((node) => (
+              <g key={`${node.cx}-${node.cy}`}>
+                <circle
+                  cx={node.cx}
+                  cy={node.cy}
+                  r="11"
+                  stroke="rgba(255, 255, 255, 0.14)"
+                  strokeWidth="1"
+                />
+                <circle cx={node.cx} cy={node.cy} r="2" fill={node.color} />
+              </g>
+            ))}
+          </svg>
+
           <div className="relative z-10">
             <SectionHeadline id="closing-cta-heading">
-              <MetallicText>Your next ten customers</MetallicText>{" "}
+              <MetallicText>Your next ten customers</MetallicText>
+              <br className="hidden sm:block" />{" "}
               <span
                 aria-hidden="true"
                 className="relative -top-[0.06em] mx-1.5 inline-flex h-[0.76em] w-[0.76em] -rotate-3 items-center justify-center rounded-[0.23em] bg-[#0A1F17] align-middle ring-1 ring-emerald-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_24px_-6px_rgba(0,0,0,0.75)] select-none transition-transform duration-200 hover:rotate-0 sm:mx-2.5"
@@ -91,7 +143,7 @@ export function ClosingCtaSection({
                 <FindLeadsMark className="h-[64%] w-[64%]" />
               </span>{" "}
               <MetallicText>are</MetallicText>{" "}
-              <span className="text-[#34D399]">asking now.</span>
+              <span className="text-[#34D399]">asking right now.</span>
             </SectionHeadline>
 
             <p className="mx-auto mt-3 max-w-[480px] text-balance text-[15px] leading-relaxed text-zinc-400">

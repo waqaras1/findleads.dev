@@ -22,7 +22,7 @@ export function SectionHeadline({
   return (
     <h2
       id={id}
-      className={`mx-auto max-w-[760px] pb-1 text-center text-[30px] font-semibold leading-[1.12] tracking-[-0.035em] text-white sm:text-[40px] lg:text-[44px] ${className}`.trim()}
+      className={`mx-auto max-w-[760px] text-balance pb-1 text-center text-[30px] font-semibold leading-[1.12] tracking-[-0.035em] text-white sm:text-[40px] lg:text-[44px] ${className}`.trim()}
     >
       {children}
     </h2>

@@ -824,17 +824,65 @@ export function LandingShell() {
           onOpenPipeline={() => router.push("/dashboard?view=pipeline")}
           onOpenUpgrade={handleOpenUpgrade}
         />
-        <ReplyStudioSection onPreviewReplyStudio={handlePreviewReplyStudio} />
-        <PricingSection
-          isPro={isPro}
-          onFocusScanBar={handleFocusCommandBar}
-          onUpgradeClick={handleOpenUpgrade}
-        />
-        <ClosingCtaSection
-          isPro={isPro}
-          onFocusScanBar={handleFocusCommandBar}
-          onUpgradeClick={handleOpenUpgrade}
-        />
+        <div className="relative mx-auto max-w-[1180px] border-white/[0.04] md:border-x">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative mt-16 h-px bg-white/[0.05]"
+          >
+            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
+            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+          </div>
+
+          <div className="relative">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[280px]"
+              style={{
+                background:
+                  "radial-gradient(ellipse 65% 260px at 50% 4%, rgba(255, 255, 255, 0.025), transparent 72%)",
+              }}
+            />
+            <ReplyStudioSection onPreviewReplyStudio={handlePreviewReplyStudio} />
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative mt-20 h-px bg-white/[0.05]"
+          >
+            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
+            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+          </div>
+
+          <div className="relative">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[300px]"
+              style={{
+                background:
+                  "radial-gradient(ellipse 65% 280px at 50% 6%, rgba(16, 185, 129, 0.055), transparent 72%)",
+              }}
+            />
+            <PricingSection
+              isPro={isPro}
+              onFocusScanBar={handleFocusCommandBar}
+              onUpgradeClick={handleOpenUpgrade}
+            />
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative mt-12 h-px bg-white/[0.05]"
+          >
+            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
+            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+          </div>
+
+          <ClosingCtaSection
+            isPro={isPro}
+            onFocusScanBar={handleFocusCommandBar}
+            onUpgradeClick={handleOpenUpgrade}
+          />
+        </div>
       </main>
       <Footer onOpenAuth={handleOpenAuth} onOpenUpgrade={handleOpenUpgrade} />
 

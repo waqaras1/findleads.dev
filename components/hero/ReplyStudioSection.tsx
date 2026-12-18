@@ -7,6 +7,7 @@ import {
 } from "@/components/hero/InlinePlatformSquircle";
 import { ScrollReveal } from "@/components/hero/ScrollReveal";
 import {
+  EmeraldMetallicText,
   MetallicText,
   SectionHeadline,
 } from "@/components/hero/SectionHeadline";
@@ -221,7 +222,7 @@ export function ReplyStudioSection({
             />
             <br className="hidden sm:block" />{" "}
             <MetallicText>not a</MetallicText>{" "}
-            <span className="text-[#34D399]">spam bot.</span>
+            <EmeraldMetallicText>spam bot.</EmeraldMetallicText>
           </SectionHeadline>
 
           <p className="mx-auto mt-3 max-w-[540px] text-balance text-center text-[15px] leading-relaxed text-zinc-400">

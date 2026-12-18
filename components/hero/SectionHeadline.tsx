@@ -7,11 +7,11 @@ interface SectionHeadlineProps {
 }
 
 export function MetallicText({ children }: { children: ReactNode }) {
-  return (
-    <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
-      {children}
-    </span>
-  );
+  return <span className="fl-silver-text">{children}</span>;
+}
+
+export function EmeraldMetallicText({ children }: { children: ReactNode }) {
+  return <span className="fl-emerald-text">{children}</span>;
 }
 
 export function SectionHeadline({
@@ -22,7 +22,7 @@ export function SectionHeadline({
   return (
     <h2
       id={id}
-      className={`mx-auto max-w-[760px] text-balance pb-1 text-center text-[30px] font-semibold leading-[1.12] tracking-[-0.035em] text-white sm:text-[40px] lg:text-[44px] ${className}`.trim()}
+      className={`fl-heading-group group/h1 cursor-default mx-auto max-w-[760px] text-balance pb-1 text-center text-[30px] font-semibold leading-[1.12] tracking-[-0.035em] text-white sm:text-[40px] lg:text-[44px] ${className}`.trim()}
     >
       {children}
     </h2>

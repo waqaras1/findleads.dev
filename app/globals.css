@@ -328,7 +328,79 @@ body {
   z-index: 1;
 }
 
+.fl-silver-text {
+  background-image:
+    linear-gradient(
+      110deg,
+      transparent 36%,
+      rgba(255, 255, 255, 0.98) 49%,
+      rgba(255, 255, 255, 0.22) 55%,
+      transparent 64%
+    ),
+    linear-gradient(
+      180deg,
+      #ffffff 0%,
+      #ececf0 38%,
+      #a1a1aa 76%,
+      #71717a 100%
+    );
+  background-size:
+    240% 100%,
+    100% 100%;
+  background-position:
+    140% 0,
+    0 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: background-position 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fl-emerald-text {
+  background-image:
+    linear-gradient(
+      110deg,
+      transparent 36%,
+      rgba(255, 255, 255, 0.95) 49%,
+      rgba(167, 243, 208, 0.3) 55%,
+      transparent 64%
+    ),
+    linear-gradient(180deg, #a7f3d0 0%, #34d399 48%, #059669 100%);
+  background-size:
+    240% 100%,
+    100% 100%;
+  background-position:
+    140% 0,
+    0 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: background-position 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fl-heading-group:hover .fl-silver-text,
+.fl-heading-group:hover .fl-emerald-text,
+.fl-silver-text:hover,
+.fl-emerald-text:hover {
+  background-position:
+    -55% 0,
+    0 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .fl-silver-text,
+  .fl-emerald-text,
+  .fl-heading-group:hover .fl-silver-text,
+  .fl-heading-group:hover .fl-emerald-text,
+  .fl-silver-text:hover,
+  .fl-emerald-text:hover {
+    background-position:
+      140% 0,
+      0 0 !important;
+    transition: none !important;
+  }
   .fl-reveal {
     opacity: 1 !important;
     transform: none !important;

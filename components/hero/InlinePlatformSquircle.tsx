@@ -60,7 +60,9 @@ export function InlinePlatformSquircle({
   }, [initialDelayMs, intervalMs, items.length]);
 
   const tiltClasses =
-    tilt === "left" ? "-rotate-3 hover:rotate-0" : "rotate-3 hover:rotate-0";
+    tilt === "left"
+      ? "-rotate-3 hover:rotate-0 group-hover/h1:rotate-0 group-hover/h1:scale-[1.03]"
+      : "rotate-3 hover:rotate-0 group-hover/h1:rotate-0 group-hover/h1:scale-[1.03]";
 
   const activeSurfaceClass =
     items[activeIndex]?.surfaceClass ?? DEFAULT_SURFACE_CLASS;

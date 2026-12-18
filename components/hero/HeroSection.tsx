@@ -276,11 +276,9 @@ export function HeroSection({
 
         <h1
           style={{ animationDelay: "70ms" }}
-          className="fl-rise-in mx-auto mt-4 max-w-[920px] text-center text-[34px] font-semibold leading-[1.08] tracking-[-0.038em] text-white sm:text-[52px] lg:text-[62px]"
+          className="fl-rise-in fl-heading-group group/h1 cursor-default mx-auto mt-4 max-w-[920px] pb-1 text-center text-[34px] font-semibold leading-[1.08] tracking-[-0.038em] text-white sm:text-[52px] lg:text-[62px]"
         >
-          <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
-            Find buyers
-          </span>
+          <span className="fl-silver-text">Find buyers</span>
           <span className="sr-only"> </span>
           <InlinePlatformSquircle
             tilt="left"
@@ -288,13 +286,9 @@ export function HeroSection({
             items={LEFT_SQUIRCLE_ITEMS}
           />
           <span className="sr-only"> </span>
-          <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
-            actively asking
-          </span>{" "}
+          <span className="fl-silver-text">actively asking</span>{" "}
           <span className="sm:block">
-            <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
-              for your product
-            </span>
+            <span className="fl-silver-text">for your product</span>
             <span className="sr-only"> </span>
             <InlinePlatformSquircle
               tilt="right"
@@ -302,9 +296,7 @@ export function HeroSection({
               items={RIGHT_SQUIRCLE_ITEMS}
             />
             <span className="sr-only"> </span>
-            <span className="bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
-              right now.
-            </span>
+            <span className="fl-silver-text">right now.</span>
           </span>
         </h1>
 

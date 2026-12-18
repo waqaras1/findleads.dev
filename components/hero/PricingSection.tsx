@@ -12,10 +12,18 @@ import {
 } from "@/components/hero/PricingCardArt";
 import { ScrollReveal } from "@/components/hero/ScrollReveal";
 import {
+  EmeraldMetallicText,
   MetallicText,
   SectionHeadline,
 } from "@/components/hero/SectionHeadline";
-import { CheckIcon, LinkedInIcon, PlatformIcon, XIcon } from "@/components/icons/PlatformIcons";
+import {
+  CheckIcon,
+  HackerNewsIcon,
+  LinkedInIcon,
+  PlatformIcon,
+  RedditIcon,
+  XIcon,
+} from "@/components/icons/PlatformIcons";
 import { ALL_PLATFORMS, type Platform } from "@/lib/radar/types";
 
 const PRICING_SQUIRCLE_ITEMS: SquircleItem[] = [
@@ -106,27 +114,53 @@ export function PricingSection({
               initialDelayMs={600}
               items={PRICING_SQUIRCLE_ITEMS}
             />{" "}
-            <span className="text-[#34D399]">real buyers show up.</span>
+            <EmeraldMetallicText>real buyers show up.</EmeraldMetallicText>
           </SectionHeadline>
         </div>
       </ScrollReveal>
 
       <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2">
         <ScrollReveal delayMs={60} className="h-full">
-          <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0E0E11] p-7 transition-colors duration-300 hover:border-white/[0.16] sm:p-8">
+          <div className="group relative flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0E0E11] transition-colors duration-300 hover:border-white/[0.16]">
             <FreeRadarArt />
 
-            <div className="relative z-10">
-              <h3 className="text-base font-semibold text-white">Free</h3>
-
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="font-mono text-4xl font-semibold tracking-[-0.03em] text-white">
-                  $0
+            <div className="relative z-10 flex flex-1 flex-col px-7 pt-2 pb-7 sm:px-8 sm:pb-8">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-semibold leading-6 text-white">
+                  Free
+                </h3>
+                <span className="text-xs leading-6 text-zinc-500">
+                  No card required
                 </span>
-                <span className="text-xs text-zinc-500">no card required</span>
               </div>
 
-              <ul className="mt-6 space-y-3 text-[13.5px] text-zinc-300">
+              <div className="mt-4 flex items-baseline gap-2">
+                <span className="fl-silver-text font-mono text-[42px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+                  $0
+                </span>
+                <span className="text-xs text-zinc-500">/ forever</span>
+              </div>
+
+              <div className="mt-5 mb-5 flex min-h-[68px] flex-col justify-between border-b border-white/[0.07] pb-5">
+                <div className="flex min-h-[26px] items-center gap-2">
+                  <span
+                    className="inline-flex items-center gap-2 opacity-70 grayscale-[30%]"
+                    aria-label="Preview of Reddit, Hacker News, and X"
+                  >
+                    <RedditIcon className="h-[22px] w-[22px] shrink-0" />
+                    <HackerNewsIcon className="h-[22px] w-[22px] shrink-0" />
+                    <XIcon tone="light" className="h-[20px] w-[20px] shrink-0" />
+                  </span>
+                  <span className="ml-1 text-xs text-zinc-500">
+                    +5 more on Pro
+                  </span>
+                </div>
+                <p className="text-xs leading-[18px] text-zinc-500">
+                  First 3 live threads unlocked per scan
+                </p>
+              </div>
+
+              <ul className="mb-7 flex-1 space-y-3 text-[13.5px] text-zinc-300">
                 {FREE_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5">
                     <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
@@ -134,18 +168,18 @@ export function PricingSection({
                   </li>
                 ))}
               </ul>
-            </div>
 
-            <a
-              href="#top"
-              onClick={(event) => {
-                event.preventDefault();
-                onFocusScanBar();
-              }}
-              className="fl-sweep [--sweep-bg:#FAFAFA] relative z-10 mt-8 inline-flex w-full cursor-pointer items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-5 py-2.5 text-xs font-semibold text-zinc-200 transition-[border-color,color] duration-300 hover:border-white/60 hover:text-[#09090B]"
-            >
-              <span>Scan a URL</span>
-            </a>
+              <a
+                href="#top"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onFocusScanBar();
+                }}
+                className="fl-sweep [--sweep-bg:#FAFAFA] mt-auto inline-flex w-full cursor-pointer items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-5 py-2.5 text-xs font-semibold text-zinc-200 transition-[border-color,color] duration-300 hover:border-white/60 hover:text-[#09090B]"
+              >
+                <span>Scan a URL</span>
+              </a>
+            </div>
           </div>
         </ScrollReveal>
 
@@ -153,26 +187,30 @@ export function PricingSection({
           <div
             ref={proCardRef}
             onMouseMove={handleProCardMouseMove}
-            className="fl-electrolite-card flex h-full flex-col justify-between rounded-[20px] border border-white/[0.14] bg-[#111114] p-7 sm:p-8"
+            className="fl-electrolite-card flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#111114]"
           >
             <ProRadarArt activePlatformIndex={activePlatformIndex} />
 
-            <div className="relative z-10">
+            <div className="relative z-10 flex flex-1 flex-col px-7 pt-2 pb-7 sm:px-8 sm:pb-8">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-semibold text-white">Pro</h3>
-                <span className="text-xs text-zinc-400">Cancel anytime</span>
+                <h3 className="text-base font-semibold leading-6 text-white">
+                  Pro
+                </h3>
+                <span className="text-xs leading-6 text-zinc-400">
+                  Cancel anytime
+                </span>
               </div>
 
-              <div className="mt-4 flex items-baseline gap-1.5">
-                <span className="font-mono text-4xl font-semibold tracking-[-0.03em] text-white">
+              <div className="mt-4 flex items-baseline gap-2">
+                <span className="fl-silver-text font-mono text-[42px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
                   $29
                 </span>
                 <span className="text-xs text-zinc-400">/ month</span>
               </div>
 
-              <div className="mt-4 space-y-2 border-b border-white/[0.06] pb-4">
+              <div className="mt-5 mb-5 flex min-h-[68px] flex-col justify-between border-b border-white/[0.07] pb-5">
                 <div
-                  className="flex flex-wrap items-center gap-1.5"
+                  className="flex min-h-[26px] flex-wrap items-center gap-1.5"
                   onMouseLeave={() => setHoveredPlatformIdx(null)}
                   aria-label="Interactive 8-platform coverage selector"
                 >
@@ -193,23 +231,26 @@ export function PricingSection({
                             prev === idx ? null : idx
                           )
                         }
-                        className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        className={`inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
                           isActive
-                            ? "border-emerald-400/50 bg-white/[0.10] scale-110"
-                            : "border-white/[0.08] bg-white/[0.02] opacity-80 hover:border-white/25 hover:opacity-100"
+                            ? "scale-110 bg-white/[0.09] ring-1 ring-emerald-400/55 opacity-100"
+                            : "opacity-80 hover:bg-white/[0.06] hover:ring-1 hover:ring-white/20 hover:opacity-100"
                         }`}
                       >
-                        <PlatformIcon platform={platform} className="h-3.5 w-3.5" />
+                        <PlatformIcon
+                          platform={platform}
+                          className="h-4 w-4"
+                        />
                       </button>
                     );
                   })}
                 </div>
-                <p className="min-h-[18px] text-xs text-zinc-400 transition-colors">
+                <p className="text-xs leading-[18px] text-zinc-400 transition-colors">
                   {platformCaption}
                 </p>
               </div>
 
-              <ul className="mt-5 space-y-3 text-[13.5px] text-zinc-200">
+              <ul className="mb-7 flex-1 space-y-3 text-[13.5px] text-zinc-200">
                 {PRO_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5">
                     <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
@@ -217,22 +258,22 @@ export function PricingSection({
                   </li>
                 ))}
               </ul>
-            </div>
 
-            {isPro ? (
-              <div className="relative z-10 mt-8 inline-flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-5 py-2.5 text-xs font-semibold text-zinc-200">
-                <CheckIcon className="h-4 w-4 text-[#10B981]" />
-                <span>Current plan</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={onUpgradeClick}
-                className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] relative z-10 mt-8 inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] hover:text-[#04120C]"
-              >
-                <span>Upgrade to Pro — $29/mo</span>
-              </button>
-            )}
+              {isPro ? (
+                <div className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-5 py-2.5 text-xs font-semibold text-zinc-200">
+                  <CheckIcon className="h-4 w-4 text-[#10B981]" />
+                  <span>Current plan</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onUpgradeClick}
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] mt-auto inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] hover:text-[#04120C]"
+                >
+                  <span>Upgrade to Pro — $29/mo</span>
+                </button>
+              )}
+            </div>
           </div>
         </ScrollReveal>
       </div>

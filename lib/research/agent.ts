@@ -43,6 +43,7 @@ import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   extractTitleFromSiteSnapshot,
+  isPlaceholderIdentityValue,
   sanitizeLeadHeadline,
 } from "./utils.ts";
 import {
@@ -667,13 +668,23 @@ export async function runLeadResearchWaterfall(params: {
 
   const shouldResolveCompanyDomain =
     !companyDomain && Boolean(anchor.companyName);
+  const exactPairSerperQuery =
+    !expectedLinkedInSlug && anchor.fullName && anchor.companyName
+      ? `"${anchor.fullName}" "${anchor.companyName}"`
+      : "";
 
-  const [serper1Settled, exaSettled, resolvedDomainSettled] =
+  const [serper1Settled, exactPairSettled, exaSettled, resolvedDomainSettled] =
     await Promise.allSettled([
       anchoredSerperQuery && externalDiscoveryCalls < 6
         ? (() => {
             externalDiscoveryCalls += 1;
             return withTimeout(searchPersonSerperXRay(anchoredSerperQuery), 5_000, null);
+          })()
+        : Promise.resolve(null),
+      exactPairSerperQuery && externalDiscoveryCalls < 6
+        ? (() => {
+            externalDiscoveryCalls += 1;
+            return withTimeout(searchPersonSerperXRay(exactPairSerperQuery), 5_000, null);
           })()
         : Promise.resolve(null),
       process.env.EXA_API_KEY?.trim() &&
@@ -691,6 +702,8 @@ export async function runLeadResearchWaterfall(params: {
 
   const serper1Res =
     serper1Settled.status === "fulfilled" ? serper1Settled.value : null;
+  const exactPairRes =
+    exactPairSettled.status === "fulfilled" ? exactPairSettled.value : null;
   const exaRes = exaSettled.status === "fulfilled" ? exaSettled.value : null;
   const resolvedEmployerDomain =
     resolvedDomainSettled.status === "fulfilled"
@@ -747,9 +760,17 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  // Strictly gate every Serper Phase 1B hit against AnchorIdentity
-  if (serper1Res) {
-    for (const hit of serper1Res.hits) {
+  // Strictly gate every Serper Phase 1B & exact-pair hit against AnchorIdentity
+  const discoveredPersonalSiteUrls: string[] = [];
+  const allSerperResults = [exactPairRes, serper1Res].filter(
+    (r): r is NonNullable<typeof r> => Boolean(r)
+  );
+  const seenHitUrls = new Set<string>();
+
+  for (const resBundle of allSerperResults) {
+    for (const hit of resBundle.hits) {
+      if (seenHitUrls.has(hit.link)) continue;
+      seenHitUrls.add(hit.link);
       if (
         !isCandidateSourceConsistentWithAnchor(
           { url: hit.link, title: hit.title, snippet: hit.snippet },
@@ -759,7 +780,16 @@ export async function runLeadResearchWaterfall(params: {
         continue;
       }
 
-      if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
+      if (hit.link.includes("linkedin.com/in/") && !socials.linkedin) {
+        const discoveredSlug = extractLinkedInSlug(hit.link);
+        if (discoveredSlug) {
+          socials.linkedin = `https://www.linkedin.com/in/${discoveredSlug}`;
+          if (!anchor.linkedinSlug) {
+            anchor.linkedinSlug = discoveredSlug;
+            anchor.linkedinUrl = socials.linkedin;
+          }
+        }
+      } else if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
         const xMatch = hit.link.match(/(?:x|twitter)\.com\/([a-zA-Z0-9_]{2,30})/i);
         if (xMatch?.[1] && !/^(i|intent|share|search|home|status)$/i.test(xMatch[1])) {
           const xUrl = `https://x.com/${xMatch[1]}`;
@@ -776,6 +806,27 @@ export async function runLeadResearchWaterfall(params: {
           if (isPersonalHandleForPerson(ghUrl, fullName, anchor.companyAliases)) {
             socials = mergeLeadSocials(socials, { github: ghUrl });
           }
+        }
+      }
+
+      // Detect corroborated personal portfolio websites (e.g. waqaras.vercel.app)
+      const hitDomain = resBundle.candidateDomains.find((d) =>
+        hit.link.toLowerCase().includes(d.toLowerCase())
+      );
+      if (hitDomain) {
+        const cleanHitDomain = hitDomain.toLowerCase().replace(/^www\./, "");
+        const cleanCompanyDom = (companyDomain ?? "").toLowerCase().replace(/^www\./, "");
+        if (
+          cleanHitDomain !== cleanCompanyDom &&
+          !socials.website &&
+          /(?:portfolio|vercel\.app|netlify\.app|github\.io|\.dev$|\.me$)/i.test(
+            cleanHitDomain + " " + hit.title
+          )
+        ) {
+          socials.website = `https://${cleanHitDomain}`;
+          discoveredPersonalSiteUrls.push(`https://${cleanHitDomain}`);
+        } else if (cleanHitDomain !== cleanCompanyDom && discoveredPersonalSiteUrls.length < 2) {
+          discoveredPersonalSiteUrls.push(`https://${cleanHitDomain}`);
         }
       }
 
@@ -808,7 +859,7 @@ export async function runLeadResearchWaterfall(params: {
       }
 
       if (!companyDomain && !anchor.linkedinSlug) {
-        const dom = serper1Res.candidateDomains.find((d) => hit.link.includes(d));
+        const dom = resBundle.candidateDomains.find((d) => hit.link.includes(d));
         if (dom) {
           companyDomain = dom;
           socials = mergeLeadSocials(socials, { website: `https://${dom}` });
@@ -835,8 +886,8 @@ export async function runLeadResearchWaterfall(params: {
       }
     }
 
-    for (const email of serper1Res.emails) {
-      const matchedHit = serper1Res.hits.find((h) => h.link === email.sourceUrl);
+    for (const email of resBundle.emails) {
+      const matchedHit = resBundle.hits.find((h) => h.link === email.sourceUrl);
       if (
         !email.sourceUrl ||
         isCandidateSourceConsistentWithAnchor(
@@ -902,7 +953,10 @@ export async function runLeadResearchWaterfall(params: {
     primarySiteUrl &&
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 5_500
   ) {
-    const [homepageRes, rdapRes] = await Promise.all([
+    const personalPortfolioToCrawl = discoveredPersonalSiteUrls.find(
+      (u) => u.replace(/\/+$/, "").toLowerCase() !== primarySiteUrl.replace(/\/+$/, "").toLowerCase()
+    );
+    const [homepageRes, personalSiteRes, rdapRes] = await Promise.all([
       withTimeout(
         safeFetchPublicUrl(primarySiteUrl, {
           timeoutMs: 3_800,
@@ -914,8 +968,59 @@ export async function runLeadResearchWaterfall(params: {
         4_000,
         null
       ),
+      personalPortfolioToCrawl
+        ? withTimeout(
+            safeFetchPublicUrl(personalPortfolioToCrawl, {
+              timeoutMs: 3_800,
+              headers: {
+                "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+                Accept: "text/html",
+              },
+            }).catch(() => null),
+            4_000,
+            null
+          )
+        : Promise.resolve(null),
       withTimeout(lookupDomainRdap(primarySiteUrl), 4_000, null),
     ]);
+
+    if (
+      personalSiteRes &&
+      personalSiteRes.status >= 200 &&
+      personalSiteRes.status < 400
+    ) {
+      const pSocials = extractCanonicalSocialProfiles(
+        personalSiteRes.bodyText,
+        personalSiteRes.url
+      );
+      for (const [key, val] of Object.entries(pSocials)) {
+        if (!val) continue;
+        if (isPersonalHandleForPerson(val, fullName, anchor.companyAliases)) {
+          socials = mergeLeadSocials(socials, { [key]: val });
+        }
+      }
+      const pEmails = personalSiteRes.bodyText.match(
+        /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi
+      );
+      for (const rawEmail of pEmails ?? []) {
+        const cleanEmail = rawEmail.toLowerCase();
+        if (!isPlaceholderOrJunkEmail(cleanEmail) && !collectedEmails.some((e) => e.email === cleanEmail)) {
+          collectedEmails.push({
+            email: cleanEmail,
+            status: "public",
+            source: "Personal website",
+            sourceUrl: personalSiteRes.url,
+            isGeneric: isGenericRoleEmail(cleanEmail),
+          });
+        }
+      }
+      extraSubpageUrls.push(personalSiteRes.url);
+      addCitation(citations, {
+        title: personalSiteRes.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, ""),
+        url: personalSiteRes.url,
+        kind: "website",
+      });
+    }
 
   if (
     homepageRes &&
@@ -1101,17 +1206,28 @@ export async function runLeadResearchWaterfall(params: {
     githubRepos: githubContext?.topRepos,
   });
 
+  const safeFullName = isPlaceholderIdentityValue(fullName)
+    ? anchor.fullName && !isPlaceholderIdentityValue(anchor.fullName)
+      ? anchor.fullName
+      : null
+    : fullName;
+  const safeCompanyName = isPlaceholderIdentityValue(companyName)
+    ? anchor.companyName && !isPlaceholderIdentityValue(anchor.companyName)
+      ? anchor.companyName
+      : null
+    : companyName;
+
   const baseDossier: LeadDossier = {
     cacheKey,
-    fullName,
-    headline: cleanHeadline,
-    companyName,
+    fullName: safeFullName,
+    headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
+    companyName: safeCompanyName,
     companyDomain,
     location,
     bioSummary: buildDeterministicSummary({
-      fullName,
-      headline: cleanHeadline,
-      companyName,
+      fullName: safeFullName,
+      headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
+      companyName: safeCompanyName,
       companyDomain,
       bestEmail: waterfallResult.bestEmail,
       socials,
@@ -1210,8 +1326,10 @@ export async function runLeadResearchWaterfall(params: {
           .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "")
           .trim()
       : "";
+  const briefHasPlaceholder =
+    /\b(?:unknown company|unknown contact|unknown is a)\b/i.test(rawBrief);
   const finalBriefMarkdown =
-    rawBrief.length >= 60 && rawBrief.includes("**")
+    rawBrief.length >= 60 && rawBrief.includes("**") && !briefHasPlaceholder
       ? rawBrief
       : deterministicBrief;
 

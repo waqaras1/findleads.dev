@@ -177,11 +177,9 @@ export function isCandidateSourceConsistentWithAnchor(
 
   const urlLower = candidate.url.toLowerCase();
 
-  // 1. Strict LinkedIn /in/ slug isolation
-  if (urlLower.includes("linkedin.com/in/")) {
-    if (anchor.linkedinSlug) {
-      return matchesExactLinkedInSlug(candidate.url, anchor.linkedinSlug);
-    }
+  // 1. Strict LinkedIn /in/ slug isolation (ONLY when an exact slug is already locked!)
+  if (urlLower.includes("linkedin.com/in/") && anchor.linkedinSlug) {
+    return matchesExactLinkedInSlug(candidate.url, anchor.linkedinSlug);
   }
 
   // 2. Strict LinkedIn /posts/ slug isolation

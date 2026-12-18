@@ -8,6 +8,8 @@ import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   detectResearchInputPreview,
+  formatSafeDossierTitle,
+  hasVerifiedSubstance,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
   sanitizeLeadHeadline,
@@ -39,6 +41,7 @@ import {
 import {
   buildExaPeopleRequestBody,
   extractLinkedInAnchorFromSerperResult,
+  isConversationalGreetingOrHelp,
   parseEntityHints,
 } from "./tools.ts";
 import type { LeadDossier } from "./types.ts";
@@ -716,4 +719,109 @@ test("buildDeterministicBriefMarkdown never truncates with dangling stopwords li
 
   assert.equal(/\b(?:and|or|the|with|in|of|for)\.\s*$/im.test(brief.split("\n")[0] ?? ""), false);
   assert.equal(brief.includes("innovators, and."), false);
+});
+
+test("isConversationalGreetingOrHelp and parseEntityHints handle greetings and flexible Name+Company formats", () => {
+  for (const greet of ["Hi", "Hello", "Hey!", "Help", "what can you do"]) {
+    assert.equal(isConversationalGreetingOrHelp(greet), true);
+    const parsed = parseEntityHints(greet);
+    assert.equal(parsed.ambiguousPrompt, true);
+    assert.equal(parsed.isGreetingOrHelp, true);
+    assert.equal(parsed.displayLabel, "New Research");
+  }
+
+  assert.equal(isConversationalGreetingOrHelp("Waqar Ahmed, BotraAI"), false);
+  assert.equal(
+    isConversationalGreetingOrHelp("https://www.linkedin.com/in/jordanmazer/"),
+    false
+  );
+
+  for (const input of [
+    "Waqar Ahmed, BotraAI",
+    "Waqar Ahmed - BotraAI",
+    "Waqar Ahmed (BotraAI)",
+    "Waqar Ahmed at BotraAI",
+    "Waqar Ahmed | BotraAI",
+  ]) {
+    const hints = parseEntityHints(input);
+    assert.equal(hints.nameHint, "Waqar Ahmed", `failed nameHint for: ${input}`);
+    assert.equal(hints.companyHint, "BotraAI", `failed companyHint for: ${input}`);
+    assert.equal(hints.ambiguousPrompt, false, `unexpected ambiguous for: ${input}`);
+    assert.equal(hints.displayLabel, "Waqar Ahmed · BotraAI");
+  }
+});
+
+test("formatSafeDossierTitle and hasVerifiedSubstance block cache-key leaks and empty dossiers", () => {
+  assert.equal(
+    formatSafeDossierTitle({
+      cacheKey: "v3:q:084515acc50656b5",
+      fullName: null,
+      companyName: null,
+      companyDomain: null,
+    }),
+    "Unresolved Contact"
+  );
+  assert.equal(
+    formatSafeDossierTitle({
+      cacheKey: "v3:q:084515acc50656b5",
+      fullName: "Unknown",
+      companyName: "Unknown Company",
+      companyDomain: null,
+    }),
+    "Unresolved Contact"
+  );
+
+  const emptyDossier: LeadDossier = {
+    cacheKey: "v3:q:084515acc50656b5",
+    fullName: null,
+    headline: null,
+    companyName: null,
+    companyDomain: null,
+    location: null,
+    bioSummary: "",
+    emails: [],
+    bestEmail: null,
+    socials: {},
+    recentSignals: [],
+    outreachHooks: [],
+    sources: [],
+    updatedAt: "2026-12-19T00:00:00.000Z",
+  };
+  assert.equal(hasVerifiedSubstance(emptyDossier), false);
+
+  const waqarAnchor: AnchorIdentity = {
+    linkedinUrl: null,
+    linkedinSlug: null,
+    xHandle: null,
+    githubUsername: null,
+    fullName: "Waqar Ahmed",
+    headline: null,
+    companyName: "BotraAI",
+    companyAliases: ["botraai"],
+    companyDomain: null,
+    location: null,
+    isLocked: true,
+  };
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://waqaras.vercel.app",
+        title: "Waqar Ahmed — Founder & Developer",
+        snippet: "Building BotraAI and developer automation tools.",
+      },
+      waqarAnchor
+    ),
+    true
+  );
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://naano.com/creators/waqar-ahmed",
+        title: "Waqar Ahmed | BotraAI",
+        snippet: "Founder of BotraAI.",
+      },
+      waqarAnchor
+    ),
+    true
+  );
 });

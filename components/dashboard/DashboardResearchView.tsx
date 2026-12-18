@@ -40,7 +40,9 @@ import type {
 } from "@/lib/research/types";
 import {
   buildStructuredOutreachDraft,
+  classifyPromptForUi,
   detectResearchInputPreview,
+  formatSafeDossierTitle,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
   type ResearchInputPreview,
@@ -94,6 +96,7 @@ interface DashboardResearchViewProps {
   dossiers: DossierHistoryRecord[];
   activeDossier: LeadDossier | null;
   activeDossierId: string | null;
+  activeTargetLabelOverride?: string | null;
   messages: ResearchChatMessage[];
   activeSteps: ResearchTraceStep[];
   isStreaming: boolean;
@@ -193,12 +196,7 @@ function formatRelativeDate(iso: string): string {
 }
 
 function getDossierDisplayName(dossier: LeadDossier): string {
-  return (
-    dossier.fullName?.trim() ||
-    dossier.companyName?.trim() ||
-    dossier.companyDomain?.trim() ||
-    dossier.cacheKey.replace(/^[a-z]+:/i, "")
-  );
+  return formatSafeDossierTitle(dossier);
 }
 
 function getInitials(name: string): string {
@@ -366,6 +364,7 @@ export function DashboardResearchView({
   dossiers,
   activeDossier,
   activeDossierId,
+  activeTargetLabelOverride,
   messages,
   activeSteps,
   isStreaming,
@@ -1014,24 +1013,36 @@ export function DashboardResearchView({
 
   const activeTargetLabel = activeDossier
     ? getDossierDisplayName(activeDossier)
-    : extractTargetLabel(
-        messages.find((m) => m.role === "user")?.content ?? ""
-      );
+    : activeTargetLabelOverride || "New Research";
 
-  const firstUserMsgIdx = messages.findIndex((m) => m.role === "user");
   const lastUserMsgIdx = messages
     .map((m) => m.role)
     .lastIndexOf("user");
-  const firstAssistantMsgIdx = messages.findIndex(
-    (m) => m.role === "assistant"
-  );
+  const lastBriefMsgIdx = messages
+    .map((m, i) => (m.role === "assistant" && m.kind === "brief" ? i : -1))
+    .reduce((max, idx) => Math.max(max, idx), -1);
+  const firstBriefMsgIdx =
+    lastBriefMsgIdx >= 0
+      ? messages.findIndex(
+          (m) => m.role === "assistant" && m.kind === "brief"
+        )
+      : messages.findIndex(
+          (m) =>
+            m.role === "assistant" &&
+            m.kind !== "clarification" &&
+            m.kind !== "not_found" &&
+            Boolean(activeDossier)
+        );
 
   const sourceCount = activeDossier?.sources?.length ?? 0;
 
   const renderLiveTelemetryCard = () => {
-    const investigatingLabel = extractTargetLabel(
-      messages[lastUserMsgIdx >= 0 ? lastUserMsgIdx : 0]?.content ?? ""
-    );
+    const rawLatest =
+      messages[lastUserMsgIdx >= 0 ? lastUserMsgIdx : 0]?.content ?? "";
+    const investigatingLabel =
+      activeTargetLabelOverride ||
+      classifyPromptForUi(rawLatest).label ||
+      extractTargetLabel(rawLatest);
 
     return (
       <div className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.10] bg-[#0B0B0E]">
@@ -1366,10 +1377,6 @@ export function DashboardResearchView({
             {messages.map((msg, idx) => {
               if (msg.role === "user") {
                 const showLiveTraceHere = isStreaming && idx === lastUserMsgIdx;
-                const showCollapsedTraceHere =
-                  !isStreaming &&
-                  idx === firstUserMsgIdx &&
-                  displaySteps.length > 0;
 
                 return (
                   <div key={msg.id} className="space-y-3">
@@ -1379,7 +1386,86 @@ export function DashboardResearchView({
                       </div>
                     </div>
                     {showLiveTraceHere && renderLiveTelemetryCard()}
-                    {showCollapsedTraceHere && renderCollapsedTraceBar()}
+                  </div>
+                );
+              }
+
+              // Per-turn trace bar strictly bound to THIS assistant message!
+              const msgTrace = msg.trace ?? null;
+              const isTraceOpen = expandedTraceKey === `msg-${msg.id}`;
+              const renderMsgTraceBar = () => {
+                if (!msgTrace || msgTrace.steps.length === 0) return null;
+                const durSec = (msgTrace.durationMs / 1000).toFixed(1);
+                return (
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0E]/90">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTraceKey((prev) =>
+                          prev === `msg-${msg.id}` ? null : `msg-${msg.id}`
+                        )
+                      }
+                      className="flex w-full cursor-pointer items-center justify-between px-3.5 py-2 text-[12px] text-zinc-300 transition-colors hover:text-white"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {msgTrace.found ? (
+                          <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 rounded-full bg-amber-400"
+                          />
+                        )}
+                        <span>
+                          {msgTrace.found
+                            ? `Verified across ${msgTrace.steps.length} stages · ${msgTrace.sourceCount} sources · ${durSec}s`
+                            : `No verified match · 0 sources · ${durSec}s`}
+                        </span>
+                      </span>
+                      <ChevronDownIcon
+                        className={`h-3.5 w-3.5 text-zinc-400 transition-transform duration-200 ${
+                          isTraceOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                    {isTraceOpen && (
+                      <div className="space-y-1.5 border-t border-white/[0.06] px-3.5 py-2.5">
+                        {msgTrace.steps.map((step) => (
+                          <div
+                            key={step.id}
+                            className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <CheckIcon className="h-3 w-3 shrink-0 text-[#10B981]" />
+                              <span>{step.label}</span>
+                            </span>
+                            {step.detail && (
+                              <span className="max-w-[200px] truncate rounded-md border border-white/[0.06] bg-white/[0.03] px-1.5 py-0.5 text-[10.5px] text-zinc-300">
+                                {step.detail}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
+              // Clean conversational clarification or not_found bubble (ZERO Best Route / action buttons!)
+              if (msg.kind === "clarification" || msg.kind === "not_found") {
+                return (
+                  <div key={msg.id} className="space-y-2.5">
+                    {msg.kind === "not_found" && renderMsgTraceBar()}
+                    <div
+                      className={`fl-step-enter rounded-2xl border p-4 text-[13.5px] leading-relaxed ${
+                        msg.kind === "not_found"
+                          ? "border-amber-500/25 bg-[#141210] text-zinc-200"
+                          : "border-white/[0.08] bg-[#111114] text-zinc-200"
+                      }`}
+                    >
+                      <ResearchMarkdown content={msg.content} />
+                    </div>
                   </div>
                 );
               }
@@ -1497,19 +1583,24 @@ export function DashboardResearchView({
               }
 
               const showBriefActions =
-                activeDossier &&
-                (idx === firstAssistantMsgIdx || idx === messages.length - 1);
+                Boolean(activeDossier) &&
+                msg.kind !== "followup" &&
+                (idx === firstBriefMsgIdx ||
+                  (msg.kind === "brief" && idx === messages.length - 1));
 
               return (
-                <div
-                  key={msg.id}
-                  className="fl-step-enter space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#111114] p-4 sm:p-5"
-                >
-                  <ResearchMarkdown content={msg.content} />
+                <div key={msg.id} className="space-y-2.5">
+                  {msgTrace
+                    ? renderMsgTraceBar()
+                    : idx === firstBriefMsgIdx && !msg.trace && displaySteps.length > 0
+                      ? renderCollapsedTraceBar()
+                      : null}
+                  <div className="fl-step-enter space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#111114] p-4 sm:p-5">
+                    <ResearchMarkdown content={msg.content} />
 
-                  {activeDossier &&
-                    idx === firstAssistantMsgIdx &&
-                    activeDossier.recentSignals.length > 0 && (
+                    {activeDossier &&
+                      idx === firstBriefMsgIdx &&
+                      activeDossier.recentSignals.length > 0 && (
                       <div className="space-y-2 pt-1">
                         <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
                           Verified Media & Activity
@@ -1555,7 +1646,7 @@ export function DashboardResearchView({
                       </div>
                     )}
 
-                  {activeDossier && idx === firstAssistantMsgIdx && (
+                  {activeDossier && idx === firstBriefMsgIdx && (
                     <div className="border-l-2 border-[#10B981] bg-[#0B0B0E] px-3 py-2 text-[12px] leading-relaxed text-zinc-300">
                       <span className="font-semibold text-zinc-100">
                         Best Route:{" "}
@@ -1574,7 +1665,7 @@ export function DashboardResearchView({
                       >
                         <span>LinkedIn Note</span>
                       </button>
-                      {activeDossier.socials.x && (
+                      {activeDossier?.socials.x && (
                         <button
                           type="button"
                           disabled={outreachBusy || isStreaming}
@@ -1617,6 +1708,7 @@ export function DashboardResearchView({
                       </button>
                     </div>
                   )}
+                  </div>
                 </div>
               );
             })}
@@ -1686,7 +1778,67 @@ export function DashboardResearchView({
         {/* RIGHT PANE: LIVING LOCK-ON SKELETON OR 3-ZONE DOSSIER            */}
         {/* =============================================================== */}
         <aside className="flex min-h-[420px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0E0E11] min-[900px]:col-span-6 min-[900px]:min-h-0">
-          {!activeDossier ? (
+          {!activeDossier && !isStreaming ? (
+            // Ready / Recovery Dossier State (when greeting or not_found!)
+            <>
+              <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#111114]/70 px-4 py-3.5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.10] bg-[#141418] text-zinc-400">
+                    <UserSearchIcon className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-[13.5px] font-semibold text-zinc-100">
+                      Ready to Research
+                    </p>
+                    <p className="text-[11.5px] text-zinc-400">
+                      Waiting for a verified target
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-1 min-h-0 flex-col justify-center gap-4 overflow-y-auto px-6 py-8">
+                <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 space-y-2.5">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                    What to drop in
+                  </p>
+                  <ul className="space-y-2 text-[12.5px] text-zinc-300">
+                    <li className="flex items-center gap-2.5">
+                      <LinkedInIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>Exact LinkedIn <code className="font-mono text-[11.5px] text-zinc-100">/in/</code> profile URL</span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <XIcon tone="light" className="h-3.5 w-3.5 shrink-0" />
+                      <span>X handle like <code className="font-mono text-[11.5px] text-zinc-100">@levelsio</code> or GitHub username</span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                      <span>Full name + company like <code className="font-mono text-[11.5px] text-zinc-100">Waqar Ahmed, BotraAI</code></span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="grid shrink-0 grid-cols-1 gap-2.5 border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.05] px-4 py-2 text-[12.5px] font-medium text-zinc-500"
+                >
+                  <MailIcon className="h-3.5 w-3.5" />
+                  <span>Draft Cold Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.05] px-3.5 py-2 text-[12.5px] font-medium text-zinc-500"
+                >
+                  <BookmarkIcon className="h-3.5 w-3.5" />
+                  <span>Save to Pipeline</span>
+                </button>
+              </div>
+            </>
+          ) : !activeDossier ? (
             // Living Radar Lock-On Skeleton with Shimmer Sweep
             <>
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#111114]/70 px-4 py-3.5">

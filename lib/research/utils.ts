@@ -1,5 +1,6 @@
 import type {
   DiscoveredEmail,
+  LeadDossier,
   LeadSocials,
   OutreachDraftPayload,
 } from "./types.ts";
@@ -379,4 +380,116 @@ export function detectResearchInputPreview(raw: string): ResearchInputPreview {
   }
 
   return { kind: "person", label: null, domain: null, handle: null };
+}
+
+const HASH_OR_CACHE_KEY_RE =
+  /^(?:v\d+:[a-z]+:.*|[a-f0-9]{12,})$/i;
+
+const PLACEHOLDER_IDENTITY_RE =
+  /^(?:unknown|unknown company|unknown contact|unknown person|n\/a|none|null|undefined|this contact|this prospect|professional|operator)$/i;
+
+export function isPlaceholderIdentityValue(
+  raw: string | null | undefined
+): boolean {
+  if (!raw) return true;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean) return true;
+  if (HASH_OR_CACHE_KEY_RE.test(clean)) return true;
+  if (PLACEHOLDER_IDENTITY_RE.test(clean)) return true;
+  return false;
+}
+
+export function formatSafeDossierTitle(
+  dossier:
+    | {
+        fullName?: string | null;
+        companyName?: string | null;
+        companyDomain?: string | null;
+        cacheKey?: string | null;
+      }
+    | null
+    | undefined
+): string {
+  if (!dossier) return "Unresolved Contact";
+  if (!isPlaceholderIdentityValue(dossier.fullName)) {
+    return dossier.fullName!.trim();
+  }
+  if (!isPlaceholderIdentityValue(dossier.companyName)) {
+    return dossier.companyName!.trim();
+  }
+  if (!isPlaceholderIdentityValue(dossier.companyDomain)) {
+    return dossier.companyDomain!.trim();
+  }
+  const rawKey = dossier.cacheKey?.trim() ?? "";
+  if (rawKey) {
+    // Only allow human-readable slug keys (e.g. v3:li:jordanmazer -> jordanmazer), NEVER hashes!
+    const stripped = rawKey.replace(/^v\d+:(?:li|x|gh|rd|domain):/i, "");
+    if (
+      stripped !== rawKey &&
+      stripped.length >= 2 &&
+      !HASH_OR_CACHE_KEY_RE.test(stripped) &&
+      !rawKey.includes(":q:")
+    ) {
+      return stripped.replace(/\|/g, " · ");
+    }
+  }
+  return "Unresolved Contact";
+}
+
+export function hasVerifiedSubstance(
+  dossier: LeadDossier | null | undefined
+): boolean {
+  if (!dossier) return false;
+  if (dossier.sources && dossier.sources.length > 0) return true;
+  if (dossier.bestEmail !== null) return true;
+  const socials = dossier.socials;
+  if (
+    socials &&
+    Boolean(socials.linkedin || socials.x || socials.github || socials.website)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const UI_GREETING_RE =
+  /^(?:hi|hello|hey|yo|hiya|sup|howdy|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|ok|okay|help|start|menu|what\s+can\s+you\s+do|how\s+does\s+this\s+work|who\s+are\s+you|how\s+to\s+use)[\s!?.]*$/i;
+
+export function classifyPromptForUi(prompt: string): {
+  isGreeting: boolean;
+  label: string;
+} {
+  const clean = prompt.replace(/\s+/g, " ").trim();
+  if (!clean) return { isGreeting: true, label: "New Research" };
+
+  const preview = detectResearchInputPreview(clean);
+  if (preview.label) {
+    return { isGreeting: false, label: preview.label };
+  }
+
+  if (UI_GREETING_RE.test(clean)) {
+    return { isGreeting: true, label: "New Research" };
+  }
+
+  const stripped = clean
+    .replace(
+      /^(?:tell\s+me\s+about|research|find|lookup|look\s+up|who\s+is|enrich)\s+/i,
+      ""
+    )
+    .trim();
+
+  const sep = stripped.match(
+    /^([A-Za-z][A-Za-z'’.\-\s]{2,40}?)\s*(?:,|\||\s[-–—/]\s|\s+(?:at|from|of|@)\s+|\()\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,40})\)?$/i
+  );
+  if (sep?.[1] && sep?.[2]) {
+    return {
+      isGreeting: false,
+      label: `${sep[1].trim()} · ${sep[2].trim()}`,
+    };
+  }
+
+  return {
+    isGreeting: false,
+    label: stripped.slice(0, 44) || "New Research",
+  };
 }

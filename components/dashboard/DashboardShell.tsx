@@ -41,6 +41,7 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
+import { classifyPromptForUi } from "@/lib/research/utils";
 import type {
   DossierHistoryRecord,
   LeadDossier,
@@ -162,6 +163,9 @@ export function DashboardShell({
   >([]);
   const [researchSteps, setResearchSteps] = useState<ResearchTraceStep[]>([]);
   const [researchStreaming, setResearchStreaming] = useState(false);
+  const [researchTargetLabel, setResearchTargetLabel] = useState<string | null>(
+    null
+  );
   const [outreachBusy, setOutreachBusy] = useState(false);
   const [researchError, setResearchError] = useState<{
     message: string;
@@ -1199,6 +1203,13 @@ export function DashboardShell({
       const cleanPrompt = prompt.trim();
       if (!cleanPrompt) return;
 
+      const uiPromptInfo = classifyPromptForUi(cleanPrompt);
+      if (!uiPromptInfo.isGreeting) {
+        setResearchTargetLabel(uiPromptInfo.label);
+      } else {
+        setResearchTargetLabel(null);
+      }
+
       researchAbortRef.current?.abort();
       const controller = new AbortController();
       researchAbortRef.current = controller;
@@ -1213,7 +1224,9 @@ export function DashboardShell({
       setResearchMessages((prev) => [...prev, optimisticUserMsg]);
       setResearchSteps([]);
       setResearchError(null);
-      setResearchStreaming(true);
+      if (!uiPromptInfo.isGreeting) {
+        setResearchStreaming(true);
+      }
 
       let completedDossierId: string | null = options?.dossierId ?? null;
 
@@ -2015,6 +2028,7 @@ export function DashboardShell({
               dossiers={dossiers}
               activeDossier={activeDossier}
               activeDossierId={activeDossierId}
+              activeTargetLabelOverride={researchTargetLabel}
               messages={researchMessages}
               activeSteps={researchSteps}
               isStreaming={researchStreaming}
@@ -2038,6 +2052,7 @@ export function DashboardShell({
               onNewResearch={() => {
                 researchAbortRef.current?.abort();
                 setResearchStreaming(false);
+                setResearchTargetLabel(null);
                 setActiveDossierId(null);
                 setActiveDossier(null);
                 setResearchMessages([]);

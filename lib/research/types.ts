@@ -100,10 +100,26 @@ export interface OutreachDraftPayload {
   charCount: number;
 }
 
+export type ResearchMessageKind =
+  | "clarification"
+  | "brief"
+  | "draft"
+  | "followup"
+  | "not_found";
+
+export interface ResearchMessageTrace {
+  steps: ResearchTraceStep[];
+  durationMs: number;
+  sourceCount: number;
+  found: boolean;
+}
+
 export interface ResearchChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  kind?: ResearchMessageKind;
+  trace?: ResearchMessageTrace | null;
   steps?: ResearchTraceStep[];
   draft?: OutreachDraftPayload | null;
   createdAt: string;

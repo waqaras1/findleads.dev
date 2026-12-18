@@ -7,6 +7,8 @@ import type {
   ResearchChatMessage,
 } from "./types.ts";
 
+import { hasVerifiedSubstance, isPlaceholderIdentityValue } from "./utils.ts";
+
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MEMORY_DOSSIERS = 150;
 
@@ -119,7 +121,16 @@ export async function listDossiersForUser(
         .limit(limit);
 
       if (!error && Array.isArray(data)) {
-        const mapped = (data as unknown as LeadDossierRow[]).map(mapDossierRow);
+        const mapped = (data as unknown as LeadDossierRow[])
+          .map(mapDossierRow)
+          .filter(
+            (rec) =>
+              hasVerifiedSubstance(rec.dossier) &&
+              !(
+                rec.cacheKey.includes(":q:") &&
+                isPlaceholderIdentityValue(rec.fullName)
+              )
+          );
         for (const rec of mapped) {
           putInMemoryStore(userId, rec);
         }

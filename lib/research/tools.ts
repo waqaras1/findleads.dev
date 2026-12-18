@@ -66,6 +66,22 @@ const GENERIC_AMBIGUOUS_SINGLE_WORDS = new Set([
   "find",
 ]);
 
+const GREETING_OR_HELP_RE =
+  /^(?:hi|hello|hey|yo|hiya|sup|howdy|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|ok|okay|help|start|menu|what\s+can\s+you\s+do|how\s+does\s+this\s+work|who\s+are\s+you|how\s+to\s+use)[\s!?.]*$/i;
+
+export function isConversationalGreetingOrHelp(prompt: string): boolean {
+  const clean = cleanText(prompt);
+  if (!clean) return true;
+  if (
+    /https?:\/\/|linkedin\.com\/|github\.com\/|(?:x|twitter)\.com\/|@|\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i.test(
+      clean
+    )
+  ) {
+    return false;
+  }
+  return GREETING_OR_HELP_RE.test(clean);
+}
+
 export interface ParsedEntityHints {
   rawPrompt: string;
   linkedinUrl: string | null;
@@ -77,7 +93,9 @@ export interface ParsedEntityHints {
   websiteUrl: string | null;
   nameHint: string | null;
   companyHint: string | null;
+  displayLabel: string;
   ambiguousPrompt: boolean;
+  isGreetingOrHelp: boolean;
   clarifyingQuestion: string | null;
 }
 
@@ -196,7 +214,38 @@ export function parseEntityHints(
     }
   }
 
-  // Parse "Name at Company" / "Name @ Company" / "Name, Company" / "Name - Company"
+  // Early return for pure conversational greetings / help asks before person-name heuristics
+  if (
+    !linkedinUrl &&
+    !xHandle &&
+    !githubUsername &&
+    !redditHandle &&
+    !explicitEmail &&
+    !domain &&
+    !leadContext?.author &&
+    !leadContext?.url &&
+    isConversationalGreetingOrHelp(trimmed)
+  ) {
+    return {
+      rawPrompt: trimmed,
+      linkedinUrl: null,
+      xHandle: null,
+      githubUsername: null,
+      redditHandle: null,
+      explicitEmail: null,
+      domain: null,
+      websiteUrl: null,
+      nameHint: null,
+      companyHint: null,
+      displayLabel: "New Research",
+      ambiguousPrompt: true,
+      isGreetingOrHelp: true,
+      clarifyingQuestion:
+        "I can look up any buyer, founder, or operator across public profiles and company sites. Drop a LinkedIn /in/ URL, an @handle, a domain, or Name, Company (for example: Waqar Ahmed, BotraAI).",
+    };
+  }
+
+  // Parse "Name, Company" / "Name - Company" / "Name | Company" / "Name (Company)" / "Name at Company" / "Name @ Company"
   const strippedForName = trimmed
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/\b(?:linkedin|github|reddit)\.com\/\S+/gi, " ")
@@ -204,18 +253,27 @@ export function parseEntityHints(
     .replace(/\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b/gi, " ")
     .replace(/(?:^|\s)@[a-zA-Z0-9_]{2,30}\b/g, " ")
     .replace(
-      /^(?:research|find|lookup|look up|who is|enrich)\s+(?:contact\s+(?:for|on)\s+)?/i,
+      /^(?:tell\s+me\s+about|research|find|lookup|look\s+up|who\s+is|enrich)\s+(?:contact\s+(?:for|on)\s+)?/i,
       ""
     )
     .replace(/\s+/g, " ")
     .trim();
 
-  const atSplit = strippedForName.match(
-    /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s+(?:at|from|of|@|,|\-|–)\s+([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})$/i
+  const parenMatch = strippedForName.match(
+    /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s*\(\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})\s*\)$/
   );
-  if (atSplit?.[1] && atSplit?.[2]) {
-    const candidatePerson = cleanText(atSplit[1]);
-    const candidateComp = cleanText(atSplit[2]).replace(/\b(?:email|contact|linkedin)\b/gi, "").trim();
+  const sepSplit =
+    parenMatch ??
+    strippedForName.match(
+      /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s*(?:,|\||\s[-–—/]\s|\s+(?:at|from|of|@)\s+)\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})$/i
+    );
+
+  if (sepSplit?.[1] && sepSplit?.[2]) {
+    const candidatePerson = cleanText(sepSplit[1]);
+    const candidateComp = cleanText(sepSplit[2])
+      .replace(/\b(?:email|contact|linkedin)\b/gi, "")
+      .replace(/[.,;]+$/, "")
+      .trim();
     if (isPlausiblePersonName(candidatePerson)) {
       nameHint = candidatePerson;
     }
@@ -259,9 +317,12 @@ export function parseEntityHints(
       redditHandle ||
       explicitEmail ||
       domain ||
+      (nameHint && companyHint) ||
       leadContext?.author ||
       leadContext?.url
   );
+  const isGreetingOrHelp =
+    !hasDirectAnchor && isConversationalGreetingOrHelp(trimmed);
   const looksSingleCommonWord =
     !hasDirectAnchor &&
     wordTokens.length <= 1 &&
@@ -269,10 +330,32 @@ export function parseEntityHints(
       GENERIC_AMBIGUOUS_SINGLE_WORDS.has(wordTokens[0].toLowerCase()) ||
       wordTokens[0].length < 4);
 
-  const ambiguousPrompt = Boolean(looksSingleCommonWord);
-  const clarifyingQuestion = ambiguousPrompt
-    ? "Who are we researching? Share a full name + company, a LinkedIn /in/ URL, an @handle, or a domain."
-    : null;
+  const ambiguousPrompt = Boolean(isGreetingOrHelp || looksSingleCommonWord);
+  const clarifyingQuestion = isGreetingOrHelp
+    ? "I can look up any buyer, founder, or operator across public profiles and company sites. Drop a LinkedIn /in/ URL, an @handle, a domain, or Name, Company (for example: Waqar Ahmed, BotraAI)."
+    : ambiguousPrompt
+      ? "Who are we researching? Share a full name + company, a LinkedIn /in/ URL, an @handle, or a domain."
+      : null;
+
+  const displayLabel = linkedinUrl
+    ? `in/${linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "") ?? ""}`
+    : xHandle
+      ? `@${xHandle}`
+      : githubUsername
+        ? `github/${githubUsername}`
+        : nameHint && companyHint
+          ? `${nameHint} · ${companyHint}`
+          : nameHint && domain
+            ? `${nameHint} · ${domain}`
+            : nameHint
+              ? nameHint
+              : domain
+                ? domain
+                : explicitEmail
+                  ? explicitEmail
+                  : ambiguousPrompt
+                    ? "New Research"
+                    : strippedForName.slice(0, 44) || "New Research";
 
   return {
     rawPrompt: trimmed,
@@ -285,7 +368,9 @@ export function parseEntityHints(
     websiteUrl,
     nameHint,
     companyHint,
+    displayLabel,
     ambiguousPrompt,
+    isGreetingOrHelp,
     clarifyingQuestion,
   };
 }

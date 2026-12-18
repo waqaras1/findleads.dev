@@ -7,19 +7,35 @@ import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
 interface AuthCredentialsFormProps {
   initialMode?: "signin" | "signup";
+  mode?: "signin" | "signup";
+  onModeChange?: (mode: "signin" | "signup") => void;
   onSuccess: () => void | Promise<void>;
 }
 
 export function AuthCredentialsForm({
   initialMode = "signin",
+  mode: controlledMode,
+  onModeChange,
   onSuccess,
 }: AuthCredentialsFormProps) {
-  const [mode, setMode] = useState<"signin" | "signup">(initialMode);
+  const [internalMode, setInternalMode] = useState<"signin" | "signup">(
+    initialMode
+  );
+  const mode = controlledMode ?? internalMode;
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  const switchMode = (next: "signin" | "signup") => {
+    setInternalMode(next);
+    onModeChange?.(next);
+    setErrorMessage(null);
+    setInfoMessage(null);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -70,7 +86,7 @@ export function AuthCredentialsForm({
         setInfoMessage(
           "Account created. Check your inbox to confirm your email, then sign in."
         );
-        setMode("signin");
+        switchMode("signin");
         setSubmitting(false);
         return;
       }
@@ -96,24 +112,20 @@ export function AuthCredentialsForm({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div
         role="tablist"
         aria-label="Authentication mode"
-        className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#111114] p-1"
+        className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#09090B] p-1"
       >
         <button
           type="button"
           role="tab"
           aria-selected={mode === "signup"}
-          onClick={() => {
-            setMode("signup");
-            setErrorMessage(null);
-            setInfoMessage(null);
-          }}
+          onClick={() => switchMode("signup")}
           className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
             mode === "signup"
-              ? "border border-white/[0.12] bg-[#18181B] text-white"
+              ? "border border-white/[0.12] bg-[#141418] text-white"
               : "border border-transparent text-zinc-400 hover:text-zinc-200"
           }`}
         >
@@ -123,14 +135,10 @@ export function AuthCredentialsForm({
           type="button"
           role="tab"
           aria-selected={mode === "signin"}
-          onClick={() => {
-            setMode("signin");
-            setErrorMessage(null);
-            setInfoMessage(null);
-          }}
+          onClick={() => switchMode("signin")}
           className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
             mode === "signin"
-              ? "border border-white/[0.12] bg-[#18181B] text-white"
+              ? "border border-white/[0.12] bg-[#141418] text-white"
               : "border border-transparent text-zinc-400 hover:text-zinc-200"
           }`}
         >
@@ -138,7 +146,7 @@ export function AuthCredentialsForm({
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-3">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
         <div className="space-y-1.5">
           <label
             htmlFor="auth-email-input"
@@ -154,7 +162,7 @@ export function AuthCredentialsForm({
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="founder@company.com"
-            className="w-full rounded-xl border border-white/[0.12] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+            className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
           />
         </div>
 
@@ -165,18 +173,28 @@ export function AuthCredentialsForm({
           >
             Password
           </label>
-          <input
-            id="auth-password-input"
-            type="password"
-            autoComplete={
-              mode === "signup" ? "new-password" : "current-password"
-            }
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="At least 6 characters"
-            className="w-full rounded-xl border border-white/[0.12] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
-          />
+          <div className="relative">
+            <input
+              id="auth-password-input"
+              type={showPassword ? "text" : "password"}
+              autoComplete={
+                mode === "signup" ? "new-password" : "current-password"
+              }
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="At least 6 characters"
+              className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] py-2.5 pr-14 pl-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="absolute inset-y-0 right-0 flex cursor-pointer items-center px-3.5 text-[11.5px] font-medium text-zinc-500 transition-colors hover:text-zinc-200 focus-visible:text-zinc-200 focus-visible:outline-none"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
         </div>
 
         {errorMessage && (

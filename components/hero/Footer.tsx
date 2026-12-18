@@ -8,11 +8,10 @@ import {
 import { ALL_PLATFORMS, PLATFORM_DISPLAY_NAMES } from "@/lib/radar/types";
 
 interface FooterProps {
-  onOpenAuth?: () => void;
   onOpenUpgrade?: () => void;
 }
 
-export function Footer({ onOpenAuth, onOpenUpgrade }: FooterProps) {
+export function Footer({ onOpenUpgrade }: FooterProps) {
   return (
     <footer className="relative z-10 mx-auto mt-16 max-w-[1040px] border-t border-white/[0.07] px-4 pt-16 pb-12 sm:px-6">
       <div className="grid grid-cols-1 gap-10 md:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr]">
@@ -119,26 +118,16 @@ export function Footer({ onOpenAuth, onOpenUpgrade }: FooterProps) {
           </p>
           <ul className="mt-3.5 space-y-2.5 text-[13px] text-zinc-400">
             <li>
-              {onOpenAuth ? (
-                <button
-                  type="button"
-                  onClick={onOpenAuth}
-                  className="cursor-pointer transition-colors hover:text-white"
-                >
-                  Sign in
-                </button>
-              ) : (
-                <Link
-                  href="/login"
-                  className="transition-colors hover:text-white"
-                >
-                  Sign in
-                </Link>
-              )}
+              <Link
+                href="/login"
+                className="transition-colors hover:text-white"
+              >
+                Sign in
+              </Link>
             </li>
             <li>
               <Link
-                href="/login"
+                href="/signup"
                 className="transition-colors hover:text-white"
               >
                 Create free account

@@ -722,11 +722,6 @@ export function LandingShell() {
     setStatusToast("Signed out.");
   };
 
-  const handleOpenAuth = () => {
-    setAuthModalMode("auth");
-    setAuthModalOpen(true);
-  };
-
   const handleOpenUpgrade = () => {
     setUpgradeBannerVisible(true);
     setAuthModalMode("upgrade");
@@ -789,7 +784,7 @@ export function LandingShell() {
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
       <Navbar
         user={user}
-        onOpenAuth={handleOpenAuth}
+        activeScanId={scanData?.scanId ?? null}
         onOpenUpgrade={handleOpenUpgrade}
         onSignOut={() => void handleSignOut()}
       />
@@ -884,7 +879,7 @@ export function LandingShell() {
           />
         </div>
       </main>
-      <Footer onOpenAuth={handleOpenAuth} onOpenUpgrade={handleOpenUpgrade} />
+      <Footer onOpenUpgrade={handleOpenUpgrade} />
 
       <ReplyStudioDrawer
         open={drawerOpen}

@@ -15,14 +15,14 @@ const NAV_LINKS = [
 
 interface NavbarProps {
   user?: { id: string; email: string } | null;
-  onOpenAuth?: () => void;
+  activeScanId?: string | null;
   onOpenUpgrade?: () => void;
   onSignOut?: () => void;
 }
 
 export function Navbar({
   user = null,
-  onOpenAuth,
+  activeScanId = null,
   onOpenUpgrade,
   onSignOut,
 }: NavbarProps) {
@@ -76,13 +76,16 @@ export function Navbar({
         <div className="flex items-center gap-2.5 sm:gap-3">
           {!user ? (
             <>
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="cursor-pointer px-2.5 py-1.5 text-[13px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none"
+              <Link
+                href={
+                  activeScanId
+                    ? `/login?scanId=${encodeURIComponent(activeScanId)}`
+                    : "/login"
+                }
+                className="px-2.5 py-1.5 text-[13px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none"
               >
                 Sign in
-              </button>
+              </Link>
 
               <button
                 type="button"

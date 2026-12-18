@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthUpgradeModal } from "@/components/auth/AuthUpgradeModal";
+import { ClosingCtaSection } from "@/components/hero/ClosingCtaSection";
 import { Footer } from "@/components/hero/Footer";
 import { HeroRadarArt } from "@/components/hero/HeroRadarArt";
 import {
@@ -829,8 +830,13 @@ export function LandingShell() {
           onFocusScanBar={handleFocusCommandBar}
           onUpgradeClick={handleOpenUpgrade}
         />
+        <ClosingCtaSection
+          isPro={isPro}
+          onFocusScanBar={handleFocusCommandBar}
+          onUpgradeClick={handleOpenUpgrade}
+        />
       </main>
-      <Footer onOpenAuth={handleOpenAuth} />
+      <Footer onOpenAuth={handleOpenAuth} onOpenUpgrade={handleOpenUpgrade} />
 
       <ReplyStudioDrawer
         open={drawerOpen}

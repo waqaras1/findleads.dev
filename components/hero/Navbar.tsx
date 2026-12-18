@@ -60,13 +60,13 @@ export function Navbar({
 
         <nav
           aria-label="Primary"
-          className="hidden items-center gap-7 md:flex"
+          className="hidden items-center gap-1 rounded-full border border-white/[0.06] bg-white/[0.02] px-1.5 py-1 md:flex"
         >
           {NAV_LINKS.map((item) => (
             <a
               key={item.href}
               href={item.href}
-              className="text-[13px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:text-white"
+              className="rounded-full px-3.5 py-1 text-[13px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-white focus-visible:bg-white/[0.05] focus-visible:text-white focus-visible:outline-none"
             >
               {item.label}
             </a>
@@ -87,7 +87,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={onOpenUpgrade}
-                className="group/pro fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#141418] px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                className="group/pro fl-electrolite-pill fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#141418] px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
               >
                 <span
                   className="h-1.5 w-1.5 rounded-full bg-[#10B981] transition-colors duration-300 group-hover/pro:bg-[#04120C] group-focus-visible/pro:bg-[#04120C]"

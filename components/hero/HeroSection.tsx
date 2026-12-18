@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { FormEvent, RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, MouseEvent, RefObject } from "react";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -150,6 +150,17 @@ export function HeroSection({
 }: HeroSectionProps) {
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+
+  const handleHeroMouseMove = (event: MouseEvent<HTMLElement>) => {
+    const el = heroRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const x = `${event.clientX - rect.left}px`;
+    const y = `${event.clientY - rect.top}px`;
+    el.style.setProperty("--hero-mx", x);
+    el.style.setProperty("--hero-my", y);
+  };
 
   useEffect(() => {
     if (urlInput.length > 0) return;
@@ -198,11 +209,23 @@ export function HeroSection({
   };
 
   return (
-    <section className="relative z-10 pt-7 pb-6 sm:pt-9 sm:pb-7">
+    <section
+      id="top"
+      ref={heroRef}
+      onMouseMove={handleHeroMouseMove}
+      className="group/hero relative z-10 pt-7 pb-6 sm:pt-9 sm:pb-7"
+    >
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
       >
+        <div
+          className="absolute inset-0 opacity-0 transition-opacity duration-500 group-hover/hero:opacity-100"
+          style={{
+            background:
+              "radial-gradient(520px circle at var(--hero-mx, 50%) var(--hero-my, 35%), rgba(16, 185, 129, 0.065), transparent 70%)",
+          }}
+        />
         <div
           className="absolute inset-0"
           style={{
@@ -354,7 +377,7 @@ export function HeroSection({
 
             <button
               type="submit"
-              className="group/cta fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-2.5 text-[13px] font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-[transform,box-shadow,color] duration-300 hover:-translate-y-[1px] hover:text-[#04120C] hover:shadow-[0_8px_28px_-6px_rgba(255,255,255,0.28)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 sm:gap-2 sm:px-6 sm:py-3 sm:text-sm"
+              className="group/cta fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-semibold text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 sm:gap-2 sm:px-6 sm:py-3 sm:text-sm"
             >
               <span>Find Buyers</span>
               <ArrowRightIcon className="h-4 w-4 transition-transform duration-300 group-hover/cta:translate-x-1 group-focus-visible/cta:translate-x-1" />

@@ -151,6 +151,14 @@ export async function loadCompletedScan(
         : [],
       isTechnical: Boolean(rawProfile.isTechnical),
       scanMode: rawProfile.scanMode === "competitor" ? "competitor" : "url",
+      targetIcp: rawProfile.targetIcp ?? null,
+      pricingSignal: rawProfile.pricingSignal ?? null,
+      differentiators: Array.isArray(rawProfile.differentiators)
+        ? rawProfile.differentiators
+        : undefined,
+      pagesAnalyzed: Array.isArray(rawProfile.pagesAnalyzed)
+        ? rawProfile.pagesAnalyzed
+        : undefined,
     };
 
     const normalizedSources: ScanSourcesUsed = {
@@ -170,6 +178,7 @@ export async function loadCompletedScan(
       buyerStage: lead.buyerStage ?? "Comparing Options",
       replyAngle: lead.replyAngle ?? null,
       supportingQuote: lead.supportingQuote ?? null,
+      isNew: lead.isNew,
     }));
 
     return setCachedScan({
@@ -184,6 +193,66 @@ export async function loadCompletedScan(
   } catch {
     return null;
   }
+}
+
+export function normalizeLeadUrlForDiff(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    return `${host}${pathname}${parsed.search}`.toLowerCase();
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+export async function getLatestLeadUrlsForHost(
+  userId: string,
+  host: string
+): Promise<Set<string>> {
+  const urls = new Set<string>();
+  const normalizedHost = host.trim().toLowerCase();
+  if (!userId || !normalizedHost) return urls;
+
+  try {
+    const admin = createServiceRoleClient();
+    if (admin) {
+      const { data, error } = await admin
+        .from("scans")
+        .select("leads_json")
+        .eq("user_id", userId)
+        .eq("host", normalizedHost)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!error && data && Array.isArray((data as { leads_json?: unknown }).leads_json)) {
+        for (const lead of (data as { leads_json: Array<{ url?: string }> }).leads_json) {
+          if (typeof lead?.url === "string" && lead.url.trim()) {
+            urls.add(normalizeLeadUrlForDiff(lead.url));
+          }
+        }
+        return urls;
+      }
+    }
+  } catch {
+    // Fall back to in-memory cache
+  }
+
+  for (const cached of listCachedScansForUser(userId)) {
+    if (cached.profile.host.toLowerCase() === normalizedHost) {
+      for (const lead of cached.scoredLeads) {
+        if (lead.url) {
+          urls.add(normalizeLeadUrlForDiff(lead.url));
+        }
+      }
+      break;
+    }
+  }
+
+  return urls;
 }
 
 export async function listRecentScansForUser(

@@ -345,9 +345,75 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
   };
 }
 
+function sanitizeCustomCompetitors(values?: string[]): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+
+  for (const item of values) {
+    if (typeof item !== "string") continue;
+    const normalized = item.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!normalized || normalized.length < 2) continue;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(normalized);
+    if (cleaned.length >= 5) break;
+  }
+
+  return cleaned;
+}
+
+function applyCustomCompetitors(
+  profile: ProductProfile,
+  customCompetitors?: string[]
+): ProductProfile {
+  const cleaned = sanitizeCustomCompetitors(customCompetitors);
+  if (cleaned.length === 0) {
+    return profile;
+  }
+
+  const altClause = cleaned
+    .slice(0, 3)
+    .map((comp) => `"${comp} alternative" OR "switching from ${comp}"`)
+    .join(" OR ");
+  const shortCompClause = cleaned
+    .slice(0, 3)
+    .map((comp) => `"${comp} alternative"`)
+    .join(" OR ");
+  const primaryComp = cleaned[0];
+  const secondaryComp = cleaned[1] ?? profile.category;
+
+  return {
+    ...profile,
+    competitors: cleaned,
+    queries: {
+      reddit: [
+        `(${altClause}) ("recommend" OR "looking for")`,
+        `("${primaryComp} alternative" OR "${profile.category}") ("switching from" OR "too expensive" OR "looking for")`,
+      ],
+      x: [
+        `(${shortCompClause}) ("looking for" OR "anyone recommend")`,
+        `"${primaryComp}" ("alternative to" OR "switching from" OR "moving off")`,
+      ],
+      linkedin: [
+        `("looking for" OR "recommendations for") (${shortCompClause} OR "${profile.category}")`,
+      ],
+      hn: [`${primaryComp} alternative`, `${secondaryComp} alternative`],
+      bluesky: [`${shortCompClause} OR "${profile.category}"`],
+      github: [`(${shortCompClause}) ("alternative" OR "looking for")`],
+      indiehackers: [`(${shortCompClause}) ("recommend" OR "switching")`],
+      stackoverflow: profile.isTechnical
+        ? [`${primaryComp} ${profile.category} alternative`]
+        : [],
+    },
+  };
+}
+
 export function buildCompetitorProfile(
   rawQuery: string,
-  productName?: string
+  productName?: string,
+  customCompetitors?: string[]
 ): ProductProfile {
   const cleanCompetitor = rawQuery.trim().replace(/\s+/g, " ").slice(0, 60);
   const slug = cleanCompetitor
@@ -363,52 +429,55 @@ export function buildCompetitorProfile(
 
   const label = productName?.trim() || `${cleanCompetitor} alternative`;
 
-  return {
-    url: `https://competitor/${encodeURIComponent(slug || "search")}`,
-    host: slug || "competitor",
-    productName: label,
-    oneLiner: `Buyers looking for alternatives to ${cleanCompetitor} or migrating off it.`,
-    category: `${cleanCompetitor} Alternatives`,
-    isTechnical,
-    scanMode: "competitor",
-    targetIcp: `Buyers actively comparing or migrating off ${cleanCompetitor}`,
-    pricingSignal: null,
-    differentiators: [
-      `Direct ${cleanCompetitor} replacement workflows`,
-      "Lower seat or usage overhead",
-    ],
-    pagesAnalyzed: [],
-    competitors: [cleanCompetitor],
-    painKeywords: [
-      `${cleanCompetitor} alternative`,
-      `switching from ${cleanCompetitor}`,
-      `${cleanCompetitor} too expensive`,
-    ],
-    queries: {
-      reddit: [
-        `("alternative to ${cleanCompetitor}" OR "${cleanCompetitor} alternative") ("recommend" OR "looking for")`,
-        `("switching from ${cleanCompetitor}" OR "migrating off ${cleanCompetitor}" OR "${cleanCompetitor} too expensive")`,
+  return applyCustomCompetitors(
+    {
+      url: `https://competitor/${encodeURIComponent(slug || "search")}`,
+      host: slug || "competitor",
+      productName: label,
+      oneLiner: `Buyers looking for alternatives to ${cleanCompetitor} or migrating off it.`,
+      category: `${cleanCompetitor} Alternatives`,
+      isTechnical,
+      scanMode: "competitor",
+      targetIcp: `Buyers actively comparing or migrating off ${cleanCompetitor}`,
+      pricingSignal: null,
+      differentiators: [
+        `Direct ${cleanCompetitor} replacement workflows`,
+        "Lower seat or usage overhead",
       ],
-      x: [
-        `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("looking for" OR "recommend")`,
-        `"${cleanCompetitor} too expensive" OR "${cleanCompetitor} alternative"`,
+      pagesAnalyzed: [],
+      competitors: [cleanCompetitor],
+      painKeywords: [
+        `${cleanCompetitor} alternative`,
+        `switching from ${cleanCompetitor}`,
+        `${cleanCompetitor} too expensive`,
       ],
-      linkedin: [
-        `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("recommend" OR "looking for")`,
-      ],
-      hn: [`${cleanCompetitor} alternative`, `migrating off ${cleanCompetitor}`],
-      bluesky: [
-        `"alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}"`,
-      ],
-      github: [
-        `"${cleanCompetitor} alternative" OR "migrating from ${cleanCompetitor}"`,
-      ],
-      indiehackers: [
-        `"${cleanCompetitor} alternative" OR "switching from ${cleanCompetitor}"`,
-      ],
-      stackoverflow: isTechnical ? [`${cleanCompetitor} alternative`] : [],
+      queries: {
+        reddit: [
+          `("alternative to ${cleanCompetitor}" OR "${cleanCompetitor} alternative") ("recommend" OR "looking for")`,
+          `("switching from ${cleanCompetitor}" OR "migrating off ${cleanCompetitor}" OR "${cleanCompetitor} too expensive")`,
+        ],
+        x: [
+          `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("looking for" OR "recommend")`,
+          `"${cleanCompetitor} too expensive" OR "${cleanCompetitor} alternative"`,
+        ],
+        linkedin: [
+          `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("recommend" OR "looking for")`,
+        ],
+        hn: [`${cleanCompetitor} alternative`, `migrating off ${cleanCompetitor}`],
+        bluesky: [
+          `"alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}"`,
+        ],
+        github: [
+          `"${cleanCompetitor} alternative" OR "migrating from ${cleanCompetitor}"`,
+        ],
+        indiehackers: [
+          `"${cleanCompetitor} alternative" OR "switching from ${cleanCompetitor}"`,
+        ],
+        stackoverflow: isTechnical ? [`${cleanCompetitor} alternative`] : [],
+      },
     },
-  };
+    customCompetitors
+  );
 }
 
 function sanitizeStringArray(
@@ -429,7 +498,8 @@ function sanitizeStringArray(
 
 export async function extractProductProfile(
   scraped: ScrapedPage,
-  trace?: Omit<LlmTraceContext, "name">
+  trace?: Omit<LlmTraceContext, "name">,
+  customCompetitors?: string[]
 ): Promise<{
   profile: ProductProfile;
   llm: "gemini" | "openai" | "heuristic";
@@ -437,17 +507,23 @@ export async function extractProductProfile(
   const known = KNOWN_PROFILES[scraped.host];
   if (known) {
     return {
-      profile: {
-        url: scraped.url,
-        host: scraped.host,
-        ...known,
-        pagesAnalyzed: scraped.pagesAnalyzed,
-      },
+      profile: applyCustomCompetitors(
+        {
+          url: scraped.url,
+          host: scraped.host,
+          ...known,
+          pagesAnalyzed: scraped.pagesAnalyzed,
+        },
+        customCompetitors
+      ),
       llm: "heuristic",
     };
   }
 
-  const fallback = buildFallbackProfile(scraped);
+  const fallback = applyCustomCompetitors(
+    buildFallbackProfile(scraped),
+    customCompetitors
+  );
 
   const systemPrompt = [
     "You extract concise B2B/SaaS product profiles and high-intent buyer search queries across 8 communities.",
@@ -584,5 +660,8 @@ export async function extractProductProfile(
     },
   };
 
-  return { profile, llm: llmResult.provider };
+  return {
+    profile: applyCustomCompetitors(profile, customCompetitors),
+    llm: llmResult.provider,
+  };
 }

@@ -13,9 +13,17 @@ export function buildScanResponse(
 
   let unlockedCount = 0;
   let lockedCount = 0;
+  let newSinceLastScanCount = 0;
+  let hasDiffFlag = false;
 
   for (const lead of publicLeads) {
     byPlatform[lead.platform] += 1;
+    if (lead.isNew !== undefined) {
+      hasDiffFlag = true;
+      if (lead.isNew) {
+        newSinceLastScanCount += 1;
+      }
+    }
     if (lead.locked) {
       lockedCount += 1;
     } else {
@@ -34,6 +42,7 @@ export function buildScanResponse(
       totalFound: publicLeads.length,
       unlockedCount,
       lockedCount,
+      ...(hasDiffFlag ? { newSinceLastScanCount } : {}),
       byPlatform,
     },
     leads: publicLeads,

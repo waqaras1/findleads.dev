@@ -16,6 +16,7 @@ export interface UserContext {
   isPro: boolean;
   alertFrequency: AlertFrequency;
   alertPlatforms: Platform[];
+  alertWebhookUrl: string | null;
 }
 
 const DEFAULT_ALERT_PLATFORMS: Platform[] = [
@@ -45,6 +46,7 @@ export async function getCurrentUserContext(): Promise<UserContext> {
     isPro: false,
     alertFrequency: "daily",
     alertPlatforms: [...DEFAULT_ALERT_PLATFORMS],
+    alertWebhookUrl: null,
   };
 
   try {
@@ -61,11 +63,24 @@ export async function getCurrentUserContext(): Promise<UserContext> {
     const admin = createServiceRoleClient();
     const reader = admin ?? supabase;
 
-    const { data: profileRow } = await reader
+    const { data: initialProfileRow, error: profileError } = await reader
       .from("profiles")
-      .select("plan, alert_frequency, alert_platforms")
+      .select("plan, alert_frequency, alert_platforms, alert_webhook_url")
       .eq("id", user.id)
       .maybeSingle();
+
+    let profileRow = initialProfileRow;
+    if (profileError) {
+      // Backwards-compatible fallback before alert_webhook_url column is migrated
+      const fallbackRes = await reader
+        .from("profiles")
+        .select("plan, alert_frequency, alert_platforms")
+        .eq("id", user.id)
+        .maybeSingle();
+      profileRow = fallbackRes.data
+        ? { ...fallbackRes.data, alert_webhook_url: null }
+        : null;
+    }
 
     if (!profileRow && admin) {
       await admin
@@ -91,6 +106,11 @@ export async function getCurrentUserContext(): Promise<UserContext> {
       isPro: plan === "pro",
       alertFrequency: sanitizeAlertFrequency(profileRow?.alert_frequency),
       alertPlatforms: sanitizeAlertPlatforms(profileRow?.alert_platforms),
+      alertWebhookUrl:
+        typeof profileRow?.alert_webhook_url === "string" &&
+        profileRow.alert_webhook_url.trim()
+          ? profileRow.alert_webhook_url.trim()
+          : null,
     };
   } catch {
     return defaultContext;

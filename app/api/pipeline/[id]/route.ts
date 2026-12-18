@@ -33,7 +33,7 @@ export async function PATCH(
     );
   }
 
-  let body: { status?: unknown; lastReplyDraft?: unknown };
+  let body: { status?: unknown; lastReplyDraft?: unknown; notes?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -60,6 +60,19 @@ export async function PATCH(
   if (body.lastReplyDraft !== undefined) {
     updates.last_reply_draft =
       typeof body.lastReplyDraft === "string" ? body.lastReplyDraft : null;
+  }
+
+  if (body.notes !== undefined) {
+    if (body.notes === null) {
+      updates.notes = null;
+    } else if (typeof body.notes === "string") {
+      updates.notes = body.notes.trim().slice(0, 600) || null;
+    } else {
+      return NextResponse.json(
+        { error: "notes must be a string or null." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
   }
 
   const client =

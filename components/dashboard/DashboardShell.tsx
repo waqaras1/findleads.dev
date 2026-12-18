@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { DashboardBillingView } from "@/components/dashboard/DashboardBillingView";
 import { DashboardPipelineView } from "@/components/dashboard/DashboardPipelineView";
 import {
+  type DashboardScanTrigger,
   DashboardSearchView,
   type SearchStatus,
 } from "@/components/dashboard/DashboardSearchView";
@@ -17,6 +18,7 @@ import {
   SearchIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
+import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
 import {
   identifyUser,
@@ -49,6 +51,7 @@ interface MePayload {
   isPro: boolean;
   alertFrequency: AlertFrequency;
   alertPlatforms: Platform[];
+  alertWebhookUrl?: string | null;
 }
 
 interface DashboardShellProps {
@@ -56,6 +59,7 @@ interface DashboardShellProps {
   initialIsPro: boolean;
   initialAlertFrequency: AlertFrequency;
   initialAlertPlatforms: Platform[];
+  initialAlertWebhookUrl: string | null;
   initialRecentScans: RecentScanSummary[];
   initialView: DashboardViewTab;
   initialScanId: string | null;
@@ -74,6 +78,7 @@ export function DashboardShell({
   initialIsPro,
   initialAlertFrequency,
   initialAlertPlatforms,
+  initialAlertWebhookUrl,
   initialRecentScans,
   initialView,
   initialScanId,
@@ -83,6 +88,9 @@ export function DashboardShell({
   const [isPro, setIsPro] = useState(initialIsPro);
   const [alertFrequency, setAlertFrequency] = useState(initialAlertFrequency);
   const [alertPlatforms, setAlertPlatforms] = useState(initialAlertPlatforms);
+  const [alertWebhookUrl, setAlertWebhookUrl] = useState<string | null>(
+    initialAlertWebhookUrl
+  );
   const [recentScans, setRecentScans] = useState(initialRecentScans);
 
   const [activeView, setActiveView] = useState<DashboardViewTab>(initialView);
@@ -196,6 +204,9 @@ export function DashboardShell({
       setIsPro(me.isPro);
       setAlertFrequency(me.alertFrequency);
       setAlertPlatforms(me.alertPlatforms);
+      if (me.alertWebhookUrl !== undefined) {
+        setAlertWebhookUrl(me.alertWebhookUrl);
+      }
       if (me.isPro) {
         setFreeRepliesRemaining(null);
         setQuotaBlocked(false);
@@ -285,21 +296,21 @@ export function DashboardShell({
     refreshMe,
   ]);
 
-  const runLiveScan = async (
-    normalizedUrl: string,
-    host: string,
-    options?: { bypassCache?: boolean }
-  ) => {
+  const runLiveScan = async (params: DashboardScanTrigger) => {
     scanAbortRef.current?.abort();
     const controller = new AbortController();
     scanAbortRef.current = controller;
 
-    trackEvent("scan_started", { host, trigger: "dashboard" });
+    trackEvent("scan_started", {
+      host: params.host,
+      mode: params.mode,
+      trigger: "dashboard",
+    });
     setActiveView("search");
     setMobileNavOpen(false);
     setScanStartedAt(Date.now());
     setScanStatus("scanning");
-    setScanStage("reading");
+    setScanStage(params.mode === "competitor" ? "profiling" : "reading");
     setUnderstoodProfile(null);
     setPlatformCounts({});
     setScanError(null);
@@ -309,8 +320,15 @@ export function DashboardShell({
     try {
       const payload = await runStreamingScan(
         {
-          url: normalizedUrl,
-          bypassCache: Boolean(options?.bypassCache),
+          mode: params.mode,
+          ...(params.mode === "competitor"
+            ? { query: params.competitorQuery }
+            : { url: params.normalizedUrl }),
+          ...(params.customCompetitors?.length
+            ? { customCompetitors: params.customCompetitors }
+            : {}),
+          diffAgainstPrevious: Boolean(params.diffAgainstPrevious),
+          bypassCache: Boolean(params.bypassCache || params.diffAgainstPrevious),
         },
         controller.signal,
         {
@@ -337,7 +355,9 @@ export function DashboardShell({
       setScanData(payload);
       setScanStatus("loaded");
       setIsPro(payload.isPro);
-      setUrlInput(payload.profile.host);
+      if (payload.profile.scanMode === "url") {
+        setUrlInput(payload.profile.host);
+      }
       trackEvent("leads_loaded", {
         scanId: payload.scanId,
         host: payload.profile.host,
@@ -604,6 +624,26 @@ export function DashboardShell({
     }
   };
 
+  const handleUpdatePipelineNotes = async (
+    id: string,
+    notes: string | null
+  ): Promise<boolean> => {
+    const response = await fetch(`/api/pipeline/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes }),
+    });
+    if (!response.ok) return false;
+    const data = (await response.json()) as { lead?: SavedLead };
+    if (data.lead) {
+      const updated = data.lead;
+      setSavedLeads((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    }
+    return true;
+  };
+
   const handleDeletePipelineLead = async (id: string) => {
     const response = await fetch(`/api/pipeline/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -614,20 +654,33 @@ export function DashboardShell({
 
   const handleSaveAlerts = async (
     frequency: AlertFrequency,
-    platforms: Platform[]
-  ): Promise<boolean> => {
+    platforms: Platform[],
+    webhookUrl?: string | null
+  ): Promise<{ ok: boolean; error?: string }> => {
     const response = await fetch("/api/me/alerts", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         alertFrequency: frequency,
         alertPlatforms: platforms,
+        ...(webhookUrl !== undefined ? { alertWebhookUrl: webhookUrl } : {}),
       }),
     });
-    if (!response.ok) return false;
+    const data = (await response.json().catch(() => ({}))) as {
+      alertWebhookUrl?: string | null;
+      error?: string;
+    };
+    if (!response.ok) {
+      return { ok: false, error: data.error };
+    }
     setAlertFrequency(frequency);
     setAlertPlatforms(platforms);
-    return true;
+    if (data.alertWebhookUrl !== undefined) {
+      setAlertWebhookUrl(data.alertWebhookUrl);
+    } else if (webhookUrl !== undefined) {
+      setAlertWebhookUrl(webhookUrl);
+    }
+    return { ok: true };
   };
 
   const handleSignOut = async () => {
@@ -764,7 +817,17 @@ export function DashboardShell({
                       : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
                   }`}
                 >
-                  <span className="truncate font-medium">{scan.host}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {scan.host.includes(".") ? (
+                      <SiteFavicon
+                        urlOrDomain={scan.host}
+                        className="h-3.5 w-3.5"
+                      />
+                    ) : (
+                      <SearchIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    )}
+                    <span className="truncate font-medium">{scan.host}</span>
+                  </span>
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
                     {scan.totalFound}
                   </span>
@@ -890,14 +953,25 @@ export function DashboardShell({
               savingLeadId={savingLeadId}
               selectedReplyLeadId={activeReplyLead?.id ?? null}
               checkoutLoading={checkoutLoading}
-              onStartScan={(url, host) => void runLiveScan(url, host)}
-              onRescan={() => {
+              onStartScan={(params) => void runLiveScan(params)}
+              onRescan={(options) => {
                 if (scanData?.profile) {
-                  void runLiveScan(
-                    scanData.profile.url,
-                    scanData.profile.host,
-                    { bypassCache: true }
-                  );
+                  const isCompetitor =
+                    scanData.profile.scanMode === "competitor";
+                  void runLiveScan({
+                    mode: isCompetitor ? "competitor" : "url",
+                    ...(isCompetitor
+                      ? {
+                          competitorQuery:
+                            scanData.profile.competitors[0] ??
+                            scanData.profile.host,
+                        }
+                      : { normalizedUrl: scanData.profile.url }),
+                    host: scanData.profile.host,
+                    customCompetitors: options?.customCompetitors,
+                    diffAgainstPrevious: options?.diffAgainstPrevious ?? true,
+                    bypassCache: true,
+                  });
                 }
               }}
               onSelectLeadForReply={handleOpenReplyStudio}
@@ -912,6 +986,7 @@ export function DashboardShell({
               isPro={isPro}
               checkoutLoading={checkoutLoading}
               onUpdateStatus={handleUpdatePipelineStatus}
+              onUpdateNotes={handleUpdatePipelineNotes}
               onDeleteLead={handleDeletePipelineLead}
               onDraftReply={handleOpenReplyStudio}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
@@ -924,6 +999,7 @@ export function DashboardShell({
               isPro={isPro}
               alertFrequency={alertFrequency}
               alertPlatforms={alertPlatforms}
+              alertWebhookUrl={alertWebhookUrl}
               checkoutLoading={checkoutLoading}
               onSaveAlerts={handleSaveAlerts}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}

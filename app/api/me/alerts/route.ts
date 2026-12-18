@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { type AlertFrequency, getCurrentUserContext } from "@/lib/auth/plan";
 import { isPlatform, type Platform } from "@/lib/radar/types";
+import { parseAllowedWebhookUrl } from "@/lib/radar/webhook";
 import {
   createServerSupabaseClient,
   createServiceRoleClient,
@@ -17,7 +18,11 @@ function isValidPlatform(value: unknown): value is Platform {
 }
 
 export async function PATCH(request: Request) {
-  let body: { alertFrequency?: unknown; alertPlatforms?: unknown };
+  let body: {
+    alertFrequency?: unknown;
+    alertPlatforms?: unknown;
+    alertWebhookUrl?: unknown;
+  };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -77,6 +82,30 @@ export async function PATCH(request: Request) {
     nextPlatforms = valid;
   }
 
+  let nextWebhookUrl = ctx.alertWebhookUrl;
+  if (body.alertWebhookUrl !== undefined) {
+    if (
+      body.alertWebhookUrl === null ||
+      (typeof body.alertWebhookUrl === "string" && !body.alertWebhookUrl.trim())
+    ) {
+      nextWebhookUrl = null;
+    } else if (typeof body.alertWebhookUrl === "string") {
+      const checked = parseAllowedWebhookUrl(body.alertWebhookUrl);
+      if (!checked.ok) {
+        return NextResponse.json(
+          { error: checked.error },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      nextWebhookUrl = checked.url;
+    } else {
+      return NextResponse.json(
+        { error: "alertWebhookUrl must be a string or null." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+  }
+
   const client = createServiceRoleClient() ?? (await createServerSupabaseClient());
   if (!client) {
     return NextResponse.json(
@@ -90,6 +119,7 @@ export async function PATCH(request: Request) {
     .update({
       alert_frequency: nextFrequency,
       alert_platforms: nextPlatforms,
+      alert_webhook_url: nextWebhookUrl,
       updated_at: new Date().toISOString(),
     })
     .eq("id", ctx.user.id);
@@ -105,6 +135,7 @@ export async function PATCH(request: Request) {
     {
       alertFrequency: nextFrequency,
       alertPlatforms: nextPlatforms,
+      alertWebhookUrl: nextWebhookUrl,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

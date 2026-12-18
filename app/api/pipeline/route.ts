@@ -28,6 +28,7 @@ interface SavedLeadRow {
   intent_type: IntentType;
   status: PipelineStatus;
   last_reply_draft: string | null;
+  notes?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -46,6 +47,7 @@ export function mapSavedLeadRow(row: SavedLeadRow): SavedLead {
     intentType: row.intent_type,
     status: row.status,
     lastReplyDraft: row.last_reply_draft,
+    notes: row.notes ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -170,27 +172,34 @@ export async function POST(request: Request) {
   }
 
   const nowIso = new Date().toISOString();
+  const notesValue =
+    typeof body.notes === "string"
+      ? body.notes.trim().slice(0, 600) || null
+      : undefined;
+
+  const upsertPayload: Record<string, unknown> = {
+    user_id: userCtx.user.id,
+    scan_id: typeof body.scanId === "string" ? body.scanId : null,
+    lead_id: leadId,
+    platform: body.platform,
+    community,
+    title,
+    snippet: typeof body.snippet === "string" ? body.snippet : null,
+    url,
+    score: Math.round(score * 10) / 10,
+    intent_type: intentType,
+    status,
+    last_reply_draft:
+      typeof body.lastReplyDraft === "string" ? body.lastReplyDraft : null,
+    updated_at: nowIso,
+  };
+  if (notesValue !== undefined) {
+    upsertPayload.notes = notesValue;
+  }
+
   const { data, error } = await client
     .from("saved_leads")
-    .upsert(
-      {
-        user_id: userCtx.user.id,
-        scan_id: typeof body.scanId === "string" ? body.scanId : null,
-        lead_id: leadId,
-        platform: body.platform,
-        community,
-        title,
-        snippet: typeof body.snippet === "string" ? body.snippet : null,
-        url,
-        score: Math.round(score * 10) / 10,
-        intent_type: intentType,
-        status,
-        last_reply_draft:
-          typeof body.lastReplyDraft === "string" ? body.lastReplyDraft : null,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id,url" }
-    )
+    .upsert(upsertPayload, { onConflict: "user_id,url" })
     .select("*")
     .single();
 

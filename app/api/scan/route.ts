@@ -10,12 +10,18 @@ import {
 import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
-import { claimScanForUser, saveCompletedScan } from "@/lib/radar/store";
+import {
+  claimScanForUser,
+  getLatestLeadUrlsForHost,
+  normalizeLeadUrlForDiff,
+  saveCompletedScan,
+} from "@/lib/radar/store";
 import type {
   ProductProfile,
   ScanResponse,
   ScanStreamEvent,
 } from "@/lib/radar/types";
+import { sendBuyerAlertWebhook } from "@/lib/radar/webhook";
 
 export const dynamic = "force-dynamic";
 
@@ -103,18 +109,26 @@ async function executeScanPipeline(params: {
   scanMode: "url" | "competitor";
   validatedUrl: { url: string; host: string } | null;
   competitorQuery: string | null;
+  cacheKeyHost: string;
   productName?: string;
+  customCompetitors?: string[];
+  diffAgainstPrevious: boolean;
   userId?: string;
   isPro: boolean;
+  alertWebhookUrl?: string | null;
   onEvent?: (event: ScanStreamEvent) => void;
 }): Promise<ScanResponse> {
   const {
     scanMode,
     validatedUrl,
     competitorQuery,
+    cacheKeyHost,
     productName,
+    customCompetitors,
+    diffAgainstPrevious,
     userId,
     isPro,
+    alertWebhookUrl,
     onEvent,
   } = params;
 
@@ -135,16 +149,29 @@ async function executeScanPipeline(params: {
         : "Reading product pages...",
   });
 
+  const previousUrlsPromise =
+    userId && diffAgainstPrevious
+      ? getLatestLeadUrlsForHost(userId, cacheKeyHost)
+      : Promise.resolve(new Set<string>());
+
   let profile: ProductProfile;
   let profilerLlm: "gemini" | "openai" | "heuristic" = "heuristic";
   let usedJinaFallback = false;
 
   if (scanMode === "competitor" && competitorQuery) {
-    profile = buildCompetitorProfile(competitorQuery, productName);
+    profile = buildCompetitorProfile(
+      competitorQuery,
+      productName,
+      customCompetitors
+    );
   } else if (validatedUrl) {
     const scraped = await scrapeProductPage(validatedUrl.url);
     usedJinaFallback = scraped.usedJinaFallback;
-    const extracted = await extractProductProfile(scraped, aiTrace);
+    const extracted = await extractProductProfile(
+      scraped,
+      aiTrace,
+      customCompetitors
+    );
     profile = extracted.profile;
     profilerLlm = extracted.llm;
   } else {
@@ -178,11 +205,19 @@ async function executeScanPipeline(params: {
     message: "Scoring buying intent...",
   });
 
-  const { leads: scoredLeads, llmUsed: scorerLlm } = await scoreCandidates(
-    candidates,
-    profile,
-    aiTrace
-  );
+  const [{ leads: scoredLeads, llmUsed: scorerLlm }, previousUrls] =
+    await Promise.all([
+      scoreCandidates(candidates, profile, aiTrace),
+      previousUrlsPromise,
+    ]);
+
+  const finalScoredLeads =
+    previousUrls.size > 0
+      ? scoredLeads.map((lead) => ({
+          ...lead,
+          isNew: !previousUrls.has(normalizeLeadUrlForDiff(lead.url)),
+        }))
+      : scoredLeads;
 
   const record = await saveCompletedScan(
     {
@@ -197,10 +232,38 @@ async function executeScanPipeline(params: {
         jinaFallback: usedJinaFallback,
         llm: scorerLlm ?? profilerLlm,
       },
-      scoredLeads,
+      scoredLeads: finalScoredLeads,
     },
     userId
   );
+
+  if (isPro && alertWebhookUrl && previousUrls.size > 0) {
+    const freshHighIntent = finalScoredLeads
+      .filter((lead) => lead.isNew && lead.score >= 8.0)
+      .slice(0, 3);
+    if (freshHighIntent.length > 0) {
+      void Promise.allSettled(
+        freshHighIntent.map((lead) =>
+          sendBuyerAlertWebhook(
+            alertWebhookUrl,
+            [
+              {
+                productName: profile.productName,
+                platform: lead.platform,
+                community: lead.community,
+                score: lead.score,
+                intentType: lead.intentType,
+                title: lead.title,
+                snippet: lead.snippet,
+                url: lead.url,
+              },
+            ],
+            false
+          )
+        )
+      );
+    }
+  }
 
   return buildScanResponse(record, isPro);
 }
@@ -211,6 +274,8 @@ export async function POST(request: NextRequest) {
     url?: unknown;
     query?: unknown;
     productName?: unknown;
+    customCompetitors?: unknown;
+    diffAgainstPrevious?: unknown;
     bypassCache?: unknown;
   };
   try {
@@ -286,7 +351,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const bypassCache = body.bypassCache === true;
+  const customCompetitors = Array.isArray(body.customCompetitors)
+    ? body.customCompetitors
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 5)
+    : undefined;
+  const diffAgainstPrevious =
+    body.diffAgainstPrevious === true || body.bypassCache === true;
+  const bypassCache =
+    body.bypassCache === true ||
+    body.diffAgainstPrevious === true ||
+    Boolean(customCompetitors && customCompetitors.length > 0);
   const wantsStream =
     request.nextUrl.searchParams.get("stream") === "1" ||
     (request.headers.get("accept") ?? "").includes("application/x-ndjson");
@@ -338,9 +415,13 @@ export async function POST(request: NextRequest) {
             scanMode,
             validatedUrl,
             competitorQuery,
+            cacheKeyHost,
             productName: customProductName,
+            customCompetitors,
+            diffAgainstPrevious,
             userId: userCtx.user?.id,
             isPro,
+            alertWebhookUrl: userCtx.alertWebhookUrl,
             onEvent: sendEvent,
           });
           sendEvent({ type: "complete", data: scanResponse });
@@ -398,9 +479,13 @@ export async function POST(request: NextRequest) {
       scanMode,
       validatedUrl,
       competitorQuery,
+      cacheKeyHost,
       productName: customProductName,
+      customCompetitors,
+      diffAgainstPrevious,
       userId: userCtx.user?.id,
       isPro,
+      alertWebhookUrl: userCtx.alertWebhookUrl,
     });
 
     return NextResponse.json(scanResponse, {

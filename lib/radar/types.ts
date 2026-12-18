@@ -64,6 +64,7 @@ export interface SavedLead {
   intentType: IntentType;
   status: PipelineStatus;
   lastReplyDraft: string | null;
+  notes?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -155,6 +156,7 @@ export interface ScoredLead extends RawCandidatePost {
   matchReason: string;
   replyAngle?: string | null;
   supportingQuote: string | null;
+  isNew?: boolean;
 }
 
 export interface UnlockedPublicLead {
@@ -168,6 +170,7 @@ export interface UnlockedPublicLead {
   ranksOnGoogle: boolean;
   intentType: IntentType;
   buyerStage?: BuyerStage;
+  isNew?: boolean;
   locked: false;
   author: string | null;
   title: string;
@@ -187,6 +190,7 @@ export interface LockedPublicLead {
   ranksOnGoogle: boolean;
   intentType: IntentType;
   buyerStage?: BuyerStage;
+  isNew?: boolean;
   locked: true;
   author: null;
   title: null;
@@ -219,6 +223,7 @@ export interface ScanResponse {
     totalFound: number;
     unlockedCount: number;
     lockedCount: number;
+    newSinceLastScanCount?: number;
     byPlatform: Record<Platform, number>;
   };
   leads: PublicLead[];

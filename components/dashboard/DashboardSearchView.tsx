@@ -9,7 +9,10 @@ import {
   LockIcon,
   MessageSquareIcon,
   PlatformIcon,
+  RefreshIcon,
+  SearchIcon,
   SearchTrendIcon,
+  XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { normalizeProductUrl } from "@/components/hero/HeroSection";
@@ -28,6 +31,11 @@ const QUICK_EXAMPLES = [
   { label: "Cal.com", domain: "cal.com", url: "https://cal.com" },
 ] as const;
 
+const COMPETITOR_EXAMPLES = [
+  { label: "Jira", query: "Jira" },
+  { label: "Calendly", query: "Calendly" },
+] as const;
+
 const TELEMETRY_STEPS = [
   "1. Reading page",
   "2. Understanding product",
@@ -36,6 +44,16 @@ const TELEMETRY_STEPS = [
 ] as const;
 
 export type SearchStatus = "idle" | "scanning" | "loaded" | "error";
+
+export interface DashboardScanTrigger {
+  mode: "url" | "competitor";
+  normalizedUrl?: string;
+  host: string;
+  competitorQuery?: string;
+  customCompetitors?: string[];
+  diffAgainstPrevious?: boolean;
+  bypassCache?: boolean;
+}
 
 interface DashboardSearchViewProps {
   urlInput: string;
@@ -52,8 +70,11 @@ interface DashboardSearchViewProps {
   savingLeadId: string | null;
   selectedReplyLeadId: string | null;
   checkoutLoading: boolean;
-  onStartScan: (normalizedUrl: string, host: string) => void;
-  onRescan: () => void;
+  onStartScan: (params: DashboardScanTrigger) => void;
+  onRescan: (options?: {
+    customCompetitors?: string[];
+    diffAgainstPrevious?: boolean;
+  }) => void;
   onSelectLeadForReply: (lead: UnlockedPublicLead) => void;
   onSaveLead: (lead: UnlockedPublicLead) => void;
   onUpgradeCheckout: () => void;
@@ -80,16 +101,30 @@ export function DashboardSearchView({
   onSaveLead,
   onUpgradeCheckout,
 }: DashboardSearchViewProps) {
+  const [searchMode, setSearchMode] = useState<"url" | "competitor">("url");
+  const [competitorInput, setCompetitorInput] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [filterSelection, setFilterSelection] = useState<{
     scanId: string | null;
     filter: "all" | Platform;
   }>({ scanId: null, filter: "all" });
+  const [refineState, setRefineState] = useState<{
+    scanId: string | null;
+    open: boolean;
+    competitors: string[];
+  }>({ scanId: null, open: false, competitors: [] });
+  const [newCompetitorInput, setNewCompetitorInput] = useState("");
   const [nowMs, setNowMs] = useState(0);
 
   const currentScanId = scanData?.scanId ?? null;
   const platformFilter =
     filterSelection.scanId === currentScanId ? filterSelection.filter : "all";
+  const isRefineOpen =
+    refineState.scanId === currentScanId && refineState.open;
+  const draftCompetitors =
+    refineState.scanId === currentScanId
+      ? refineState.competitors
+      : (scanData?.profile.competitors ?? []);
 
   useEffect(() => {
     if (status !== "scanning" || !scanStartedAt) return;
@@ -120,22 +155,110 @@ export function DashboardSearchView({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (searchMode === "competitor") {
+      const cleaned = competitorInput.trim().replace(/\s+/g, " ");
+      if (cleaned.length < 2) {
+        setValidationError("Enter a competitor or tool name (at least 2 characters).");
+        return;
+      }
+      setValidationError(null);
+      const slug =
+        cleaned
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "competitor";
+      onStartScan({
+        mode: "competitor",
+        host: slug,
+        competitorQuery: cleaned,
+      });
+      return;
+    }
+
     const parsed = normalizeProductUrl(urlInput);
     if (!parsed.ok) {
       setValidationError(parsed.message);
       return;
     }
     setValidationError(null);
-    onStartScan(parsed.data.normalizedUrl, parsed.data.host);
+    onStartScan({
+      mode: "url",
+      normalizedUrl: parsed.data.normalizedUrl,
+      host: parsed.data.host,
+    });
   };
 
   const handlePreset = (domain: string, url: string) => {
     setValidationError(null);
+    setSearchMode("url");
     onUrlInputChange(domain);
     const parsed = normalizeProductUrl(url);
     if (parsed.ok) {
-      onStartScan(parsed.data.normalizedUrl, parsed.data.host);
+      onStartScan({
+        mode: "url",
+        normalizedUrl: parsed.data.normalizedUrl,
+        host: parsed.data.host,
+      });
     }
+  };
+
+  const handleCompetitorPreset = (query: string) => {
+    setValidationError(null);
+    setSearchMode("competitor");
+    setCompetitorInput(query);
+    const slug = query
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    onStartScan({
+      mode: "competitor",
+      host: slug || "competitor",
+      competitorQuery: query,
+    });
+  };
+
+  const handleToggleRefine = () => {
+    if (!scanData) return;
+    if (isRefineOpen) {
+      setRefineState({
+        scanId: currentScanId,
+        open: false,
+        competitors: scanData.profile.competitors,
+      });
+      return;
+    }
+    setRefineState({
+      scanId: currentScanId,
+      open: true,
+      competitors: [...scanData.profile.competitors],
+    });
+    setNewCompetitorInput("");
+  };
+
+  const handleAddDraftCompetitor = () => {
+    const trimmed = newCompetitorInput.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (trimmed.length < 2) return;
+    const exists = draftCompetitors.some(
+      (c) => c.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists || draftCompetitors.length >= 5) {
+      setNewCompetitorInput("");
+      return;
+    }
+    setRefineState({
+      scanId: currentScanId,
+      open: true,
+      competitors: [...draftCompetitors, trimmed],
+    });
+    setNewCompetitorInput("");
+  };
+
+  const handleRemoveDraftCompetitor = (target: string) => {
+    setRefineState({
+      scanId: currentScanId,
+      open: true,
+      competitors: draftCompetitors.filter((c) => c !== target),
+    });
   };
 
   const filteredLeads = (scanData?.leads ?? []).filter((lead) =>
@@ -149,27 +272,80 @@ export function DashboardSearchView({
   return (
     <div className="flex flex-col">
       <div className="border-b border-white/[0.07] px-4 py-4 sm:px-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Search mode"
+            className="inline-flex rounded-lg border border-white/[0.09] bg-[#0B0B0E] p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={searchMode === "url"}
+              onClick={() => {
+                setSearchMode("url");
+                setValidationError(null);
+              }}
+              className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                searchMode === "url"
+                  ? "bg-white/[0.10] text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              By URL
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={searchMode === "competitor"}
+              onClick={() => {
+                setSearchMode("competitor");
+                setValidationError(null);
+              }}
+              className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                searchMode === "competitor"
+                  ? "bg-white/[0.10] text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              By Competitor
+            </button>
+          </div>
+        </div>
+
         <form
           onSubmit={handleSubmit}
           noValidate
           className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/[0.12] bg-[#111114] p-1.5 transition-colors focus-within:border-emerald-500/50">
-            <SiteFavicon urlOrDomain={urlInput} className="ml-2.5 h-4 w-4" />
+            {searchMode === "url" ? (
+              <SiteFavicon urlOrDomain={urlInput} className="ml-2.5 h-4 w-4" />
+            ) : (
+              <SearchIcon className="ml-2.5 h-4 w-4 shrink-0 text-zinc-400" />
+            )}
             <label htmlFor="dashboard-url-input" className="sr-only">
-              Product URL
+              {searchMode === "url" ? "Product URL" : "Competitor or keyword"}
             </label>
             <input
               id="dashboard-url-input"
               type="text"
-              inputMode="url"
+              inputMode={searchMode === "url" ? "url" : "text"}
               spellCheck={false}
-              value={urlInput}
+              value={searchMode === "url" ? urlInput : competitorInput}
               onChange={(event) => {
-                onUrlInputChange(event.target.value);
+                if (searchMode === "url") {
+                  onUrlInputChange(event.target.value);
+                } else {
+                  setCompetitorInput(event.target.value);
+                }
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Paste a product URL (e.g. linear.app)"
+              placeholder={
+                searchMode === "url"
+                  ? "Paste a product URL (e.g. linear.app)"
+                  : "Enter a competitor or tool (e.g. Jira, Calendly, Intercom...)"
+              }
               className="min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
             />
             <button
@@ -182,8 +358,9 @@ export function DashboardSearchView({
             </button>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {status === "idle" &&
+              searchMode === "url" &&
               QUICK_EXAMPLES.map((example) => (
                 <button
                   key={example.domain}
@@ -195,14 +372,41 @@ export function DashboardSearchView({
                 </button>
               ))}
 
+            {status === "idle" &&
+              searchMode === "competitor" &&
+              COMPETITOR_EXAMPLES.map((example) => (
+                <button
+                  key={example.query}
+                  type="button"
+                  onClick={() => handleCompetitorPreset(example.query)}
+                  className="cursor-pointer rounded-full border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  {example.label}
+                </button>
+              ))}
+
             {status === "loaded" && (
-              <button
-                type="button"
-                onClick={onRescan}
-                className="cursor-pointer rounded-full border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-              >
-                Rescan
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleRefine}
+                  className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isRefineOpen
+                      ? "border-white/25 bg-white/[0.09] text-white"
+                      : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  Refine competitors
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRescan({ diffAgainstPrevious: true })}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <RefreshIcon className="h-3 w-3" />
+                  <span>Refresh &amp; Find New</span>
+                </button>
+              </>
             )}
           </div>
         </form>
@@ -228,19 +432,33 @@ export function DashboardSearchView({
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            {QUICK_EXAMPLES.map((example) => (
-              <button
-                key={example.domain}
-                type="button"
-                onClick={() => handlePreset(example.domain, example.url)}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/[0.12] bg-[#111114] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
-              >
-                <span>{example.label}</span>
-                <span className="font-mono text-[11px] text-zinc-500">
-                  {example.domain}
-                </span>
-              </button>
-            ))}
+            {searchMode === "competitor"
+              ? COMPETITOR_EXAMPLES.map((example) => (
+                  <button
+                    key={example.query}
+                    type="button"
+                    onClick={() => handleCompetitorPreset(example.query)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/[0.12] bg-[#111114] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    <span>{example.label}</span>
+                    <span className="font-mono text-[11px] text-zinc-500">
+                      alternatives
+                    </span>
+                  </button>
+                ))
+              : QUICK_EXAMPLES.map((example) => (
+                  <button
+                    key={example.domain}
+                    type="button"
+                    onClick={() => handlePreset(example.domain, example.url)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/[0.12] bg-[#111114] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    <span>{example.label}</span>
+                    <span className="font-mono text-[11px] text-zinc-500">
+                      {example.domain}
+                    </span>
+                  </button>
+                ))}
           </div>
         </div>
       )}
@@ -267,7 +485,7 @@ export function DashboardSearchView({
           <div className="mt-5 flex justify-center gap-2.5">
             <button
               type="button"
-              onClick={onRescan}
+              onClick={() => onRescan({ diffAgainstPrevious: true })}
               className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center rounded-full bg-[#10B981] px-4 py-2 text-xs font-semibold text-[#04120C] hover:text-[#04120C]"
             >
               <span>Retry Search</span>
@@ -292,6 +510,16 @@ export function DashboardSearchView({
                     · Comparing:{" "}
                     <span className="text-zinc-300">
                       {scanData.profile.competitors.join(", ")}
+                    </span>
+                  </span>
+                )}
+                {typeof scanData.stats.newSinceLastScanCount === "number" && (
+                  <span className="text-xs text-zinc-400">
+                    ·{" "}
+                    <span className="font-medium text-zinc-200">
+                      {scanData.stats.newSinceLastScanCount > 0
+                        ? `+${scanData.stats.newSinceLastScanCount} new since last scan`
+                        : "0 new since last scan"}
                     </span>
                   </span>
                 )}
@@ -353,6 +581,73 @@ export function DashboardSearchView({
             </div>
           </div>
 
+          {isRefineOpen && (
+            <div className="flex flex-col gap-3 border-b border-white/[0.06] bg-[#0D0D10] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {draftCompetitors.map((comp) => (
+                  <span
+                    key={comp}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.10] bg-[#141418] px-2.5 py-1 text-xs text-zinc-200"
+                  >
+                    <span>{comp}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDraftCompetitor(comp)}
+                      aria-label={`Remove ${comp}`}
+                      className="cursor-pointer text-zinc-500 transition-colors hover:text-white"
+                    >
+                      <XCloseIcon className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+
+                {draftCompetitors.length < 5 && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={newCompetitorInput}
+                      onChange={(event) =>
+                        setNewCompetitorInput(event.target.value)
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          handleAddDraftCompetitor();
+                        }
+                      }}
+                      placeholder="Add competitor..."
+                      aria-label="Add competitor"
+                      className="w-36 rounded-md border border-white/[0.10] bg-[#09090B] px-2.5 py-1 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddDraftCompetitor}
+                      className="cursor-pointer rounded-md border border-white/[0.10] bg-white/[0.04] px-2 py-1 text-[11.5px] font-medium text-zinc-300 transition-colors hover:text-white"
+                    >
+                      Add
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={draftCompetitors.length === 0}
+                onClick={() => {
+                  setRefineState((prev) => ({ ...prev, open: false }));
+                  onRescan({
+                    customCompetitors: draftCompetitors,
+                    diffAgainstPrevious: true,
+                  });
+                }}
+                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-4 py-1.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C] disabled:opacity-45"
+              >
+                <span>Re-scan</span>
+              </button>
+            </div>
+          )}
+
           {filteredLeads.length === 0 ? (
             <div className="px-4 py-12 text-center sm:px-6">
               <p className="text-xs text-zinc-400">
@@ -405,6 +700,20 @@ export function DashboardSearchView({
                             </span>
                             <span className="text-[11.5px] text-zinc-500">
                               {lead.buyerStage}
+                            </span>
+                          </>
+                        )}
+                        {lead.isNew && (
+                          <>
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-200">
+                              <span
+                                aria-hidden="true"
+                                className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                              />
+                              <span>New</span>
                             </span>
                           </>
                         )}
@@ -523,6 +832,20 @@ export function DashboardSearchView({
                       <span className="text-[11.5px] font-medium text-zinc-400">
                         {lead.intentType}
                       </span>
+                      {lead.isNew && (
+                        <>
+                          <span className="text-zinc-700" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-200">
+                            <span
+                              aria-hidden="true"
+                              className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                            />
+                            <span>New</span>
+                          </span>
+                        </>
+                      )}
                       {lead.ranksOnGoogle && (
                         <>
                           <span className="text-zinc-700" aria-hidden="true">

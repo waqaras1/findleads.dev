@@ -13,6 +13,7 @@ export async function GET() {
       isPro: ctx.isPro,
       alertFrequency: ctx.alertFrequency,
       alertPlatforms: ctx.alertPlatforms,
+      alertWebhookUrl: ctx.alertWebhookUrl,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

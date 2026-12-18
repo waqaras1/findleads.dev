@@ -11,9 +11,12 @@ create table if not exists public.profiles (
   stripe_subscription_id text,
   alert_frequency text not null default 'daily' check (alert_frequency in ('instant', 'daily', 'off')),
   alert_platforms text[] not null default array['reddit', 'x', 'linkedin', 'hn'],
+  alert_webhook_url text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists alert_webhook_url text;
 
 alter table public.profiles enable row level security;
 
@@ -87,10 +90,13 @@ create table if not exists public.saved_leads (
   intent_type text not null,
   status text not null default 'new' check (status in ('new', 'replied', 'won')),
   last_reply_draft text,
+  notes text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id, url)
 );
+
+alter table public.saved_leads add column if not exists notes text;
 
 create index if not exists saved_leads_user_updated_idx
   on public.saved_leads (user_id, updated_at desc);

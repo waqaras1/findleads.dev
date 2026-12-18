@@ -12,12 +12,13 @@ import {
   PLATFORM_DISPLAY_NAMES,
   type Platform,
 } from "@/lib/radar/types";
+import { parseAllowedWebhookUrl } from "@/lib/radar/webhook";
 
 const PRO_PERKS = [
   "Every live buyer thread and direct link unlocked",
   "Unlimited Reply Studio drafts in all 3 tones",
   "Saved pipeline from New to Replied to Won",
-  "Instant and daily buyer alerts",
+  "Instant Slack and Discord webhook buyer alerts",
 ] as const;
 
 const CADENCE_OPTIONS: readonly { id: AlertFrequency; label: string }[] = [
@@ -36,11 +37,13 @@ interface DashboardBillingViewProps {
   isPro: boolean;
   alertFrequency: AlertFrequency;
   alertPlatforms: Platform[];
+  alertWebhookUrl: string | null;
   checkoutLoading: boolean;
   onSaveAlerts: (
     frequency: AlertFrequency,
-    platforms: Platform[]
-  ) => Promise<boolean>;
+    platforms: Platform[],
+    webhookUrl?: string | null
+  ) => Promise<{ ok: boolean; error?: string }>;
   onUpgradeCheckout: () => void;
 }
 
@@ -49,6 +52,7 @@ export function DashboardBillingView({
   isPro,
   alertFrequency,
   alertPlatforms,
+  alertWebhookUrl,
   checkoutLoading,
   onSaveAlerts,
   onUpgradeCheckout,
@@ -56,13 +60,29 @@ export function DashboardBillingView({
   const [savingAlerts, setSavingAlerts] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
+  const [webhookInput, setWebhookInput] = useState(alertWebhookUrl ?? "");
+  const [webhookTouched, setWebhookTouched] = useState(false);
+  const [webhookStatus, setWebhookStatus] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+
+  const effectiveWebhookValue = webhookTouched
+    ? webhookInput
+    : (alertWebhookUrl ?? "");
+  const trimmedWebhook = effectiveWebhookValue.trim();
+  const webhookCheck = trimmedWebhook
+    ? parseAllowedWebhookUrl(trimmedWebhook)
+    : null;
+
   const handleCadenceChange = async (next: AlertFrequency) => {
     if (!isPro) return;
     setSavingAlerts(true);
     setSavedNotice(null);
-    const ok = await onSaveAlerts(next, alertPlatforms);
+    const result = await onSaveAlerts(next, alertPlatforms);
     setSavingAlerts(false);
-    if (ok) {
+    if (result.ok) {
       setSavedNotice("Saved");
       window.setTimeout(() => setSavedNotice(null), 2000);
     }
@@ -78,11 +98,99 @@ export function DashboardBillingView({
 
     setSavingAlerts(true);
     setSavedNotice(null);
-    const ok = await onSaveAlerts(alertFrequency, nextPlatforms);
+    const result = await onSaveAlerts(alertFrequency, nextPlatforms);
     setSavingAlerts(false);
-    if (ok) {
+    if (result.ok) {
       setSavedNotice("Saved");
       window.setTimeout(() => setSavedNotice(null), 2000);
+    }
+  };
+
+  const handleSaveWebhook = async () => {
+    if (!isPro) return;
+    setWebhookStatus(null);
+
+    if (trimmedWebhook && webhookCheck && !webhookCheck.ok) {
+      setWebhookStatus({ kind: "error", message: webhookCheck.error });
+      return;
+    }
+
+    setSavingAlerts(true);
+    const result = await onSaveAlerts(
+      alertFrequency,
+      alertPlatforms,
+      trimmedWebhook || null
+    );
+    setSavingAlerts(false);
+
+    if (!result.ok) {
+      setWebhookStatus({
+        kind: "error",
+        message: result.error ?? "Unable to save webhook URL.",
+      });
+      return;
+    }
+
+    setWebhookTouched(false);
+    setWebhookStatus({
+      kind: "success",
+      message: trimmedWebhook
+        ? `Saved ${webhookCheck?.ok && webhookCheck.provider === "discord" ? "Discord" : "Slack"} webhook.`
+        : "Webhook removed.",
+    });
+  };
+
+  const handleSendTestAlert = async () => {
+    if (!isPro) return;
+    setWebhookStatus(null);
+
+    if (!trimmedWebhook) {
+      setWebhookStatus({
+        kind: "error",
+        message: "Enter a Slack or Discord webhook URL first.",
+      });
+      return;
+    }
+
+    if (webhookCheck && !webhookCheck.ok) {
+      setWebhookStatus({ kind: "error", message: webhookCheck.error });
+      return;
+    }
+
+    setTestingWebhook(true);
+    try {
+      const response = await fetch("/api/me/alerts/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhookUrl: trimmedWebhook }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        delivered?: boolean;
+        provider?: "slack" | "discord";
+        error?: string;
+      };
+
+      if (!response.ok || !data.delivered) {
+        setWebhookStatus({
+          kind: "error",
+          message: data.error ?? "Unable to deliver test alert.",
+        });
+        return;
+      }
+
+      const providerLabel = data.provider === "discord" ? "Discord" : "Slack";
+      setWebhookStatus({
+        kind: "success",
+        message: `Test alert delivered to ${providerLabel}.`,
+      });
+    } catch {
+      setWebhookStatus({
+        kind: "error",
+        message: "Network error while sending test alert.",
+      });
+    } finally {
+      setTestingWebhook(false);
     }
   };
 
@@ -172,7 +280,7 @@ export function DashboardBillingView({
           {!isPro && (
             <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-amber-300">
               <LockIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>Upgrade to Pro above to configure recurring alerts.</span>
+              <span>Upgrade to Pro above to configure recurring alerts and webhooks.</span>
             </p>
           )}
 
@@ -227,6 +335,89 @@ export function DashboardBillingView({
                   );
                 })}
               </div>
+            </div>
+
+            <div className="border-t border-white/[0.06] pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="alert-webhook-url"
+                    className="block text-xs font-medium text-zinc-300"
+                  >
+                    Slack or Discord Webhook
+                  </label>
+                  <p className="mt-0.5 text-[11.5px] text-zinc-500">
+                    Automatically send new high-scoring buyer threads straight
+                    into your team channel when refreshing a scan.
+                  </p>
+                </div>
+
+                {webhookCheck && webhookCheck.ok && (
+                  <span className="text-[11.5px] font-medium text-zinc-300">
+                    {webhookCheck.provider === "discord"
+                      ? "Discord webhook detected"
+                      : "Slack webhook detected"}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  id="alert-webhook-url"
+                  type="url"
+                  disabled={!isPro || savingAlerts || testingWebhook}
+                  value={effectiveWebhookValue}
+                  onChange={(event) => {
+                    setWebhookTouched(true);
+                    setWebhookInput(event.target.value);
+                    if (webhookStatus) setWebhookStatus(null);
+                  }}
+                  placeholder="https://hooks.slack.com/services/... or https://discord.com/api/webhooks/..."
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.10] bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-200 placeholder:font-sans placeholder:text-zinc-500 focus:border-white/25 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                />
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!isPro || savingAlerts || testingWebhook}
+                    onClick={() => void handleSaveWebhook()}
+                    className="cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {savingAlerts ? "Saving..." : "Save webhook"}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !isPro || savingAlerts || testingWebhook || !trimmedWebhook
+                    }
+                    onClick={() => void handleSendTestAlert()}
+                    className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center rounded-lg bg-[#10B981] px-3.5 py-2 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <span>
+                      {testingWebhook ? "Sending..." : "Send Test Alert"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {webhookCheck && !webhookCheck.ok && (
+                <p className="mt-2 text-[11.5px] text-amber-300">
+                  {webhookCheck.error}
+                </p>
+              )}
+
+              {webhookStatus && (
+                <p
+                  className={`mt-2 text-[11.5px] ${
+                    webhookStatus.kind === "success"
+                      ? "text-[#10B981]"
+                      : "text-amber-300"
+                  }`}
+                >
+                  {webhookStatus.message}
+                </p>
+              )}
             </div>
           </div>
         </section>

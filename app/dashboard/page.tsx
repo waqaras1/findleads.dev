@@ -49,6 +49,7 @@ export default async function DashboardPage({
       initialIsPro={ctx.isPro}
       initialAlertFrequency={ctx.alertFrequency}
       initialAlertPlatforms={ctx.alertPlatforms}
+      initialAlertWebhookUrl={ctx.alertWebhookUrl}
       initialRecentScans={recentScans}
       initialView={initialView}
       initialScanId={scanId}

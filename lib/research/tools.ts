@@ -3,11 +3,13 @@ import {
   matchesExactLinkedInSlug,
 } from "./disambiguate.ts";
 import {
+  checkDomainMx,
   extractEmailsFromText,
   isGenericRoleEmail,
   isPlaceholderOrJunkEmail,
 } from "./email-waterfall.ts";
 import { isPlausiblePersonName } from "./person-name.ts";
+import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import type {
   DiscoveredEmail,
   LeadSocials,
@@ -107,6 +109,26 @@ function cleanText(raw: string): string {
   return raw.replace(/\s+/g, " ").trim();
 }
 
+function collapseToRootCompanyDomain(host: string): string {
+  const clean = host.trim().toLowerCase().replace(/^www\./, "");
+  const parts = clean.split(".");
+  if (parts.length <= 2) return clean;
+  // Don't collapse shared PaaS subdomains like waqaras.vercel.app or foo.github.io
+  const tail2 = parts.slice(-2).join(".");
+  if (
+    /^(vercel\.app|netlify\.app|github\.io|pages\.dev|web\.app|herokuapp\.com|co\.uk|com\.au|org\.uk)$/i.test(
+      tail2
+    )
+  ) {
+    return clean;
+  }
+  const stripped = clean.replace(
+    /^(?:(?:staging|dev|test|beta|sandbox)-)?(?:api|app|docs|portal|auth|admin|cdn|mail|dashboard|console|staging|dev|beta|webmail)\./i,
+    ""
+  );
+  return stripped.split(".").length >= 2 ? stripped : clean;
+}
+
 function extractDomainIfCompany(rawHost: string): string | null {
   const clean = rawHost.trim().toLowerCase().replace(/^www\./, "");
   if (!clean || !clean.includes(".")) return null;
@@ -114,7 +136,7 @@ function extractDomainIfCompany(rawHost: string): string | null {
     if (clean === blocked || clean.endsWith(`.${blocked}`)) return null;
   }
   if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) return null;
-  return clean;
+  return collapseToRootCompanyDomain(clean);
 }
 
 export function parseEntityHints(
@@ -264,12 +286,12 @@ export function parseEntityHints(
     .trim();
 
   const parenMatch = strippedForName.match(
-    /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s*\(\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})\s*\)$/
+    /^([A-Za-z0-9][A-Za-z0-9'’.\-\s]{2,45}?)\s*\(\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})\s*\)$/
   );
   const sepSplit =
     parenMatch ??
     strippedForName.match(
-      /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s*(?:,|\||\s[-–—/]\s|\s+(?:at|from|of|@)\s+)\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})$/i
+      /^([A-Za-z0-9][A-Za-z0-9'’.\-\s]{2,45}?)\s*(?:,|\||\s[-–—/]\s|\s+(?:at|from|of|@)\s+)\s*([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})$/i
     );
 
   if (sepSplit?.[1] && sepSplit?.[2]) {
@@ -964,6 +986,250 @@ export async function fetchGitHubProfile(
   }
 }
 
+const FIRST_NAME_VARIANT_GROUPS: string[][] = [
+  ["nick", "nicolas", "nicholas"],
+  ["mike", "michael"],
+  ["rob", "bob", "robert"],
+  ["alex", "alexander", "alexandra"],
+  ["dave", "david"],
+  ["chris", "christopher"],
+  ["matt", "matthew"],
+  ["dan", "daniel"],
+  ["sam", "samuel"],
+  ["will", "bill", "william"],
+  ["tom", "thomas"],
+  ["jim", "james"],
+  ["joe", "joseph"],
+  ["ben", "benjamin"],
+  ["jon", "jonathan"],
+  ["josh", "joshua"],
+  ["zach", "zachary"],
+  ["kate", "katie", "katherine", "catherine"],
+  ["liz", "elizabeth"],
+  ["jen", "jennifer"],
+];
+
+export function expandFirstNameVariants(firstName: string): string[] {
+  const clean = firstName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+  if (!clean) return [];
+
+  for (const group of FIRST_NAME_VARIANT_GROUPS) {
+    if (group.includes(clean)) {
+      return [clean, ...group.filter((v) => v !== clean)];
+    }
+  }
+  return [clean];
+}
+
+export function buildNameCompanySerperQueries(
+  fullName: string,
+  companyName: string
+): { naturalQuery: string; variantQuery: string } {
+  const cleanName = cleanText(fullName);
+  const cleanCompany = cleanText(companyName)
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|solutions)\b\.?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim() || cleanText(companyName);
+
+  const naturalQuery = `${cleanName} ${cleanCompany}`.trim();
+  const parts = cleanName.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const variants = expandFirstNameVariants(parts[0]);
+    if (variants.length > 1) {
+      const last = parts.slice(1).join(" ");
+      const orClause = variants
+        .map((v) => v.charAt(0).toUpperCase() + v.slice(1))
+        .join(" OR ");
+      return {
+        naturalQuery,
+        variantQuery: `(${orClause}) ${last} ${cleanCompany}`.trim(),
+      };
+    }
+  }
+
+  return {
+    naturalQuery,
+    variantQuery: `"${cleanName}" "${cleanCompany}"`,
+  };
+}
+
+export function extractPhoneFromSnippet(text: string): string | null {
+  if (!text) return null;
+  const vanityMatch = text.match(
+    /\b(?:\+?1[-.\s]?)?8(?:00|33|44|55|66|77|88)[-.\s]?[A-Z0-9]{3}[-.\s]?[A-Z0-9]{4}\b/i
+  );
+  if (vanityMatch?.[0]) {
+    return vanityMatch[0].trim();
+  }
+  const stdMatch = text.match(
+    /(?:\+\d{1,3}[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/
+  );
+  if (stdMatch?.[0]) {
+    const digits = stdMatch[0].replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) {
+      return stdMatch[0].trim();
+    }
+  }
+  return null;
+}
+
+const NON_COMPANY_DIRECTORY_HOSTS_RE =
+  /^(?:google\.com|wikipedia\.org|crunchbase\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|bloomberg\.com|forbes\.com|techcrunch\.com|pitchbook\.com|tracxn\.com|zoominfo\.com|rocketreach\.co|apollo\.io|medium\.com|substack\.com|g2\.com|capterra\.com|contra\.com|play\.google\.com|apps\.apple\.com|itunes\.apple\.com|chromewebstore\.google\.com|apple\.com)$/i;
+
+export function buildCandidateBrandDomains(companyName: string): string[] {
+  const base = companyName
+    .toLowerCase()
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|solutions|technologies|technology|group)\.?\b/gi, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+  if (!base || base.length < 3 || base.length > 36) return [];
+
+  const candidates: string[] = [`${base}.com`];
+  if (base.endsWith("ai") && base.length >= 5) {
+    const stem = base.slice(0, -2);
+    if (stem.length >= 3) {
+      candidates.push(`${stem}.ai`);
+    }
+  }
+  return candidates.slice(0, 2);
+}
+
+export function extractCorporateIntelFromSnippets(
+  hits: Array<{ title: string; link: string; snippet: string }>,
+  companyName: string
+): {
+  domain: string | null;
+  emails: DiscoveredEmail[];
+  phones: string[];
+} {
+  const brandSlug = companyName
+    .toLowerCase()
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|solutions)\.?\b/gi, "")
+    .replace(/[^a-z0-9]/g, "");
+
+  let exactDomain: string | null = null;
+  let fallbackDomain: string | null = null;
+  const emails: DiscoveredEmail[] = [];
+  const seenEmails = new Set<string>();
+  const phones: string[] = [];
+
+  for (const hit of hits) {
+    const dom = normalizeCompanyDomainFromUrl(hit.link);
+    if (dom && !NON_COMPANY_DIRECTORY_HOSTS_RE.test(dom)) {
+      const domCompact = dom.replace(/\.[a-z]+$/i, "").replace(/[^a-z0-9]/g, "");
+      const titleCompact = hit.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (brandSlug && domCompact === brandSlug && !exactDomain) {
+        exactDomain = dom;
+      } else if (
+        !fallbackDomain &&
+        brandSlug &&
+        (domCompact.includes(brandSlug) ||
+          (brandSlug.length >= 4 && titleCompact.includes(brandSlug)))
+      ) {
+        fallbackDomain = dom;
+      }
+    }
+
+    const snippetEmails = extractEmailsFromText(
+      hit.snippet,
+      hit.link,
+      "Public search listing"
+    );
+    for (const email of snippetEmails) {
+      if (seenEmails.has(email.email)) continue;
+      const emailDomain = email.email.split("@")[1]?.toLowerCase() ?? "";
+      const emailDomCompact = emailDomain
+        .replace(/\.[a-z]+$/i, "")
+        .replace(/[^a-z0-9]/g, "");
+      if (
+        (brandSlug && emailDomCompact.includes(brandSlug)) ||
+        (exactDomain && emailDomain === exactDomain)
+      ) {
+        seenEmails.add(email.email);
+        emails.push(email);
+        if (!exactDomain && !NON_COMPANY_DIRECTORY_HOSTS_RE.test(emailDomain)) {
+          exactDomain = emailDomain;
+        }
+      }
+    }
+
+    const phoneHit = extractPhoneFromSnippet(`${hit.title} ${hit.snippet}`);
+    if (phoneHit && !phones.includes(phoneHit)) {
+      phones.push(phoneHit);
+    }
+  }
+
+  return {
+    domain: exactDomain ?? fallbackDomain,
+    emails,
+    phones,
+  };
+}
+
+export async function probeDirectCompanyDomain(
+  companyName: string,
+  options?: {
+    hintsText?: string;
+    resolveMxFn?: typeof checkDomainMx;
+    fetchSiteFn?: (url: string) => Promise<{ status: number; bodyText: string } | null>;
+  }
+): Promise<string | null> {
+  const candidates = buildCandidateBrandDomains(companyName);
+  if (candidates.length === 0) return null;
+
+  const mxCheck = options?.resolveMxFn ?? checkDomainMx;
+  const hintsLower = (options?.hintsText ?? "").toLowerCase();
+  const brandSlug = companyName
+    .toLowerCase()
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|solutions)\.?\b/gi, "")
+    .replace(/[^a-z0-9]/g, "");
+
+  for (const candidate of candidates) {
+    const hasMx = await Promise.race([
+      mxCheck(candidate),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_500)),
+    ]);
+    if (!hasMx) continue;
+
+    if (hintsLower.includes(candidate)) {
+      return candidate;
+    }
+
+    const fetcher =
+      options?.fetchSiteFn ??
+      (async (url: string) => {
+        try {
+          const res = await safeFetchPublicUrl(url, {
+            timeoutMs: 3_000,
+            headers: {
+              "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+              Accept: "text/html",
+            },
+          });
+          return { status: res.status, bodyText: res.bodyText };
+        } catch {
+          return null;
+        }
+      });
+
+    const page = await fetcher(`https://${candidate}`);
+    if (page && page.status >= 200 && page.status < 400 && page.bodyText) {
+      const compactBody = page.bodyText
+        .slice(0, 8_000)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+      if (brandSlug && compactBody.includes(brandSlug)) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
 export interface SerperXRayResult {
   hits: Array<{ title: string; link: string; snippet: string }>;
   socials: LeadSocials;
@@ -1007,6 +1273,10 @@ export async function searchPersonSerperXRay(
     for (const item of payload.organic ?? []) {
       const link = typeof item.link === "string" ? item.link.trim() : "";
       if (!link) continue;
+      // Skip opaque Google redirect wrappers
+      if (/^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(link)) {
+        continue;
+      }
       const title =
         typeof item.title === "string" ? cleanText(item.title) : link;
       const snippet =
@@ -1020,9 +1290,7 @@ export async function searchPersonSerperXRay(
         const companyDom = normalizeCompanyDomainFromUrl(link);
         if (
           companyDom &&
-          !/^(medium\.com|substack\.com|wikipedia\.org|crunchbase\.com|g2\.com|capterra\.com|zoominfo\.com|rocketreach\.co|apollo\.io)$/i.test(
-            companyDom
-          ) &&
+          !NON_COMPANY_DIRECTORY_HOSTS_RE.test(companyDom) &&
           !candidateDomains.includes(companyDom)
         ) {
           candidateDomains.push(companyDom);
@@ -1143,12 +1411,19 @@ export function extractLinkedInAnchorFromSerperResult(
   };
 }
 
-export async function resolveCompanyDomainViaSerper(
+export async function resolveCompanyIntelViaSerper(
   companyName: string
-): Promise<string | null> {
+): Promise<{
+  domain: string | null;
+  emails: DiscoveredEmail[];
+  phones: string[];
+  hits: Array<{ title: string; link: string; snippet: string }>;
+}> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
   const cleanCompany = companyName.trim();
-  if (!apiKey || !cleanCompany) return null;
+  if (!apiKey || !cleanCompany) {
+    return { domain: null, emails: [], phones: [], hits: [] };
+  }
 
   try {
     const response = await fetch("https://google.serper.dev/search", {
@@ -1160,25 +1435,40 @@ export async function resolveCompanyDomainViaSerper(
       },
       body: JSON.stringify({ q: `"${cleanCompany}" official website`, num: 5 }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      return { domain: null, emails: [], phones: [], hits: [] };
+    }
 
     const payload = (await response.json()) as {
-      organic?: Array<{ link?: string }>;
+      organic?: Array<{ title?: string; link?: string; snippet?: string }>;
     };
 
-    for (const item of payload.organic ?? []) {
-      const dom = normalizeCompanyDomainFromUrl(item.link);
-      if (
-        dom &&
-        !/^(wikipedia\.org|crunchbase\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|bloomberg\.com|forbes\.com|techcrunch\.com|pitchbook\.com|tracxn\.com|zoominfo\.com)$/i.test(
-          dom
+      const hits = (payload.organic ?? [])
+      .filter((item): item is { title?: string; link: string; snippet?: string } =>
+        Boolean(
+          item.link &&
+            typeof item.link === "string" &&
+            !/^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(
+              item.link
+            )
         )
-      ) {
-        return dom;
-      }
-    }
-    return null;
+      )
+      .map((item) => ({
+        title: typeof item.title === "string" ? cleanText(item.title) : item.link,
+        link: item.link.trim(),
+        snippet: typeof item.snippet === "string" ? cleanText(item.snippet) : "",
+      }));
+
+    const intel = extractCorporateIntelFromSnippets(hits, cleanCompany);
+    return { ...intel, hits };
   } catch {
-    return null;
+    return { domain: null, emails: [], phones: [], hits: [] };
   }
+}
+
+export async function resolveCompanyDomainViaSerper(
+  companyName: string
+): Promise<string | null> {
+  const intel = await resolveCompanyIntelViaSerper(companyName);
+  return intel.domain;
 }

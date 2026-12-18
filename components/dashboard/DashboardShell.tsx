@@ -1230,6 +1230,8 @@ export function DashboardShell({
       setResearchStreaming(false);
 
       let completedDossierId: string | null = options?.dossierId ?? null;
+      let startedResearchTurn = false;
+      let receivedDossier = false;
 
       try {
         const response = await fetch("/api/research/agent", {
@@ -1275,6 +1277,11 @@ export function DashboardShell({
 
           if (event.type === "mode") {
             if (event.mode === "research") {
+              startedResearchTurn = true;
+              if (!options?.forceRefresh) {
+                setActiveDossier(null);
+                setActiveDossierId(null);
+              }
               setResearchStreaming(true);
               setIsArtifactOpen(true);
               setResearchTargetLabel(event.targetLabel || null);
@@ -1292,19 +1299,29 @@ export function DashboardShell({
               return [...prev, event.step];
             });
           } else if (event.type === "dossier") {
+            receivedDossier = true;
             setActiveDossier(event.dossier);
             if (event.dossier.id) {
               setActiveDossierId(event.dossier.id);
               completedDossierId = event.dossier.id;
             }
           } else if (event.type === "message") {
+            if (event.message.kind === "not_found") {
+              setIsArtifactOpen(false);
+            }
             setResearchMessages((prev) => [...prev, event.message]);
           } else if (event.type === "done") {
+            if (startedResearchTurn && !receivedDossier && !event.dossierId) {
+              setIsArtifactOpen(false);
+            }
             if (event.dossierId) {
               completedDossierId = event.dossierId;
               setActiveDossierId(event.dossierId);
             }
           } else if (event.type === "error") {
+            if (startedResearchTurn && !receivedDossier) {
+              setIsArtifactOpen(false);
+            }
             setResearchError({
               message: event.error,
               code: event.code,

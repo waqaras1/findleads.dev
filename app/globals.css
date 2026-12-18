@@ -523,6 +523,27 @@ textarea:-webkit-autofill:focus {
   }
 }
 
+@keyframes fl-text-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes fl-orb-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 12px 2px rgba(16, 185, 129, 0.55);
+  }
+}
+
 .fl-scan-beam {
   animation: fl-scan-beam 1.8s ease-in-out infinite;
 }
@@ -545,6 +566,25 @@ textarea:-webkit-autofill:focus {
 .fl-radar-sweep-mini {
   animation: fl-radar-sweep-mini 2.8s linear infinite;
   transform-origin: center center;
+}
+
+.fl-text-shimmer {
+  background-image: linear-gradient(
+    110deg,
+    #71717a 25%,
+    #fafafa 48%,
+    #10b981 52%,
+    #71717a 75%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: fl-text-shimmer 1.8s linear infinite;
+}
+
+.fl-orb-breathe {
+  animation: fl-orb-breathe 2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -589,9 +629,22 @@ textarea:-webkit-autofill:focus {
   .fl-shimmer-sweep,
   .fl-step-enter,
   .fl-radar-sweep-mini,
+  .fl-text-shimmer,
+  .fl-orb-breathe,
   .animate-pulse,
   .animate-ping {
     animation: none !important;
+  }
+
+  .fl-text-shimmer {
+    background: none !important;
+    -webkit-text-fill-color: #a1a1aa !important;
+    color: #a1a1aa !important;
+  }
+
+  .fl-orb-breathe {
+    transform: none !important;
+    box-shadow: none !important;
   }
 
   .fl-step-enter {

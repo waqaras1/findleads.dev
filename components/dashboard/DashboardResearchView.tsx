@@ -308,6 +308,48 @@ function getDossierAnchorUrl(dossier: LeadDossier | null): string | null {
   );
 }
 
+function extractRecoveryDomainGuess(content: string): string | null {
+  const boldMatch = content.match(/\*\*([^*]+)\*\*/);
+  if (!boldMatch?.[1]) return null;
+  const rawTarget = boldMatch[1].trim();
+  const companyPart =
+    rawTarget.split(/\s*[·|]\s*/)[1] ??
+    rawTarget.match(/\b(?:at|from)\s+(.+)$/i)?.[1] ??
+    null;
+  if (!companyPart) return null;
+  const cleaned = companyPart
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company)\.?\b/gi, "")
+    .replace(/[^a-zA-Z0-9.-]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!cleaned || cleaned.length < 3) return null;
+  if (cleaned.includes(".")) return cleaned;
+  return `${cleaned}.com`;
+}
+
+function resolveArtifactHeaderStatus(
+  isStreaming: boolean,
+  dossier: LeadDossier | null
+): { label: string; dotClass: string } {
+  if (isStreaming) {
+    return { label: "Locking on...", dotClass: "animate-pulse bg-[#10B981]" };
+  }
+  const status = dossier?.bestEmail?.status;
+  if (status === "verified") {
+    return { label: "Verified Email", dotClass: "bg-[#10B981]" };
+  }
+  if (status === "public") {
+    return { label: "Public Email", dotClass: "bg-white" };
+  }
+  if (status === "catch_all") {
+    return { label: "Catch-All", dotClass: "bg-amber-400" };
+  }
+  if (status === "pattern") {
+    return { label: "Likely Match", dotClass: "bg-zinc-400" };
+  }
+  return { label: "Profile Matched", dotClass: "bg-zinc-400" };
+}
+
 function getEmailRoleLabel(email: string): "DIRECT EMAIL" | "WORK EMAIL" {
   return isFreeEmailDomain(email) ? "DIRECT EMAIL" : "WORK EMAIL";
 }
@@ -374,8 +416,14 @@ export function DashboardResearchView({
   const composerInputRef = useRef<HTMLInputElement | null>(null);
 
   const isBusy = isSending || isStreaming;
+  const shouldShowSplitArtifact =
+    isArtifactOpen && (Boolean(activeDossier) || isStreaming);
   const isEmptyState =
-    messages.length === 0 && !activeDossier && !isArtifactOpen && !isBusy;
+    messages.length === 0 && !activeDossier && !shouldShowSplitArtifact && !isBusy;
+  const artifactHeaderStatus = resolveArtifactHeaderStatus(
+    isStreaming,
+    activeDossier
+  );
   const currentScopeKey = activeDossierId ?? "live";
   const showOtherEmails = expandedEmailsKey === currentScopeKey;
 
@@ -731,7 +779,7 @@ export function DashboardResearchView({
 
   const renderComposer = (className = "") => (
     <form onSubmit={handleComposerSubmit} className={className}>
-      <div className="flex items-center gap-2 rounded-2xl border border-white/[0.10] bg-[#111114] p-2 shadow-[0_16px_40px_rgba(0,0,0,0.45)] transition-colors focus-within:border-[#10B981]/50">
+      <div className="flex items-center gap-2 rounded-2xl border border-white/[0.11] bg-[#111114]/95 p-2 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] transition-colors focus-within:border-white/[0.22]">
         <OmniboxLeadingIcon preview={composerPreview} />
         <input
           ref={composerInputRef}
@@ -743,7 +791,7 @@ export function DashboardResearchView({
             isStreaming
               ? `Researching ${activeTargetLabel}...`
               : isSending
-                ? "Thinking..."
+                ? "Waiting for response..."
                 : "Message FindLeads, ask a follow-up, or paste a LinkedIn URL..."
           }
           aria-label="Message Lead Research Agent"
@@ -1028,8 +1076,15 @@ export function DashboardResearchView({
         }
 
         // Open, effortless editorial assistant turn (like ChatGPT / Claude!)
+        const recoveryDomain =
+          msg.kind === "not_found"
+            ? extractRecoveryDomainGuess(msg.content)
+            : null;
         return (
-          <div key={msg.id} className="fl-step-enter flex items-start gap-3">
+          <div
+            key={msg.id}
+            className="fl-step-enter group flex items-start gap-3"
+          >
             <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111114]">
               <FindLeadsMark className="h-3.5 w-3.5" />
             </div>
@@ -1162,6 +1217,60 @@ export function DashboardResearchView({
                 <ResearchMarkdown content={msg.content} />
               </div>
 
+              {/* Hover-revealed Copy action on regular assistant replies */}
+              {!artifact && msg.kind !== "not_found" && (
+                <div className="flex items-center gap-2 pt-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+                  <button
+                    type="button"
+                    onClick={() => void copyText(`reply-${msg.id}`, msg.content)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
+                  >
+                    {copiedKey === `reply-${msg.id}` ? (
+                      <>
+                        <CheckIcon className="h-3 w-3 text-[#10B981]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon className="h-3 w-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* Actionable recovery chips when lookup returned not_found */}
+              {msg.kind === "not_found" && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {recoveryDomain && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => onSubmitPrompt(recoveryDomain)}
+                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.10] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>Check {recoveryDomain}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (!composerInput.trim()) {
+                        setComposerInput("https://www.linkedin.com/in/");
+                      }
+                      window.setTimeout(() => {
+                        composerInputRef.current?.focus();
+                      }, 0);
+                    }}
+                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.10] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-300 transition-colors hover:border-white/[0.22] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>Paste LinkedIn URL</span>
+                  </button>
+                </div>
+              )}
+
               {/* Sleek Quick-Reply Chips ONLY after a resolved dossier brief */}
               {artifact && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -1215,23 +1324,23 @@ export function DashboardResearchView({
       {/* Live Inline Research Progress Card (ONLY during research_lead!) */}
       {isStreaming && renderLiveProgressCard()}
 
-      {/* Subtle Chat Thinking Indicator (NO right panel opened!) */}
+      {/* Kinetic Agent Pulse (NO bouncing gray dots!) */}
       {isSending && !isStreaming && (
-        <div className="flex items-center gap-3">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111114]">
-            <FindLeadsMark className="h-3.5 w-3.5" />
+        <div
+          className="fl-step-enter flex items-center gap-3 py-1"
+          role="status"
+          aria-live="polite"
+        >
+          <div
+            aria-hidden="true"
+            className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-[#111114]"
+          >
+            <span className="fl-radar-sweep-mini absolute inset-0 rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,transparent_255deg,rgba(16,185,129,0.55)_345deg,transparent_360deg)]" />
+            <span className="relative h-1.5 w-1.5 rounded-full bg-[#10B981] fl-orb-breathe" />
           </div>
-          <div className="flex items-center gap-1.5 py-2">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" />
-            <span
-              className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-500"
-              style={{ animationDelay: "150ms" }}
-            />
-            <span
-              className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-600"
-              style={{ animationDelay: "300ms" }}
-            />
-          </div>
+          <span className="fl-text-shimmer text-[13.5px] font-medium tracking-[-0.01em]">
+            Thinking
+          </span>
         </div>
       )}
 
@@ -1481,13 +1590,13 @@ export function DashboardResearchView({
   // =========================================================================
   // STATE 2: CENTERED SINGLE-COLUMN CHAT (No right panel, pure ChatGPT/Claude!)
   // =========================================================================
-  if (!isArtifactOpen) {
+  if (!shouldShowSplitArtifact) {
     return (
       <div className="flex h-[calc(100vh-56px)] flex-col bg-[#09090B] lg:h-screen">
         {renderTopBar()}
 
         {streamError && (
-          <div className="mx-auto w-full max-w-[760px] px-4 pt-3 sm:px-6">
+          <div className="mx-auto w-full max-w-[720px] px-4 pt-3 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-2.5 text-[12.5px] text-amber-200">
               <span>{streamError.message}</span>
               {isUpgradeError && (
@@ -1505,13 +1614,13 @@ export function DashboardResearchView({
         )}
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="mx-auto w-full max-w-[760px]">
+          <div className="mx-auto w-full max-w-[720px]">
             {renderThreadMessages()}
           </div>
         </div>
 
         <div className="shrink-0 bg-gradient-to-t from-[#09090B] via-[#09090B] to-transparent px-4 pb-5 pt-2 sm:px-6">
-          {renderComposer("mx-auto w-full max-w-[760px]")}
+          {renderComposer("mx-auto w-full max-w-[720px]")}
         </div>
       </div>
     );
@@ -1561,15 +1670,13 @@ export function DashboardResearchView({
             <div className="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className={`h-1.5 w-1.5 rounded-full ${
-                  isStreaming ? "animate-pulse bg-[#10B981]" : "bg-[#10B981]"
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${artifactHeaderStatus.dotClass}`}
               />
               <span className="text-[12.5px] font-semibold text-zinc-100">
                 Contact Dossier
               </span>
               <span className="text-[11.5px] text-zinc-500">
-                · {isStreaming ? "Locking on..." : "Verified"}
+                · {artifactHeaderStatus.label}
               </span>
             </div>
 
@@ -1835,6 +1942,28 @@ export function DashboardResearchView({
                       No direct mailbox confirmed yet — use LinkedIn or X above.
                     </p>
                   )}
+
+                  {activeDossier.phone && (
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+                      <div className="min-w-0">
+                        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-zinc-500">
+                          Public Phone
+                        </span>
+                        <p className="mt-0.5 font-mono text-[13px] text-zinc-200">
+                          {activeDossier.phone}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyText("phone", activeDossier.phone!)
+                        }
+                        className="shrink-0 cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1 text-[11px] text-zinc-300 hover:border-white/[0.18] hover:text-white"
+                      >
+                        {copiedKey === "phone" ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. Conversation Starters */}
@@ -1904,11 +2033,7 @@ export function DashboardResearchView({
                   </div>
                 )}
               </>
-            ) : (
-              <div className="py-12 text-center text-[13px] text-zinc-500">
-                No verified contact loaded yet.
-              </div>
-            )}
+            ) : null}
           </div>
 
           {/* Pinned Artifact Footer */}

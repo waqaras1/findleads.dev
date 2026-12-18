@@ -19,13 +19,17 @@ import {
 import { isPlausiblePersonName } from "./person-name.ts";
 import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import {
+  buildNameCompanySerperQueries,
+  expandFirstNameVariants,
   extractLinkedInAnchorFromSerperResult,
+  extractPhoneFromSnippet,
   fetchGitHubProfile,
   fetchLinkedInProfile,
   fetchXUserProfile,
   parseEntityHints,
   type ParsedEntityHints,
-  resolveCompanyDomainViaSerper,
+  probeDirectCompanyDomain,
+  resolveCompanyIntelViaSerper,
   searchPeopleExa,
   searchPersonSerperXRay,
 } from "./tools.ts";
@@ -55,6 +59,34 @@ import {
 } from "./web-enrichment.ts";
 
 const RESEARCH_DEADLINE_MS = 13_000;
+
+function extractExecutiveHeadlineFromCitation(
+  text: string,
+  fullName: string | null,
+  companyAliases: string[]
+): string | null {
+  if (!text) return null;
+  const clean = text.replace(/\s+/g, " ").trim();
+  const roleRe =
+    /\b((?:co-?founder\s*(?:&|and)\s*ceo|founder\s*(?:&|and)\s*ceo|ceo\s*(?:&|and)\s*(?:co-?)?founder|founder|co-?founder|ceo|cto|coo|cpo|managing\s+partner|partner|head\s+of\s+[a-z][a-z\s]{1,24}|vp\s+(?:of\s+)?[a-z][a-z\s]{1,24})\s*(?:@|\bat\b|,)\s*[A-Za-z0-9&.'\- ]{2,36})/i;
+  const match = clean.match(roleRe);
+  if (!match?.[1]) return null;
+  const candidate = match[1].replace(/[.,;:|]+$/, "").trim();
+  const candidateLower = candidate.toLowerCase();
+  const hasCompanyMatch =
+    companyAliases.length === 0 ||
+    companyAliases.some(
+      (alias) => alias.length >= 2 && candidateLower.includes(alias.toLowerCase())
+    );
+  if (!hasCompanyMatch) return null;
+  if (fullName) {
+    const first = fullName.toLowerCase().split(/\s+/)[0] ?? "";
+    const last = fullName.toLowerCase().split(/\s+/).slice(-1)[0] ?? "";
+    const textLower = clean.toLowerCase();
+    if (first && last && !textLower.includes(last)) return null;
+  }
+  return candidate.slice(0, 90);
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([
@@ -634,12 +666,20 @@ export async function runLeadResearchWaterfall(params: {
     anchorOrgTerms.push(`"${anchorRoleKeyword}"`);
   }
 
+  const nameCompanyPair =
+    !expectedLinkedInSlug && (anchor.fullName || hints.nameHint) && (anchor.companyName || hints.companyHint)
+      ? buildNameCompanySerperQueries(
+          anchor.fullName || hints.nameHint!,
+          anchor.companyName || hints.companyHint!
+        )
+      : null;
+
   const anchoredSerperQuery = (() => {
-    if (anchor.fullName && anchorOrgTerms.length > 0) {
+    if (anchor.fullName && anchorOrgTerms.length > 0 && expectedLinkedInSlug) {
       return `"${anchor.fullName}" (${anchorOrgTerms.join(" OR ")}) (site:x.com OR site:github.com OR email OR interview OR podcast)`;
     }
-    if (hints.nameHint && (hints.companyHint || hints.domain)) {
-      return `"${hints.nameHint}" "${hints.companyHint || hints.domain}" (site:linkedin.com/in OR site:x.com OR site:github.com OR founder OR ceo)`;
+    if (nameCompanyPair) {
+      return nameCompanyPair.naturalQuery;
     }
     if (hints.redditHandle) {
       return `"u/${hints.redditHandle}" OR "${hints.redditHandle}" (site:github.com OR site:x.com OR site:linkedin.com/in)`;
@@ -668,12 +708,13 @@ export async function runLeadResearchWaterfall(params: {
 
   const shouldResolveCompanyDomain =
     !companyDomain && Boolean(anchor.companyName);
-  const exactPairSerperQuery =
-    !expectedLinkedInSlug && anchor.fullName && anchor.companyName
+  const exactPairSerperQuery = nameCompanyPair
+    ? nameCompanyPair.variantQuery
+    : !expectedLinkedInSlug && anchor.fullName && anchor.companyName
       ? `"${anchor.fullName}" "${anchor.companyName}"`
       : "";
 
-  const [serper1Settled, exactPairSettled, exaSettled, resolvedDomainSettled] =
+  const [serper1Settled, exactPairSettled, exaSettled, resolvedCompanySettled] =
     await Promise.allSettled([
       anchoredSerperQuery && externalDiscoveryCalls < 6
         ? (() => {
@@ -696,7 +737,7 @@ export async function runLeadResearchWaterfall(params: {
           })()
         : Promise.resolve(null),
       shouldResolveCompanyDomain && anchor.companyName
-        ? withTimeout(resolveCompanyDomainViaSerper(anchor.companyName), 4_500, null)
+        ? withTimeout(resolveCompanyIntelViaSerper(anchor.companyName), 4_500, null)
         : Promise.resolve(null),
     ]);
 
@@ -705,14 +746,49 @@ export async function runLeadResearchWaterfall(params: {
   const exactPairRes =
     exactPairSettled.status === "fulfilled" ? exactPairSettled.value : null;
   const exaRes = exaSettled.status === "fulfilled" ? exaSettled.value : null;
-  const resolvedEmployerDomain =
-    resolvedDomainSettled.status === "fulfilled"
-      ? resolvedDomainSettled.value
+  const resolvedCompanyIntel =
+    resolvedCompanySettled.status === "fulfilled"
+      ? resolvedCompanySettled.value
       : null;
 
-  if (!companyDomain && resolvedEmployerDomain) {
-    companyDomain = resolvedEmployerDomain;
-    lockAnchorFields({ companyDomain: resolvedEmployerDomain });
+  if (resolvedCompanyIntel) {
+    if (!companyDomain && resolvedCompanyIntel.domain) {
+      companyDomain = resolvedCompanyIntel.domain;
+      lockAnchorFields({ companyDomain: resolvedCompanyIntel.domain });
+    }
+    if (resolvedCompanyIntel.emails.length > 0) {
+      collectedEmails.push(...resolvedCompanyIntel.emails);
+    }
+    if (!phone && resolvedCompanyIntel.phones[0]) {
+      phone = resolvedCompanyIntel.phones[0];
+    }
+    if (companyDomain) {
+      for (const hit of resolvedCompanyIntel.hits.slice(0, 2)) {
+        if (hit.link.toLowerCase().includes(companyDomain.toLowerCase())) {
+          addCitation(citations, {
+            title: hit.title.slice(0, 90),
+            url: hit.link,
+            kind: "website",
+          });
+        }
+      }
+    }
+  }
+
+  // Fallback direct brand-domain probe (max 2 DNS MX checks) when Serper missed company domain
+  if (!companyDomain && anchor.companyName) {
+    const hintsText = [
+      ...(serper1Res?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+      ...(exactPairRes?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+      ...(resolvedCompanyIntel?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+    ].join(" ");
+    const probed = await probeDirectCompanyDomain(anchor.companyName, {
+      hintsText,
+    });
+    if (probed) {
+      companyDomain = probed;
+      lockAnchorFields({ companyDomain: probed });
+    }
   }
 
   // Strictly gate every Exa hit against AnchorIdentity
@@ -760,7 +836,21 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
+  // When a raw name+company query arrived (even if name has digits like "Nonexistentperson99"),
+  // keep anchor locked so unrelated fuzzy SERP pages NEVER slip through.
+  if (hints.companyHint) {
+    anchor.isLocked = true;
+  }
+
   // Strictly gate every Serper Phase 1B & exact-pair hit against AnchorIdentity
+  const rawPromptNoiseTokens = hints.rawPrompt
+    .toLowerCase()
+    .replace(
+      /\b(?:research|find|lookup|look\s+up|tell\s+me\s+about|email|contact|founder|ceo|at|from|of|the|and|for|with)\b/g,
+      " "
+    )
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4);
   const discoveredPersonalSiteUrls: string[] = [];
   const allSerperResults = [exactPairRes, serper1Res].filter(
     (r): r is NonNullable<typeof r> => Boolean(r)
@@ -778,6 +868,17 @@ export async function runLeadResearchWaterfall(params: {
         )
       ) {
         continue;
+      }
+      // Extra strict guard when no LinkedIn/X/GitHub/company anchor matched yet:
+      // require at least 2 distinct significant query tokens (e.g. don't match "Pretend You're Xyzzy" on just "xyzzy")
+      if (!anchor.isLocked && rawPromptNoiseTokens.length >= 2) {
+        const hay = `${hit.title} ${hit.snippet} ${hit.link}`.toLowerCase();
+        const overlapCount = new Set(
+          rawPromptNoiseTokens.filter((tok) => hay.includes(tok))
+        ).size;
+        if (overlapCount < 2) {
+          continue;
+        }
       }
 
       if (hit.link.includes("linkedin.com/in/")) {
@@ -804,7 +905,24 @@ export async function runLeadResearchWaterfall(params: {
             anchor.location = liExtract.location;
           }
         }
-      } else if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
+      } else if (!anchor.headline) {
+        const citedHeadline = extractExecutiveHeadlineFromCitation(
+          `${hit.title} ${hit.snippet}`,
+          fullName || anchor.fullName,
+          anchor.companyAliases
+        );
+        if (citedHeadline) {
+          headline = citedHeadline;
+          anchor.headline = citedHeadline;
+        }
+      }
+      if (!phone) {
+        const snippetPhone = extractPhoneFromSnippet(`${hit.title} ${hit.snippet}`);
+        if (snippetPhone) {
+          phone = snippetPhone;
+        }
+      }
+      if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
         const xMatch = hit.link.match(/(?:x|twitter)\.com\/([a-zA-Z0-9_]{2,30})/i);
         if (xMatch?.[1] && !/^(i|intent|share|search|home|status)$/i.test(xMatch[1])) {
           const xUrl = `https://x.com/${xMatch[1]}`;
@@ -905,7 +1023,7 @@ export async function runLeadResearchWaterfall(params: {
       const matchedHit = resBundle.hits.find((h) => h.link === email.sourceUrl);
       if (
         !email.sourceUrl ||
-        isCandidateSourceConsistentWithAnchor(
+        !isCandidateSourceConsistentWithAnchor(
           {
             url: email.sourceUrl,
             title: matchedHit?.title,
@@ -914,8 +1032,16 @@ export async function runLeadResearchWaterfall(params: {
           anchor
         )
       ) {
-        collectedEmails.push(email);
+        continue;
       }
+      if (!anchor.isLocked && rawPromptNoiseTokens.length >= 2) {
+        const hay = `${matchedHit?.title ?? ""} ${matchedHit?.snippet ?? ""} ${email.sourceUrl}`.toLowerCase();
+        const overlapCount = new Set(
+          rawPromptNoiseTokens.filter((tok) => hay.includes(tok))
+        ).size;
+        if (overlapCount < 2) continue;
+      }
+      collectedEmails.push(email);
     }
   }
 
@@ -1151,11 +1277,17 @@ export async function runLeadResearchWaterfall(params: {
     status: "running",
   });
 
+  const firstNameToken = fullName?.trim().split(/\s+/)[0] ?? "";
+  const firstNameVariants = firstNameToken
+    ? expandFirstNameVariants(firstNameToken)
+    : [];
+
   const waterfallResult =
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000
       ? await runEmailDiscoveryWaterfall({
           companyDomain,
           fullName,
+          firstNameVariants,
           initialEmails: collectedEmails,
           extraPageUrls: extraSubpageUrls,
         })

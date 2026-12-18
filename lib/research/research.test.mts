@@ -42,6 +42,9 @@ import {
 } from "./disambiguate.ts";
 import {
   buildExaPeopleRequestBody,
+  buildNameCompanySerperQueries,
+  expandFirstNameVariants,
+  extractCorporateIntelFromSnippets,
   extractLinkedInAnchorFromSerperResult,
   isConversationalGreetingOrHelp,
   parseEntityHints,
@@ -936,4 +939,130 @@ test("fallbackRouteTurn routes casual chat, research requests, and outreach edit
     singleLineEmail.body,
     "Hi Despina, loved your work at 8x Social. Worth a quick chat?"
   );
+});
+
+test("expandFirstNameVariants and buildNameCompanySerperQueries expand common nicknames cleanly", () => {
+  const nickVariants = expandFirstNameVariants("Nick");
+  assert.equal(nickVariants[0], "nick");
+  assert.ok(nickVariants.includes("nicolas"));
+  assert.ok(nickVariants.includes("nicholas"));
+
+  const queries = buildNameCompanySerperQueries("Nick Zarzycki", "OneUpAI");
+  assert.equal(queries.naturalQuery, "Nick Zarzycki OneUpAI");
+  assert.match(queries.variantQuery, /\(Nick OR Nicolas OR Nicholas\) Zarzycki OneUpAI/);
+});
+
+test("extractCorporateIntelFromSnippets extracts domain, corporate email, and rejects unrelated domains", () => {
+  const intel = extractCorporateIntelFromSnippets(
+    [
+      {
+        title: "OneUpAI: AI Video Agents for Business",
+        link: "https://oneupai.com/",
+        snippet: "Video agents for business. Call 1-833-ONEUPAI.",
+      },
+      {
+        title: "Free OneUp Review",
+        link: "https://oneupai.com/intake",
+        snippet: "Questions? start@oneupai.com. Orlando, Florida.",
+      },
+      {
+        title: "Escaped Mailto Snippet",
+        link: "https://oneupai.com/contact",
+        snippet: "mailto:start@oneupai.com\\",
+      },
+    ],
+    "OneUpAI"
+  );
+  assert.equal(intel.domain, "oneupai.com");
+  assert.equal(intel.emails.length, 1);
+  assert.ok(intel.emails.some((e) => e.email === "start@oneupai.com" && e.isGeneric));
+  assert.ok(intel.phones.includes("1-833-ONEUPAI"));
+
+  const fakeIntel = extractCorporateIntelFromSnippets(
+    [
+      {
+        title: "Random Unrelated Tech Blog",
+        link: "https://unrelated-blog.example/",
+        snippet: "Nothing about that fake company here.",
+      },
+    ],
+    "FakeCorp999"
+  );
+  assert.equal(fakeIntel.domain, null);
+  assert.equal(fakeIntel.emails.length, 0);
+
+  const subdomainIntel = extractCorporateIntelFromSnippets(
+    [
+      {
+        title: "Account — OneUpVideo API",
+        link: "https://staging-api.oneupai.com/docs/reference/account",
+        snippet: "OneUpAI API reference.",
+      },
+    ],
+    "OneUpAI"
+  );
+  assert.equal(subdomainIntel.domain, "oneupai.com");
+});
+
+test("disambiguation accepts corroborated OneUpAI citations and rejects Toronto writer homonyms", () => {
+  const nickAnchor: AnchorIdentity = {
+    linkedinUrl: null,
+    linkedinSlug: null,
+    xHandle: null,
+    githubUsername: null,
+    fullName: "Nick Zarzycki",
+    headline: null,
+    companyName: "OneUpAI",
+    companyAliases: ["oneupai"],
+    companyDomain: null,
+    location: null,
+    isLocked: true,
+  };
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://waqaras.vercel.app",
+        title: "Waqar Ahmed Portfolio",
+        snippet: "Testimonial from Nick Zarzycki, CEO @ ONEUPAI SOLUTIONS INC.",
+      },
+      nickAnchor
+    ),
+    true
+  );
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://www.linkedin.com/in/nick-zarzycki",
+        title: "Nicolas Zarzycki - Founder, OneUpAI | LinkedIn",
+        snippet: "OneUpAI Founder helping brands scale video.",
+      },
+      nickAnchor
+    ),
+    true
+  );
+
+  for (const homonym of [
+    {
+      url: "https://nickz.ca",
+      title: "Nick Zarzycki — Freelance Writer",
+      snippet: "Nick Zarzycki is a writer based in Toronto, Canada.",
+    },
+    {
+      url: "https://ambrook.com/research/author/nick-zarzycki",
+      title: "Nick Zarzycki, Author at Ambrook",
+      snippet: "Covers agriculture and economics from Toronto, Canada.",
+    },
+    {
+      url: "https://torontolife.com/author/nick-zarzycki",
+      title: "Nick Zarzycki | Toronto Life",
+      snippet: "Toronto freelance journalist and editor.",
+    },
+  ]) {
+    assert.equal(
+      isCandidateSourceConsistentWithAnchor(homonym, nickAnchor),
+      false,
+      `should reject homonym: ${homonym.url}`
+    );
+  }
 });

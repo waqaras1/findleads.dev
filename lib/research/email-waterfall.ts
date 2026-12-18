@@ -47,6 +47,12 @@ export const GENERIC_ROLE_LOCAL_PARTS = new Set([
   "security",
   "privacy",
   "legal",
+  "start",
+  "hi",
+  "hey",
+  "founders",
+  "growth",
+  "partners",
 ]);
 
 const DUMMY_EMAIL_DOMAINS = new Set([
@@ -160,7 +166,11 @@ export function extractEmailsFromText(
   const sanitized = stripPlaceholdersAndScripts(textOrHtml);
 
   const add = (raw: string) => {
-    const email = raw.toLowerCase().trim().replace(/[.,;:)>]+$/, "");
+    const email = raw
+      .toLowerCase()
+      .trim()
+      .replace(/^['"\\]+/, "")
+      .replace(/[.,;:)>\\'"]+$/, "");
     if (isPlaceholderOrJunkEmail(email) || found.has(email)) return;
     found.set(email, {
       email,
@@ -544,6 +554,7 @@ export function rankDiscoveredEmails(
 export async function runEmailDiscoveryWaterfall(params: {
   companyDomain: string | null;
   fullName: string | null;
+  firstNameVariants?: string[];
   initialEmails?: DiscoveredEmail[];
   extraPageUrls?: string[];
   resolveMxFn?: typeof checkDomainMx;
@@ -601,14 +612,42 @@ export async function runEmailDiscoveryWaterfall(params: {
   }
 
   // Generate corporate patterns strictly when we have a plausible person name + valid MX
-  const generatedPatterns: string[] =
-    cleanDomain && hasMx && nameParts
-      ? generateCorporateEmailPatterns(
-          nameParts.firstName,
-          nameParts.lastName,
-          cleanDomain
-        )
-      : [];
+  const generatedPatterns: string[] = [];
+  const seenPatternSet = new Set<string>();
+  if (cleanDomain && hasMx && nameParts) {
+    const primaryPatterns = generateCorporateEmailPatterns(
+      nameParts.firstName,
+      nameParts.lastName,
+      cleanDomain
+    );
+    const variantFirsts = (params.firstNameVariants ?? [])
+      .map((v) => sanitizeNameToken(v))
+      .filter((v) => v && v !== sanitizeNameToken(nameParts.firstName));
+
+    // Order top 3 patterns cleanly so nickname variants (e.g. nicolas@domain) get tested within the 3-credit cap
+    const prioritized: string[] = [];
+    if (primaryPatterns[0]) prioritized.push(primaryPatterns[0]); // first@domain
+    const flPattern = primaryPatterns[2]; // flast@domain
+    if (variantFirsts.length > 0 && flPattern) {
+      prioritized.push(flPattern);
+      prioritized.push(`${variantFirsts[0]}@${cleanDomain}`);
+    }
+    for (const p of primaryPatterns) prioritized.push(p);
+    for (const vf of variantFirsts) {
+      prioritized.push(`${vf}@${cleanDomain}`);
+    }
+    for (const p of prioritized) {
+      if (
+        p.length > 5 &&
+        p.length < 80 &&
+        !isPlaceholderOrJunkEmail(p) &&
+        !seenPatternSet.has(p)
+      ) {
+        seenPatternSet.add(p);
+        generatedPatterns.push(p);
+      }
+    }
+  }
 
   for (const pattern of generatedPatterns) {
     collected.push({

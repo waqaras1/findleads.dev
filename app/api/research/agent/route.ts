@@ -253,16 +253,15 @@ export async function POST(request: Request) {
         let targetQuery =
           decision.action === "research_lead" ? decision.targetQuery : prompt;
         if (decision.action === "research_lead") {
-          const lowerTarget = targetQuery.toLowerCase();
+          const targetHints = parseEntityHints(targetQuery, leadContext);
           if (
             decision.fullName &&
             decision.companyName &&
-            !lowerTarget.includes(decision.companyName.toLowerCase())
+            (!targetHints.nameHint || !targetHints.companyHint)
           ) {
             targetQuery = `${decision.fullName}, ${decision.companyName}`;
           } else {
             const promptHints = parseEntityHints(prompt, leadContext);
-            const targetHints = parseEntityHints(targetQuery, leadContext);
             if (
               promptHints.nameHint &&
               promptHints.companyHint &&

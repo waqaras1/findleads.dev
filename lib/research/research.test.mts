@@ -11,6 +11,8 @@ import {
   isGenericRoleEmail,
   mapMillionVerifierResult,
   rankDiscoveredEmails,
+  runEmailDiscoveryWaterfall,
+  verifyEmailWithMailsSo,
 } from "./email-waterfall.ts";
 import {
   isBlockedIp,
@@ -237,11 +239,106 @@ test("sanitizeSynthesizedDossier enforces zero-hallucination contact provenance"
   assert.equal(sanitized.bestEmail?.email, "jane@acme.io");
   assert.equal(sanitized.phone, null);
   assert.equal(sanitized.socials.x, undefined);
-  assert.equal(
-    sanitized.bioSummary,
-    "Jane leads engineering at Acme in San Francisco."
-  );
+  assert.equal(sanitized.bioSummary, "Jane leads engineering at Acme in San Francisco.");
   assert.deepEqual(sanitized.outreachHooks, [
     "Reference her engineering leadership at Acme.",
   ]);
+});
+
+test("verifyEmailWithMailsSo maps deliverable, invalid, catch_all, unknown, and 401 safely", async () => {
+  const prevKey = process.env.MAILS_SO_API_KEY;
+  process.env.MAILS_SO_API_KEY = "ms_test_secret_123";
+
+  try {
+    const capturedHeaders: Array<Record<string, string>> = [];
+    const responses = [
+      {
+        status: 200,
+        body: { data: { result: "deliverable", reason: "accepted_email", isv_nocatchall: true } },
+      },
+      {
+        status: 200,
+        body: { data: { result: "undeliverable", reason: "rejected_email" } },
+      },
+      {
+        status: 200,
+        body: { data: { result: "unknown", reason: "disposable" } },
+      },
+      {
+        status: 200,
+        body: { data: { result: "risky", reason: "catch_all", isv_nocatchall: false } },
+      },
+      {
+        status: 200,
+        body: { data: { result: "unknown", reason: "timeout" } },
+      },
+      {
+        status: 401,
+        body: { error: "Unauthorized" },
+      },
+    ];
+    let idx = 0;
+
+    const mockFetch = (async (_url: unknown, init?: RequestInit) => {
+      capturedHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      const next = responses[idx++];
+      return new Response(JSON.stringify(next.body), { status: next.status });
+    }) as typeof fetch;
+
+    assert.equal(await verifyEmailWithMailsSo("jane@acme.io", mockFetch), "verified");
+    assert.equal(await verifyEmailWithMailsSo("bad@acme.io", mockFetch), "invalid");
+    assert.equal(await verifyEmailWithMailsSo("temp@mailinator.com", mockFetch), "invalid");
+    assert.equal(await verifyEmailWithMailsSo("catch@acme.io", mockFetch), "catch_all");
+    assert.equal(await verifyEmailWithMailsSo("slow@acme.io", mockFetch), "unknown");
+    assert.equal(await verifyEmailWithMailsSo("err@acme.io", mockFetch), null);
+
+    assert.equal(capturedHeaders[0]?.["x-mails-api-key"], "ms_test_secret_123");
+  } finally {
+    if (prevKey === undefined) {
+      delete process.env.MAILS_SO_API_KEY;
+    } else {
+      process.env.MAILS_SO_API_KEY = prevKey;
+    }
+  }
+});
+
+test("email waterfall short-circuits on first catch_all pattern to conserve credits", async () => {
+  const verifiedCalls: string[] = [];
+  const res = await runEmailDiscoveryWaterfall({
+    companyDomain: null,
+    fullName: "Jane Doe",
+    initialEmails: [
+      {
+        email: "jane@acme.io",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://acme.io",
+        isGeneric: false,
+      },
+      {
+        email: "jane.doe@acme.io",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://acme.io",
+        isGeneric: false,
+      },
+      {
+        email: "jdoe@acme.io",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://acme.io",
+        isGeneric: false,
+      },
+    ],
+    verifyEmailFn: async (email) => {
+      verifiedCalls.push(email);
+      return "catch_all";
+    },
+    icypeasFn: async () => null,
+  });
+
+  assert.equal(verifiedCalls.length, 1);
+  assert.equal(verifiedCalls[0], "jane@acme.io");
+  assert.equal(res.bestEmail?.email, "jane@acme.io");
+  assert.equal(res.bestEmail?.status, "catch_all");
 });

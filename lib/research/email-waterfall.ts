@@ -283,6 +283,72 @@ export function mapMillionVerifierResult(
   return fallbackStatus;
 }
 
+export type MailsSoVerificationStatus =
+  | "verified"
+  | "catch_all"
+  | "invalid"
+  | "unknown";
+
+export async function verifyEmailWithMailsSo(
+  email: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<MailsSoVerificationStatus | null> {
+  const apiKey = process.env.MAILS_SO_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  try {
+    const url = `https://api.mails.so/v1/validate?email=${encodeURIComponent(
+      email
+    )}`;
+    const res = await fetchImpl(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(8_000),
+      headers: {
+        "x-mails-api-key": apiKey,
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) return null;
+
+    const payload = (await res.json()) as {
+      error?: unknown;
+      data?: Record<string, unknown>;
+    } & Record<string, unknown>;
+    if (payload.error) return null;
+
+    const data =
+      payload.data && typeof payload.data === "object"
+        ? payload.data
+        : payload;
+    const result =
+      typeof data.result === "string" ? data.result.trim().toLowerCase() : "";
+    const reason =
+      typeof data.reason === "string" ? data.reason.trim().toLowerCase() : "";
+    const isvNoCatchAll = data.isv_nocatchall;
+
+    if (result === "deliverable" || result === "valid") {
+      return "verified";
+    }
+    if (
+      result === "undeliverable" ||
+      result === "invalid" ||
+      reason === "disposable" ||
+      reason === "invalid_format" ||
+      reason === "invalid_domain" ||
+      reason === "rejected_email" ||
+      reason === "invalid_smtp"
+    ) {
+      return "invalid";
+    }
+    if (reason === "catch_all" || isvNoCatchAll === false) {
+      return "catch_all";
+    }
+    return "unknown";
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyEmailWithMillionVerifier(
   email: string,
   options?: {
@@ -555,22 +621,40 @@ export async function runEmailDiscoveryWaterfall(params: {
   }
 
   let ranked = rankDiscoveredEmails(collected);
-  const verifyFn = params.verifyEmailFn ?? verifyEmailWithMillionVerifier;
+  const hasMailsSo = Boolean(process.env.MAILS_SO_API_KEY?.trim());
+  const hasMillionVerifier = Boolean(
+    process.env.MILLIONVERIFIER_API_KEY?.trim()
+  );
   const hasVerifier = Boolean(
-    params.verifyEmailFn || process.env.MILLIONVERIFIER_API_KEY?.trim()
+    params.verifyEmailFn || hasMailsSo || hasMillionVerifier
   );
 
-  // Verify scraped personal emails first (up to 2), then up to 3 unverified patterns, stopping on first verified hit
+  const verifySingleCandidate = async (
+    email: string,
+    fallbackStatus: DiscoveredEmail["status"]
+  ): Promise<DiscoveredEmail["status"]> => {
+    if (params.verifyEmailFn) {
+      return params.verifyEmailFn(email, { fallbackStatus });
+    }
+    if (hasMailsSo) {
+      const status = await verifyEmailWithMailsSo(email);
+      if (!status || status === "unknown") return fallbackStatus;
+      return status;
+    }
+    if (hasMillionVerifier) {
+      return verifyEmailWithMillionVerifier(email, { fallbackStatus });
+    }
+    return fallbackStatus;
+  };
+
   if (hasVerifier) {
+    // Optionally verify 1 publicly scraped personal email so bounced addresses get filtered out
     const personalScraped = ranked
       .filter((e) => e.status === "public" && !e.isGeneric)
-      .slice(0, 2);
+      .slice(0, 1);
 
     for (const candidate of personalScraped) {
-      const nextStatus = await verifyFn(candidate.email, {
-        fallbackStatus: "public",
-      });
-      candidate.status = nextStatus;
+      candidate.status = await verifySingleCandidate(candidate.email, "public");
     }
 
     const alreadyVerifiedPersonal = ranked.some(
@@ -583,11 +667,14 @@ export async function runEmailDiscoveryWaterfall(params: {
         .slice(0, 3);
 
       for (const candidate of patternCandidates) {
-        const nextStatus = await verifyFn(candidate.email, {
-          fallbackStatus: "pattern",
-        });
+        const nextStatus = await verifySingleCandidate(
+          candidate.email,
+          "pattern"
+        );
         candidate.status = nextStatus;
-        if (nextStatus === "verified") break;
+        if (nextStatus === "verified" || nextStatus === "catch_all") {
+          break;
+        }
       }
     }
 

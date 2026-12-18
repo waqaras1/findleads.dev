@@ -21,7 +21,7 @@ FindLeads.dev replaces manual Boolean searching across four platforms with a sin
   - Hacker News Algolia API (`hn.algolia.com/api/v1/search_by_date` & Ask HN fallback, zero API key required)
 - **SSRF-Safe Scraper & AI Pipeline (`lib/radar/scrape.ts`, `lib/radar/profiler.ts`, `lib/radar/scorer.ts`):**
   - Rejects localhost, private IPv4/IPv6 ranges, and unsafe redirects before reading page metadata
-  - Uses `gemini-2.5-flash` (primary) or `gpt-4o-mini` (fallback) via native `fetch` with a deterministic heuristic fallback if LLM keys are absent
+  - Uses `gemini-3.5-flash-lite` (primary, configurable via `GEMINI_MODEL`) or `gpt-4o-mini` (fallback) via native `fetch` with a deterministic heuristic fallback if LLM keys are absent
 - **Server-Side Paywall & Quota (`lib/radar/redact.ts`, `app/api/scan/route.ts`, `app/api/reply/route.ts`):**
   - Free scans unlock top 3 leads and redact `#4+` in JSON payloads before transmission
   - Free reply drafts are capped at `1` via `HttpOnly` cookie `fl_free_reply_count` + in-memory IP fallback, and Pro tones (`founder_story`, `soft_mention`) return `402 PRO_TONE_REQUIRED`

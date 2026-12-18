@@ -1,4 +1,80 @@
+import { captureAiGeneration } from "../analytics/server.ts";
+
 export type LlmProvider = "gemini" | "openai";
+
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+function resolveGeminiModel(): string {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  if (!configured) return DEFAULT_GEMINI_MODEL;
+  return configured.replace(/^models\//, "") || DEFAULT_GEMINI_MODEL;
+}
+
+// Identity for AI Observability. One trace id per user-facing turn (a scan or
+// a reply draft), shared by every LLM call in it; the session id groups the
+// traces that belong together (a reply draft shares its scan's id).
+export interface LlmTraceContext {
+  name: string;
+  traceId: string;
+  sessionId?: string | null;
+  distinctId?: string;
+}
+
+interface GenerationRecord {
+  provider: string;
+  model: string;
+  baseUrl: string;
+  requestUrl: string;
+  systemPrompt: string;
+  userPrompt: string;
+  temperature: number;
+  startedAt: number;
+  httpStatus?: number;
+  outputText?: string | null;
+  inputTokens?: number;
+  outputTokens?: number;
+  error?: unknown;
+}
+
+function recordGeneration(
+  trace: LlmTraceContext | undefined,
+  g: GenerationRecord
+): void {
+  if (!trace) return;
+  const isError = g.error !== undefined || (g.httpStatus ?? 200) >= 400;
+  captureAiGeneration(trace.distinctId, trace.traceId, {
+    $ai_session_id: trace.sessionId ?? null,
+    $ai_span_name: trace.name,
+    $ai_provider: g.provider,
+    $ai_model: g.model,
+    $ai_base_url: g.baseUrl,
+    $ai_request_url: g.requestUrl,
+    $ai_input: [
+      { role: "system", content: g.systemPrompt },
+      { role: "user", content: g.userPrompt },
+    ],
+    $ai_output_choices: g.outputText
+      ? [{ role: "assistant", content: g.outputText }]
+      : [],
+    $ai_input_tokens: g.inputTokens,
+    $ai_output_tokens: g.outputTokens,
+    $ai_latency: (Date.now() - g.startedAt) / 1000,
+    $ai_temperature: g.temperature,
+    $ai_stream: false,
+    $ai_http_status: g.httpStatus,
+    $ai_is_error: isError,
+    ...(isError
+      ? {
+          $ai_error:
+            g.error instanceof Error
+              ? g.error.message
+              : g.error !== undefined
+                ? String(g.error)
+                : `HTTP ${g.httpStatus}`,
+        }
+      : {}),
+  });
+}
 
 function stripJsonFences(raw: string): string {
   return raw
@@ -20,11 +96,24 @@ async function callGeminiJson<T>(
   apiKey: string,
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs: number
+  timeoutMs: number,
+  trace?: LlmTraceContext
 ): Promise<T | null> {
-  const response = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-    {
+  const model = resolveGeminiModel();
+  const requestUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const gen: GenerationRecord = {
+    provider: "gemini",
+    model,
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    requestUrl,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.2,
+    startedAt: Date.now(),
+  };
+
+  try {
+    const response = await fetch(requestUrl, {
       method: "POST",
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
@@ -46,67 +135,115 @@ async function callGeminiJson<T>(
           temperature: 0.2,
         },
       }),
+    });
+
+    gen.httpStatus = response.status;
+    if (!response.ok) {
+      recordGeneration(trace, gen);
+      return null;
     }
-  );
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as {
-    candidates?: Array<{
-      content?: {
-        parts?: Array<{ text?: string }>;
+    const payload = (await response.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string }>;
+        };
+      }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
       };
-    }>;
-  };
+    };
 
-  const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) return null;
-  return parseJsonPayload<T>(text);
+    const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    gen.outputText = text;
+    gen.inputTokens = payload.usageMetadata?.promptTokenCount;
+    gen.outputTokens = payload.usageMetadata?.candidatesTokenCount;
+    recordGeneration(trace, gen);
+    if (!text) return null;
+    return parseJsonPayload<T>(text);
+  } catch (error) {
+    gen.error = error;
+    recordGeneration(trace, gen);
+    throw error;
+  }
 }
 
 async function callOpenAiJson<T>(
   apiKey: string,
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs: number
+  timeoutMs: number,
+  trace?: LlmTraceContext
 ): Promise<T | null> {
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      temperature: 0.2,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
-
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as {
-    choices?: Array<{
-      message?: {
-        content?: string;
-      };
-    }>;
+  const requestUrl = "https://api.openai.com/v1/chat/completions";
+  const gen: GenerationRecord = {
+    provider: "openai",
+    model: "gpt-4o-mini",
+    baseUrl: "https://api.openai.com/v1",
+    requestUrl,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.2,
+    startedAt: Date.now(),
   };
 
-  const text = payload.choices?.[0]?.message?.content;
-  if (!text) return null;
-  return parseJsonPayload<T>(text);
+  try {
+    const response = await fetch(requestUrl, {
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+
+    gen.httpStatus = response.status;
+    if (!response.ok) {
+      recordGeneration(trace, gen);
+      return null;
+    }
+
+    const payload = (await response.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string;
+        };
+      }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+      };
+    };
+
+    const text = payload.choices?.[0]?.message?.content;
+    gen.outputText = text;
+    gen.inputTokens = payload.usage?.prompt_tokens;
+    gen.outputTokens = payload.usage?.completion_tokens;
+    recordGeneration(trace, gen);
+    if (!text) return null;
+    return parseJsonPayload<T>(text);
+  } catch (error) {
+    gen.error = error;
+    recordGeneration(trace, gen);
+    throw error;
+  }
 }
 
 export async function callStructuredJson<T>(
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs = 12_000
+  timeoutMs = 12_000,
+  trace?: LlmTraceContext
 ): Promise<{ data: T; provider: LlmProvider } | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
@@ -117,7 +254,8 @@ export async function callStructuredJson<T>(
         geminiKey,
         systemPrompt,
         userPrompt,
-        timeoutMs
+        timeoutMs,
+        trace
       );
       if (data !== null) {
         return { data, provider: "gemini" };
@@ -133,7 +271,8 @@ export async function callStructuredJson<T>(
         openaiKey,
         systemPrompt,
         userPrompt,
-        timeoutMs
+        timeoutMs,
+        trace
       );
       if (data !== null) {
         return { data, provider: "openai" };

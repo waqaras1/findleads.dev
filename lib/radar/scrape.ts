@@ -3,10 +3,13 @@ import net from "node:net";
 
 const MAX_BYTES = 450_000;
 const MAX_JINA_BYTES = 60_000;
+const SUBPAGE_MAX_BYTES = 80_000;
 const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 3_500;
+const SUBPAGE_TIMEOUT_MS = 2_500;
 const JINA_TIMEOUT_MS = 3_000;
 const MAX_BODY_EXCERPT_CHARS = 2_400;
+const MAX_SUBPAGE_EXCERPT_CHARS = 1_200;
 
 export interface ScrapedPage {
   ok: boolean;
@@ -16,6 +19,9 @@ export interface ScrapedPage {
   description: string;
   headings: string[];
   bodyExcerpt: string;
+  pricingExcerpt?: string;
+  featuresExcerpt?: string;
+  pagesAnalyzed: string[];
   usedJinaFallback: boolean;
 }
 
@@ -416,33 +422,98 @@ async function fetchJinaReaderFallback(
   }
 }
 
-async function scrapeDirectHtml(
-  validated: Extract<TargetUrlValidation, { ok: true }>
-): Promise<ScrapedPage> {
-  const emptyResult: ScrapedPage = {
-    ok: false,
-    url: validated.url,
-    host: validated.host,
-    title: validated.host,
-    description: "",
-    headings: [],
-    bodyExcerpt: "",
-    usedJinaFallback: false,
-  };
+interface FetchedHtmlPage {
+  ok: boolean;
+  url: string;
+  html: string;
+}
 
+const HIGH_SIGNAL_PATH_PATTERNS: Array<{ kind: "pricing" | "features"; re: RegExp; priority: number }> = [
+  { kind: "pricing", re: /^\/(?:pricing|plans?)(?:\/|$)/i, priority: 1 },
+  { kind: "features", re: /^\/(?:features?|product)(?:\/|$)/i, priority: 2 },
+  { kind: "features", re: /^\/about(?:\/|$)/i, priority: 3 },
+];
+
+const ASSET_EXTENSION_RE =
+  /\.(?:png|jpe?g|gif|svg|webp|ico|pdf|zip|css|js|mjs|xml|json|txt|woff2?)$/i;
+
+interface DiscoveredSubpage {
+  kind: "pricing" | "features";
+  path: string;
+  validated: Extract<TargetUrlValidation, { ok: true }>;
+}
+
+function discoverCandidateSubpages(
+  html: string,
+  baseUrl: string,
+  baseHost: string
+): DiscoveredSubpage[] {
+  const candidates: Array<DiscoveredSubpage & { priority: number }> = [];
+  const seenPaths = new Set<string>();
+  const hrefRe = /<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)(?:#[^"']*)?["']/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = hrefRe.exec(html)) !== null) {
+    const rawHref = match[1]?.trim();
+    if (!rawHref || /^(?:mailto:|tel:|javascript:)/i.test(rawHref)) continue;
+
+    let resolved: URL;
+    try {
+      resolved = new URL(rawHref, baseUrl);
+    } catch {
+      continue;
+    }
+
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+    const normalizedHost = resolved.hostname.toLowerCase().replace(/^www\./, "");
+    if (normalizedHost !== baseHost) continue;
+
+    const pathname = resolved.pathname.replace(/\/+$/, "") || "/";
+    if (pathname === "/" || ASSET_EXTENSION_RE.test(pathname)) continue;
+    if (seenPaths.has(pathname)) continue;
+
+    const signal = HIGH_SIGNAL_PATH_PATTERNS.find((entry) =>
+      entry.re.test(pathname)
+    );
+    if (!signal) continue;
+
+    const check = validateTargetUrl(resolved.toString());
+    if (!check.ok) continue;
+
+    seenPaths.add(pathname);
+    candidates.push({
+      kind: signal.kind,
+      path: pathname,
+      validated: check,
+      priority: signal.priority,
+    });
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority);
+  return candidates.slice(0, 2).map(({ kind, path, validated }) => ({
+    kind,
+    path,
+    validated,
+  }));
+}
+
+async function fetchValidatedHtml(
+  validated: Extract<TargetUrlValidation, { ok: true }>,
+  options: { maxBytes: number; timeoutMs: number; maxRedirects: number }
+): Promise<FetchedHtmlPage> {
   let currentUrl = validated.url;
   let currentParsed = validated.parsed;
 
   try {
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    for (let hop = 0; hop <= options.maxRedirects; hop += 1) {
       if (await hasBlockedDnsResolution(currentParsed.hostname)) {
-        return emptyResult;
+        return { ok: false, url: currentUrl, html: "" };
       }
 
       const response = await fetch(currentUrl, {
         method: "GET",
         redirect: "manual",
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(options.timeoutMs),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (compatible; FindLeadsBot/1.0; +https://findleads.dev)",
@@ -452,13 +523,13 @@ async function scrapeDirectHtml(
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
-        if (!location || hop === MAX_REDIRECTS) {
-          return emptyResult;
+        if (!location || hop === options.maxRedirects) {
+          return { ok: false, url: currentUrl, html: "" };
         }
         const nextResolved = new URL(location, currentUrl);
         const nextCheck = validateTargetUrl(nextResolved.toString());
         if (!nextCheck.ok) {
-          return emptyResult;
+          return { ok: false, url: currentUrl, html: "" };
         }
         currentUrl = nextCheck.url;
         currentParsed = nextCheck.parsed;
@@ -466,7 +537,7 @@ async function scrapeDirectHtml(
       }
 
       if (!response.ok) {
-        return emptyResult;
+        return { ok: false, url: currentUrl, html: "" };
       }
 
       const contentType = response.headers.get("content-type") ?? "";
@@ -476,28 +547,60 @@ async function scrapeDirectHtml(
         !contentType.includes("application/xhtml+xml") &&
         !contentType.includes("text/plain")
       ) {
-        return emptyResult;
+        return { ok: false, url: currentUrl, html: "" };
       }
 
-      const html = await readBoundedText(response, MAX_BYTES);
+      const html = await readBoundedText(response, options.maxBytes);
       if (!html.trim()) {
-        return emptyResult;
+        return { ok: false, url: currentUrl, html: "" };
       }
 
-      const extracted = extractHtmlSummary(html, validated.host);
-      return {
-        ok: true,
-        url: currentUrl,
-        host: validated.host,
-        ...extracted,
-        usedJinaFallback: false,
-      };
+      return { ok: true, url: currentUrl, html };
     }
   } catch {
-    return emptyResult;
+    return { ok: false, url: currentUrl, html: "" };
   }
 
-  return emptyResult;
+  return { ok: false, url: currentUrl, html: "" };
+}
+
+async function scrapeDirectHtml(
+  validated: Extract<TargetUrlValidation, { ok: true }>
+): Promise<{ page: ScrapedPage; rawHtml: string }> {
+  const emptyResult: ScrapedPage = {
+    ok: false,
+    url: validated.url,
+    host: validated.host,
+    title: validated.host,
+    description: "",
+    headings: [],
+    bodyExcerpt: "",
+    pagesAnalyzed: ["/"],
+    usedJinaFallback: false,
+  };
+
+  const fetched = await fetchValidatedHtml(validated, {
+    maxBytes: MAX_BYTES,
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxRedirects: MAX_REDIRECTS,
+  });
+
+  if (!fetched.ok) {
+    return { page: emptyResult, rawHtml: "" };
+  }
+
+  const extracted = extractHtmlSummary(fetched.html, validated.host);
+  return {
+    page: {
+      ok: true,
+      url: fetched.url,
+      host: validated.host,
+      ...extracted,
+      pagesAnalyzed: ["/"],
+      usedJinaFallback: false,
+    },
+    rawHtml: fetched.html,
+  };
 }
 
 export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
@@ -506,9 +609,52 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
     throw new Error(validated.message);
   }
 
-  const directResult = await scrapeDirectHtml(validated);
+  const { page: directResult, rawHtml } = await scrapeDirectHtml(validated);
+
   if (directResult.ok && directResult.bodyExcerpt.length >= 300) {
-    return directResult;
+    const subpages = rawHtml
+      ? discoverCandidateSubpages(rawHtml, directResult.url, directResult.host)
+      : [];
+
+    if (subpages.length === 0) {
+      return directResult;
+    }
+
+    const subResults = await Promise.allSettled(
+      subpages.map(async (sub) => {
+        const fetchedSub = await fetchValidatedHtml(sub.validated, {
+          maxBytes: SUBPAGE_MAX_BYTES,
+          timeoutMs: SUBPAGE_TIMEOUT_MS,
+          maxRedirects: 2,
+        });
+        if (!fetchedSub.ok) return null;
+        const summary = extractHtmlSummary(fetchedSub.html, directResult.host);
+        const excerpt = summary.bodyExcerpt.slice(0, MAX_SUBPAGE_EXCERPT_CHARS);
+        if (excerpt.length < 80) return null;
+        return { kind: sub.kind, path: sub.path, excerpt };
+      })
+    );
+
+    const pagesAnalyzed = ["/"];
+    let pricingExcerpt: string | undefined;
+    let featuresExcerpt: string | undefined;
+
+    for (const outcome of subResults) {
+      if (outcome.status !== "fulfilled" || !outcome.value) continue;
+      pagesAnalyzed.push(outcome.value.path);
+      if (outcome.value.kind === "pricing" && !pricingExcerpt) {
+        pricingExcerpt = outcome.value.excerpt;
+      } else if (!featuresExcerpt) {
+        featuresExcerpt = outcome.value.excerpt;
+      }
+    }
+
+    return {
+      ...directResult,
+      pricingExcerpt,
+      featuresExcerpt,
+      pagesAnalyzed,
+    };
   }
 
   const jina = await fetchJinaReaderFallback(directResult.url);
@@ -529,6 +675,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
     description: directResult.description || jina.bodyExcerpt.slice(0, 240),
     headings: directResult.headings,
     bodyExcerpt: jina.bodyExcerpt,
+    pagesAnalyzed: ["/"],
     usedJinaFallback: true,
   };
 }

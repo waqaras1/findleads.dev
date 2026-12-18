@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { trackEvent } from "@/lib/analytics/posthog";
 import {
   BookmarkIcon,
-  CheckIcon,
   ExternalLinkIcon,
   HackerNewsIcon,
   LinkedInIcon,
@@ -16,10 +15,12 @@ import {
   SearchTrendIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
+import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
 import {
   ALL_PLATFORMS,
   PLATFORM_SHORT_NAMES,
   type Platform,
+  type ProductProfile,
   type PublicLead,
   type ScanResponse,
   type UnlockedPublicLead,
@@ -145,6 +146,9 @@ export type RadarStatus = "idle" | "scanning" | "loaded" | "error";
 interface PeekingRadarFrameProps {
   status: RadarStatus;
   scanStartedAt?: number | null;
+  scanStage?: "reading" | "profiling" | "searching" | "scoring" | null;
+  understoodProfile?: Omit<ProductProfile, "queries"> | null;
+  platformCounts?: Partial<Record<Platform, number>>;
   activeHost: string | null;
   scanData: ScanResponse | null;
   errorMessage: string | null;
@@ -166,6 +170,9 @@ interface PeekingRadarFrameProps {
 export function PeekingRadarFrame({
   status,
   scanStartedAt = null,
+  scanStage = null,
+  understoodProfile = null,
+  platformCounts = {},
   activeHost,
   scanData,
   errorMessage,
@@ -248,8 +255,20 @@ export function PeekingRadarFrame({
       ? nowMs - scanStartedAt
       : 0;
 
-  const activeStepIndex =
+  const fallbackStepIndex =
     elapsedMs < 750 ? 0 : elapsedMs < 1800 ? 1 : elapsedMs < 4200 ? 2 : 3;
+  const stageToIndex: Record<
+    "reading" | "profiling" | "searching" | "scoring",
+    number
+  > = {
+    reading: 0,
+    profiling: 1,
+    searching: 2,
+    scoring: 3,
+  };
+  const activeStepIndex = scanStage
+    ? stageToIndex[scanStage]
+    : fallbackStepIndex;
 
   const isIdle = status === "idle";
 
@@ -487,71 +506,14 @@ export function PeekingRadarFrame({
           )}
 
           {status === "scanning" && (
-            <div>
-              <div className="flex flex-col gap-3 border-b border-white/[0.06] bg-[#0B0B0E] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  {SCAN_TELEMETRY_STEPS.map((label, idx) => {
-                    const isDone = idx < activeStepIndex;
-                    const isCurrent = idx === activeStepIndex;
-                    return (
-                      <div
-                        key={label}
-                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                          isCurrent
-                            ? "text-emerald-300"
-                            : isDone
-                              ? "text-zinc-300"
-                              : "text-zinc-500"
-                        }`}
-                      >
-                        {isDone ? (
-                          <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                        ) : isCurrent ? (
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-zinc-700"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span>{label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <span className="shrink-0 font-mono text-xs tabular-nums text-emerald-300">
-                  {(elapsedMs / 1000).toFixed(1).padStart(4, "0")}s
-                </span>
-              </div>
-
-              <div className="divide-y divide-white/[0.06]">
-                {[0, 1, 2].map((row) => (
-                  <div
-                    key={row}
-                    className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-                  >
-                    <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="h-6 w-6 animate-pulse rounded-md bg-white/[0.05]" />
-                        <span className="h-3.5 w-28 animate-pulse rounded bg-white/[0.05]" />
-                        <span className="h-4 w-10 animate-pulse rounded-full bg-white/[0.05]" />
-                        <span className="h-4 w-24 animate-pulse rounded-full bg-white/[0.04]" />
-                      </div>
-                      <span className="block h-4 w-11/12 animate-pulse rounded bg-white/[0.04]" />
-                      <span className="block h-3.5 w-7/12 animate-pulse rounded bg-white/[0.03]" />
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="h-8 w-24 animate-pulse rounded-lg bg-white/[0.04]" />
-                      <span className="h-8 w-24 animate-pulse rounded-lg bg-white/[0.04]" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <StreamingRadarProgress
+              steps={SCAN_TELEMETRY_STEPS}
+              activeStepIndex={activeStepIndex}
+              elapsedMs={elapsedMs}
+              understoodProfile={understoodProfile}
+              platformCounts={platformCounts}
+              horizontalPaddingClass="px-4 sm:px-5"
+            />
           )}
 
           {status === "error" && (
@@ -752,6 +714,16 @@ export function PeekingRadarFrame({
                             <span className="text-[11.5px] font-medium text-zinc-400">
                               {lead.intentType}
                             </span>
+                            {lead.buyerStage && (
+                              <>
+                                <span className="text-zinc-700" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="text-[11.5px] text-zinc-500">
+                                  {lead.buyerStage}
+                                </span>
+                              </>
+                            )}
                             {lead.ranksOnGoogle && (
                               <>
                                 <span className="text-zinc-700" aria-hidden="true">

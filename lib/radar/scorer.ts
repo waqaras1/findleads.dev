@@ -4,6 +4,7 @@ import {
   type LlmTraceContext,
 } from "./llm.ts";
 import type {
+  BuyerStage,
   IntentType,
   ProductProfile,
   RawCandidatePost,
@@ -19,7 +20,9 @@ interface LlmScoredItem {
   fitScore?: number;
   urgencyScore?: number;
   intentType?: string;
+  buyerStage?: string;
   matchReason?: string;
+  replyAngle?: string | null;
   supportingQuote?: string | null;
 }
 
@@ -76,6 +79,17 @@ function normalizeIntentType(raw: unknown, fallback: IntentType): IntentType {
     raw === "Tool Request" ||
     raw === "Competitor Switch" ||
     raw === "Pain Point"
+  ) {
+    return raw;
+  }
+  return fallback;
+}
+
+function normalizeBuyerStage(raw: unknown, fallback: BuyerStage): BuyerStage {
+  if (
+    raw === "Evaluating Now" ||
+    raw === "Comparing Options" ||
+    raw === "Exploring"
   ) {
     return raw;
   }
@@ -199,13 +213,33 @@ function scoreCandidateHeuristically(
     finalScore + (hasRequest || hasSwitch ? 0.3 : -0.4)
   );
 
+  let buyerStage: BuyerStage = "Exploring";
+  if (hasRequest || hasSwitch || urgencyScore >= 8.5) {
+    buyerStage = "Evaluating Now";
+  } else if (
+    matchedCompetitor ||
+    /\b(vs\.?|compare|pricing|alternative)\b/i.test(text) ||
+    urgencyScore >= 7.2
+  ) {
+    buyerStage = "Comparing Options";
+  }
+
+  let replyAngle = `Share practical ${profile.category.toLowerCase()} lessons for their workflow before mentioning ${profile.productName}.`;
+  if (matchedCompetitor) {
+    replyAngle = `Compare ${matchedCompetitor} trade-offs neutrally on their pain point and note where ${profile.productName} differs.`;
+  } else if (hasRequest) {
+    replyAngle = `Answer their core requirement directly first, then offer ${profile.productName} as one concrete option.`;
+  }
+
   return {
     ...candidate,
     score: finalScore,
     fitScore,
     urgencyScore,
     intentType,
+    buyerStage,
     matchReason: matchReason.slice(0, 115),
+    replyAngle: replyAngle.slice(0, 115),
     supportingQuote: extractSupportingQuote(
       candidate.title,
       candidate.snippet
@@ -235,10 +269,11 @@ export async function scoreCandidates(
 
   const systemPrompt = [
     `Evaluate threads for buying intent for ${profile.productName} (${profile.oneLiner}).`,
-    "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, matchReason, supportingQuote }] }.",
+    "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, buyerStage, matchReason, replyAngle, supportingQuote }] }.",
     "- score/fitScore/urgencyScore: 1.0-10.0 (9+: active ask/switch; 7.5-8.9: strong pain; 5.2-7.4: moderate; <5.2: noise/job/news).",
     "- intentType: 'Tool Request' | 'Competitor Switch' | 'Pain Point'.",
-    "- For score >= 5.2: concise matchReason (<=100 chars, no emojis) & verbatim supportingQuote (<=120 chars from text, or null). For < 5.2, set both null.",
+    "- buyerStage: 'Evaluating Now' | 'Comparing Options' | 'Exploring'.",
+    "- For score >= 5.2: concise matchReason (<=100 chars), non-promotional 1-line replyAngle (<=115 chars), & verbatim supportingQuote (<=120 chars, or null). For < 5.2, set null.",
   ].join("\n");
 
   const compactCandidates = candidates.slice(0, 18).map((c) => ({
@@ -302,6 +337,11 @@ export async function scoreCandidates(
             ? llmItem.matchReason.trim().slice(0, 115)
             : heuristic.matchReason;
 
+        const cleanAngle =
+          typeof llmItem.replyAngle === "string" && llmItem.replyAngle.trim()
+            ? llmItem.replyAngle.trim().slice(0, 115)
+            : heuristic.replyAngle ?? null;
+
         scoredById.set(candidate.id, {
           ...candidate,
           score: cleanScore,
@@ -311,7 +351,12 @@ export async function scoreCandidates(
             llmItem.intentType,
             heuristic.intentType
           ),
+          buyerStage: normalizeBuyerStage(
+            llmItem.buyerStage,
+            heuristic.buyerStage ?? "Comparing Options"
+          ),
           matchReason: cleanReason,
+          replyAngle: cleanAngle,
           supportingQuote: sanitizeSupportingQuote(
             llmItem.supportingQuote,
             heuristic.supportingQuote

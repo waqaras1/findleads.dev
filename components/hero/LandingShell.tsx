@@ -24,8 +24,11 @@ import {
   trackEvent,
 } from "@/lib/analytics/posthog";
 import { evaluateReplySafety } from "@/lib/radar/reply-safety";
+import { runStreamingScan } from "@/lib/radar/stream-client";
 import type {
+  Platform,
   PipelineStatus,
+  ProductProfile,
   ReplyDraftResponse,
   ReplyProfileSummary,
   ReplyTone,
@@ -122,6 +125,16 @@ export function LandingShell() {
   const [activeScan, setActiveScan] = useState<ParsedProductUrl | null>(null);
   const [scanStatus, setScanStatus] = useState<RadarStatus>("idle");
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
+  const [scanStage, setScanStage] = useState<
+    "reading" | "profiling" | "searching" | "scoring" | null
+  >(null);
+  const [understoodProfile, setUnderstoodProfile] = useState<Omit<
+    ProductProfile,
+    "queries"
+  > | null>(null);
+  const [platformCounts, setPlatformCounts] = useState<
+    Partial<Record<Platform, number>>
+  >({});
   const [scanData, setScanData] = useState<ScanResponse | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -294,6 +307,9 @@ export function LandingShell() {
     setActiveScan(parsed);
     setScanStartedAt(Date.now());
     setScanStatus("scanning");
+    setScanStage("reading");
+    setUnderstoodProfile(null);
+    setPlatformCounts({});
     setScanError(null);
     setDrawerOpen(false);
     setActiveReplyLead(null);
@@ -311,29 +327,32 @@ export function LandingShell() {
     }
 
     try {
-      const response = await fetch("/api/scan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
+      const payload = await runStreamingScan(
+        {
           url: parsed.normalizedUrl,
           bypassCache: options?.bypassCache === true,
-        }),
-      });
-
-      const payload = (await response.json()) as ScanResponse & {
-        error?: string;
-      };
+        },
+        controller.signal,
+        {
+          onStage: (stage) => {
+            if (!controller.signal.aborted) {
+              setScanStage(stage);
+            }
+          },
+          onProductUnderstood: (profile) => {
+            if (!controller.signal.aborted) {
+              setUnderstoodProfile(profile);
+            }
+          },
+          onPlatformDone: (platform, count) => {
+            if (!controller.signal.aborted) {
+              setPlatformCounts((prev) => ({ ...prev, [platform]: count }));
+            }
+          },
+        }
+      );
 
       if (controller.signal.aborted) return;
-
-      if (!response.ok) {
-        setScanError(
-          payload.error ?? "Unable to complete live scan. Please try again."
-        );
-        setScanStatus("error");
-        return;
-      }
 
       setScanData(payload);
       setScanStatus("loaded");
@@ -352,7 +371,11 @@ export function LandingShell() {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      setScanError("Network error while scanning. Please try again.");
+      setScanError(
+        error instanceof Error
+          ? error.message
+          : "Network error while scanning. Please try again."
+      );
       setScanStatus("error");
     }
   };
@@ -651,6 +674,9 @@ export function LandingShell() {
         <PeekingRadarFrame
           status={scanStatus}
           scanStartedAt={scanStartedAt}
+          scanStage={scanStage}
+          understoodProfile={understoodProfile}
+          platformCounts={platformCounts}
           activeHost={activeScan?.host ?? null}
           scanData={scanData}
           errorMessage={scanError}

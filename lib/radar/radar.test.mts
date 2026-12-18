@@ -6,10 +6,12 @@ import {
   listCachedScansForUser,
   setCachedScan,
 } from "./cache.ts";
+import { extractDomainPreview } from "./domain.ts";
 import {
   matchesExpectedPlatform,
   unwrapSearchResultUrl,
 } from "./fetchers.ts";
+import { isNoiseOrSelfPromo } from "./filters.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
@@ -44,7 +46,9 @@ function makeScoredLead(index: number): ScoredLead {
     urgencyScore: Number((9.6 - index * 0.2).toFixed(1)),
     ranksOnGoogle: index === 0 || index === 3,
     intentType,
+    buyerStage: "Evaluating Now",
     matchReason: `Secret match reason ${index} tying thread to Linear.`,
+    replyAngle: `Secret reply angle ${index} for Linear.`,
     supportingQuote: `Secret quote body ${index} looking for an alternative.`,
   };
 }
@@ -103,6 +107,8 @@ test("applyServerPaywall strips sensitive fields on Free plan for indices >= 3",
     assert.equal(item.snippet, leads[i].snippet);
     assert.equal(item.author, leads[i].author);
     assert.equal(item.matchReason, leads[i].matchReason);
+    assert.equal(item.replyAngle, leads[i].replyAngle);
+    assert.equal(item.buyerStage, "Evaluating Now");
   }
 
   for (let i = 3; i < 6; i += 1) {
@@ -113,13 +119,16 @@ test("applyServerPaywall strips sensitive fields on Free plan for indices >= 3",
     assert.equal(item.snippet, null);
     assert.equal(item.author, null);
     assert.equal(item.matchReason, null);
+    assert.equal(item.replyAngle, null);
     assert.equal(item.supportingQuote, null);
+    assert.equal(item.buyerStage, "Evaluating Now");
     assert.equal(item.ranksOnGoogle, i === 3);
     if (item.locked) {
       assert.ok(item.redactedTitleHint.includes(item.intentType));
       assert.equal(item.redactedTitleHint.includes("Secret Thread Title"), false);
       assert.equal(item.redactedTitleHint.includes("Secret snippet body"), false);
       assert.equal(item.redactedTitleHint.includes("Secret quote body"), false);
+      assert.equal(item.redactedTitleHint.includes("Secret reply angle"), false);
     }
   }
 });
@@ -316,4 +325,79 @@ test("claimCachedScanUser attaches anonymous scans cleanly without stealing", ()
   assert.equal(userAScans.length, 1);
   assert.equal(userAScans[0].scanId, "anon-scan-1");
   assert.equal(listCachedScansForUser("user-b").length, 0);
+});
+
+test("isNoiseOrSelfPromo drops own host, hiring, short snippets, and pure self-promo", () => {
+  assert.equal(
+    isNoiseOrSelfPromo(
+      {
+        url: "https://linear.app/changelog/jan-2026",
+        title: "Looking for an issue tracker",
+        snippet: "Long enough snippet discussing issue tracking workflows.",
+      },
+      "linear.app"
+    ),
+    true
+  );
+
+  assert.equal(
+    isNoiseOrSelfPromo(
+      {
+        url: "https://news.ycombinator.com/item?id=123",
+        title: "Show HN: We built a brand new task manager for startups",
+        snippet: "Launching today with keyboard shortcuts and fast sync.",
+      },
+      "linear.app"
+    ),
+    true
+  );
+
+  assert.equal(
+    isNoiseOrSelfPromo(
+      {
+        url: "https://news.ycombinator.com/item?id=456",
+        title: "Ask HN: Who is hiring (December 2026)?",
+        snippet: "We're hiring senior TypeScript engineers in remote US.",
+      },
+      "linear.app"
+    ),
+    true
+  );
+
+  assert.equal(
+    isNoiseOrSelfPromo(
+      {
+        url: "https://www.reddit.com/r/SaaS/comments/abc/short",
+        title: "Tool recommendation?",
+        snippet: "Too short",
+      },
+      "linear.app"
+    ),
+    true
+  );
+
+  assert.equal(
+    isNoiseOrSelfPromo(
+      {
+        url: "https://www.reddit.com/r/SaaS/comments/xyz/jira_alt",
+        title: "Looking for a Jira alternative for a 20-person team",
+        snippet:
+          "Jira is way too slow for our engineering sprints. Anyone recommend something faster?",
+      },
+      "linear.app"
+    ),
+    false
+  );
+});
+
+test("extractDomainPreview normalizes valid domains and rejects partial or unsafe strings", () => {
+  assert.equal(extractDomainPreview("https://www.linear.app/pricing"), "linear.app");
+  assert.equal(extractDomainPreview("cal.com"), "cal.com");
+  assert.equal(extractDomainPreview("posthog.com"), "posthog.com");
+  assert.equal(extractDomainPreview("   "), null);
+  assert.equal(extractDomainPreview("linear"), null);
+  assert.equal(extractDomainPreview("localhost"), null);
+  assert.equal(extractDomainPreview("127.0.0.1"), null);
+  assert.equal(extractDomainPreview("cal.c"), null);
+  assert.equal(extractDomainPreview("not a url"), null);
 });

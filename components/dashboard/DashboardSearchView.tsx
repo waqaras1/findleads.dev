@@ -5,19 +5,20 @@ import type { FormEvent } from "react";
 import {
   ArrowRightIcon,
   BookmarkIcon,
-  CheckIcon,
   ExternalLinkIcon,
-  GlobeIcon,
   LockIcon,
   MessageSquareIcon,
   PlatformIcon,
   SearchTrendIcon,
 } from "@/components/icons/PlatformIcons";
+import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { normalizeProductUrl } from "@/components/hero/HeroSection";
+import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
 import {
   ALL_PLATFORMS,
   PLATFORM_SHORT_NAMES,
   type Platform,
+  type ProductProfile,
   type ScanResponse,
   type UnlockedPublicLead,
 } from "@/lib/radar/types";
@@ -41,6 +42,9 @@ interface DashboardSearchViewProps {
   onUrlInputChange: (value: string) => void;
   status: SearchStatus;
   scanStartedAt: number | null;
+  scanStage?: "reading" | "profiling" | "searching" | "scoring" | null;
+  understoodProfile?: Omit<ProductProfile, "queries"> | null;
+  platformCounts?: Partial<Record<Platform, number>>;
   scanData: ScanResponse | null;
   errorMessage: string | null;
   isPro: boolean;
@@ -60,6 +64,9 @@ export function DashboardSearchView({
   onUrlInputChange,
   status,
   scanStartedAt,
+  scanStage = null,
+  understoodProfile = null,
+  platformCounts = {},
   scanData,
   errorMessage,
   isPro,
@@ -96,8 +103,20 @@ export function DashboardSearchView({
     status === "scanning" && scanStartedAt && nowMs >= scanStartedAt
       ? nowMs - scanStartedAt
       : 0;
-  const activeStepIndex =
+  const fallbackStepIndex =
     elapsedMs < 750 ? 0 : elapsedMs < 1800 ? 1 : elapsedMs < 4200 ? 2 : 3;
+  const stageToIndex: Record<
+    "reading" | "profiling" | "searching" | "scoring",
+    number
+  > = {
+    reading: 0,
+    profiling: 1,
+    searching: 2,
+    scoring: 3,
+  };
+  const activeStepIndex = scanStage
+    ? stageToIndex[scanStage]
+    : fallbackStepIndex;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -136,7 +155,7 @@ export function DashboardSearchView({
           className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/[0.12] bg-[#111114] p-1.5 transition-colors focus-within:border-emerald-500/50">
-            <GlobeIcon className="ml-2.5 h-4 w-4 shrink-0 text-zinc-400" />
+            <SiteFavicon urlOrDomain={urlInput} className="ml-2.5 h-4 w-4" />
             <label htmlFor="dashboard-url-input" className="sr-only">
               Product URL
             </label>
@@ -227,60 +246,14 @@ export function DashboardSearchView({
       )}
 
       {status === "scanning" && (
-        <div>
-          <div className="flex flex-col gap-3 border-b border-white/[0.06] bg-[#0B0B0E] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {TELEMETRY_STEPS.map((label, idx) => {
-                const isDone = idx < activeStepIndex;
-                const isCurrent = idx === activeStepIndex;
-                return (
-                  <div
-                    key={label}
-                    className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                      isCurrent
-                        ? "text-white"
-                        : isDone
-                          ? "text-zinc-300"
-                          : "text-zinc-600"
-                    }`}
-                  >
-                    {isDone ? (
-                      <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                    ) : isCurrent ? (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-zinc-700"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span>{label}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-              {(elapsedMs / 1000).toFixed(1).padStart(4, "0")}s
-            </span>
-          </div>
-
-          <div className="divide-y divide-white/[0.06]">
-            {[0, 1, 2, 3].map((row) => (
-              <div key={row} className="space-y-2.5 px-4 py-4 sm:px-6">
-                <div className="flex items-center gap-2">
-                  <span className="h-5 w-5 animate-pulse rounded bg-white/[0.05]" />
-                  <span className="h-3.5 w-32 animate-pulse rounded bg-white/[0.05]" />
-                </div>
-                <span className="block h-4 w-4/5 animate-pulse rounded bg-white/[0.04]" />
-                <span className="block h-3.5 w-3/5 animate-pulse rounded bg-white/[0.03]" />
-              </div>
-            ))}
-          </div>
-        </div>
+        <StreamingRadarProgress
+          steps={TELEMETRY_STEPS}
+          activeStepIndex={activeStepIndex}
+          elapsedMs={elapsedMs}
+          understoodProfile={understoodProfile}
+          platformCounts={platformCounts}
+          horizontalPaddingClass="px-4 sm:px-6"
+        />
       )}
 
       {status === "error" && (
@@ -425,6 +398,16 @@ export function DashboardSearchView({
                         <span className="text-[11.5px] font-medium text-zinc-400">
                           {lead.intentType}
                         </span>
+                        {lead.buyerStage && (
+                          <>
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-[11.5px] text-zinc-500">
+                              {lead.buyerStage}
+                            </span>
+                          </>
+                        )}
                         {lead.ranksOnGoogle && (
                           <>
                             <span className="text-zinc-700" aria-hidden="true">

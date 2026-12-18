@@ -1,3 +1,4 @@
+import { isNoiseOrSelfPromo } from "./filters.ts";
 import { decodeHtmlEntities } from "./scrape.ts";
 import {
   ALL_PLATFORMS,
@@ -676,6 +677,7 @@ function deduplicateAndBalance(
     if (!canonical) continue;
     if (belongsToScannedHost(canonical, scannedHost)) continue;
     if (isLowQualitySnippet(item.title, item.snippet)) continue;
+    if (isNoiseOrSelfPromo({ ...item, url: canonical }, scannedHost)) continue;
 
     const dedupeKey = getDedupeKey(canonical);
     if (seenUrls.has(dedupeKey)) continue;
@@ -710,7 +712,14 @@ function deduplicateAndBalance(
   return balanced;
 }
 
-export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
+export interface FetchAllPlatformsOptions {
+  onPlatformComplete?: (platform: Platform, count: number) => void;
+}
+
+export async function fetchAllPlatforms(
+  profile: ProductProfile,
+  options?: FetchAllPlatformsOptions
+): Promise<{
   candidates: RawCandidatePost[];
   sourcesUsed: {
     serper: boolean;
@@ -720,6 +729,53 @@ export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
 }> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
   const useSerper = Boolean(serperKey);
+  const emit = options?.onPlatformComplete;
+
+  const filterPlatformHits = (items: RawCandidatePost[]): RawCandidatePost[] =>
+    items.filter((item) => !isNoiseOrSelfPromo(item, profile.host));
+
+  const runSerperTask = async (
+    platform: SerperPlatform,
+    queries: string[]
+  ): Promise<RawCandidatePost[]> => {
+    try {
+      const items =
+        useSerper && serperKey
+          ? filterPlatformHits(
+              await fetchSerperPlatform(serperKey, platform, queries)
+            )
+          : [];
+      emit?.(platform, items.length);
+      return items;
+    } catch {
+      emit?.(platform, 0);
+      return [];
+    }
+  };
+
+  const runHnTask = async () => {
+    try {
+      const res = await fetchHackerNews(profile.queries.hn);
+      const filtered = filterPlatformHits(res.candidates);
+      emit?.("hn", filtered.length);
+      return { ok: res.ok, candidates: filtered };
+    } catch {
+      emit?.("hn", 0);
+      return { ok: false, candidates: [] as RawCandidatePost[] };
+    }
+  };
+
+  const runSoTask = async () => {
+    try {
+      const res = await fetchStackOverflow(profile);
+      const filtered = filterPlatformHits(res.candidates);
+      emit?.("stackoverflow", filtered.length);
+      return { ok: res.ok, candidates: filtered };
+    } catch {
+      emit?.("stackoverflow", 0);
+      return { ok: false, candidates: [] as RawCandidatePost[] };
+    }
+  };
 
   const [
     redditRes,
@@ -731,30 +787,14 @@ export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
     hnRes,
     soRes,
   ] = await Promise.allSettled([
-    useSerper && serperKey
-      ? fetchSerperPlatform(serperKey, "reddit", profile.queries.reddit)
-      : Promise.resolve([] as RawCandidatePost[]),
-    useSerper && serperKey
-      ? fetchSerperPlatform(serperKey, "x", profile.queries.x)
-      : Promise.resolve([] as RawCandidatePost[]),
-    useSerper && serperKey
-      ? fetchSerperPlatform(serperKey, "linkedin", profile.queries.linkedin)
-      : Promise.resolve([] as RawCandidatePost[]),
-    useSerper && serperKey
-      ? fetchSerperPlatform(serperKey, "bluesky", profile.queries.bluesky)
-      : Promise.resolve([] as RawCandidatePost[]),
-    useSerper && serperKey
-      ? fetchSerperPlatform(serperKey, "github", profile.queries.github)
-      : Promise.resolve([] as RawCandidatePost[]),
-    useSerper && serperKey
-      ? fetchSerperPlatform(
-          serperKey,
-          "indiehackers",
-          profile.queries.indiehackers
-        )
-      : Promise.resolve([] as RawCandidatePost[]),
-    fetchHackerNews(profile.queries.hn),
-    fetchStackOverflow(profile),
+    runSerperTask("reddit", profile.queries.reddit),
+    runSerperTask("x", profile.queries.x),
+    runSerperTask("linkedin", profile.queries.linkedin),
+    runSerperTask("bluesky", profile.queries.bluesky),
+    runSerperTask("github", profile.queries.github),
+    runSerperTask("indiehackers", profile.queries.indiehackers),
+    runHnTask(),
+    runSoTask(),
   ]);
 
   const combined: RawCandidatePost[] = [];

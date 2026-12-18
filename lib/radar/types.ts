@@ -45,6 +45,8 @@ export type IntentType =
   | "Competitor Switch"
   | "Pain Point";
 
+export type BuyerStage = "Evaluating Now" | "Comparing Options" | "Exploring";
+
 export type ReplyTone = "helpful_peer" | "founder_story" | "soft_mention";
 
 export type PipelineStatus = "new" | "replied" | "won";
@@ -99,6 +101,10 @@ export interface ProductProfile {
   scanMode: "url" | "competitor";
   competitors: string[];
   painKeywords: string[];
+  targetIcp?: string | null;
+  pricingSignal?: string | null;
+  differentiators?: string[];
+  pagesAnalyzed?: string[];
   queries: {
     reddit: string[];
     x: string[];
@@ -135,7 +141,9 @@ export interface ScoredLead extends RawCandidatePost {
   fitScore: number;
   urgencyScore: number;
   intentType: IntentType;
+  buyerStage?: BuyerStage;
   matchReason: string;
+  replyAngle?: string | null;
   supportingQuote: string | null;
 }
 
@@ -149,12 +157,14 @@ export interface UnlockedPublicLead {
   urgencyScore: number;
   ranksOnGoogle: boolean;
   intentType: IntentType;
+  buyerStage?: BuyerStage;
   locked: false;
   author: string | null;
   title: string;
   snippet: string;
   url: string;
   matchReason: string;
+  replyAngle?: string | null;
   supportingQuote: string | null;
 }
 
@@ -166,12 +176,14 @@ export interface LockedPublicLead {
   score: number;
   ranksOnGoogle: boolean;
   intentType: IntentType;
+  buyerStage?: BuyerStage;
   locked: true;
   author: null;
   title: null;
   snippet: null;
   url: null;
   matchReason: null;
+  replyAngle?: null;
   supportingQuote: null;
   redactedTitleHint: string;
 }
@@ -201,3 +213,28 @@ export interface ScanResponse {
   };
   leads: PublicLead[];
 }
+
+export type ScanStreamEvent =
+  | {
+      type: "stage";
+      stage: "reading" | "profiling" | "searching" | "scoring";
+      message: string;
+    }
+  | {
+      type: "product_understood";
+      profile: Omit<ProductProfile, "queries">;
+      jinaFallback: boolean;
+    }
+  | {
+      type: "platform_done";
+      platform: Platform;
+      count: number;
+    }
+  | {
+      type: "complete";
+      data: ScanResponse;
+    }
+  | {
+      type: "error";
+      error: string;
+    };

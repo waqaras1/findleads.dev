@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { getCachedScanByHost } from "@/lib/radar/cache";
 import { fetchAllPlatforms } from "@/lib/radar/fetchers";
@@ -11,7 +11,11 @@ import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
 import { claimScanForUser, saveCompletedScan } from "@/lib/radar/store";
-import type { ProductProfile } from "@/lib/radar/types";
+import type {
+  ProductProfile,
+  ScanResponse,
+  ScanStreamEvent,
+} from "@/lib/radar/types";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +79,133 @@ function checkAndRecordRateLimit(ip: string): {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-export async function POST(request: Request) {
+function toPublicProfile(
+  profile: ProductProfile
+): Omit<ProductProfile, "queries"> {
+  return {
+    url: profile.url,
+    host: profile.host,
+    productName: profile.productName,
+    oneLiner: profile.oneLiner,
+    category: profile.category,
+    isTechnical: profile.isTechnical,
+    scanMode: profile.scanMode,
+    targetIcp: profile.targetIcp ?? null,
+    pricingSignal: profile.pricingSignal ?? null,
+    differentiators: profile.differentiators ?? [],
+    pagesAnalyzed: profile.pagesAnalyzed ?? [],
+    competitors: profile.competitors,
+    painKeywords: profile.painKeywords,
+  };
+}
+
+async function executeScanPipeline(params: {
+  scanMode: "url" | "competitor";
+  validatedUrl: { url: string; host: string } | null;
+  competitorQuery: string | null;
+  productName?: string;
+  userId?: string;
+  isPro: boolean;
+  onEvent?: (event: ScanStreamEvent) => void;
+}): Promise<ScanResponse> {
+  const {
+    scanMode,
+    validatedUrl,
+    competitorQuery,
+    productName,
+    userId,
+    isPro,
+    onEvent,
+  } = params;
+
+  const startedAt = Date.now();
+  const scanId = crypto.randomUUID();
+  const aiTrace = {
+    traceId: scanId,
+    sessionId: scanId,
+    distinctId: userId,
+  };
+
+  onEvent?.({
+    type: "stage",
+    stage: scanMode === "competitor" ? "profiling" : "reading",
+    message:
+      scanMode === "competitor"
+        ? "Profiling competitor..."
+        : "Reading product pages...",
+  });
+
+  let profile: ProductProfile;
+  let profilerLlm: "gemini" | "openai" | "heuristic" = "heuristic";
+  let usedJinaFallback = false;
+
+  if (scanMode === "competitor" && competitorQuery) {
+    profile = buildCompetitorProfile(competitorQuery, productName);
+  } else if (validatedUrl) {
+    const scraped = await scrapeProductPage(validatedUrl.url);
+    usedJinaFallback = scraped.usedJinaFallback;
+    const extracted = await extractProductProfile(scraped, aiTrace);
+    profile = extracted.profile;
+    profilerLlm = extracted.llm;
+  } else {
+    throw new Error("Invalid scan input.");
+  }
+
+  const publicProfile = toPublicProfile(profile);
+  onEvent?.({
+    type: "product_understood",
+    profile: publicProfile,
+    jinaFallback: usedJinaFallback,
+  });
+  onEvent?.({
+    type: "stage",
+    stage: "searching",
+    message: "Searching 8 communities...",
+  });
+
+  const { candidates, sourcesUsed: fetchSources } = await fetchAllPlatforms(
+    profile,
+    {
+      onPlatformComplete: (platform, count) => {
+        onEvent?.({ type: "platform_done", platform, count });
+      },
+    }
+  );
+
+  onEvent?.({
+    type: "stage",
+    stage: "scoring",
+    message: "Scoring buying intent...",
+  });
+
+  const { leads: scoredLeads, llmUsed: scorerLlm } = await scoreCandidates(
+    candidates,
+    profile,
+    aiTrace
+  );
+
+  const record = await saveCompletedScan(
+    {
+      scanId,
+      scannedAt: new Date().toISOString(),
+      durationMs: Math.max(1, Date.now() - startedAt),
+      profile: publicProfile,
+      sourcesUsed: {
+        serper: fetchSources.serper,
+        hnAlgolia: fetchSources.hnAlgolia,
+        stackExchange: fetchSources.stackExchange,
+        jinaFallback: usedJinaFallback,
+        llm: scorerLlm ?? profilerLlm,
+      },
+      scoredLeads,
+    },
+    userId
+  );
+
+  return buildScanResponse(record, isPro);
+}
+
+export async function POST(request: NextRequest) {
   let body: {
     mode?: unknown;
     url?: unknown;
@@ -157,6 +287,91 @@ export async function POST(request: Request) {
   }
 
   const bypassCache = body.bypassCache === true;
+  const wantsStream =
+    request.nextUrl.searchParams.get("stream") === "1" ||
+    (request.headers.get("accept") ?? "").includes("application/x-ndjson");
+  const customProductName =
+    typeof body.productName === "string" ? body.productName : undefined;
+
+  if (wantsStream) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let closed = false;
+        const sendEvent = (event: ScanStreamEvent) => {
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+          } catch {
+            closed = true;
+          }
+        };
+
+        try {
+          const userCtx = await getCurrentUserContext();
+          const isPro = userCtx.isPro;
+
+          if (!bypassCache) {
+            const cached = getCachedScanByHost(cacheKeyHost);
+            if (
+              cached &&
+              cached.profile.scanMode === scanMode &&
+              (!userCtx.user ||
+                !cached.userId ||
+                cached.userId === userCtx.user.id)
+            ) {
+              if (userCtx.user && !cached.userId) {
+                await claimScanForUser(cached.scanId, userCtx.user.id);
+              }
+              const responsePayload = buildScanResponse(cached, isPro);
+              sendEvent({
+                type: "product_understood",
+                profile: responsePayload.profile,
+                jinaFallback: responsePayload.sourcesUsed.jinaFallback,
+              });
+              sendEvent({ type: "complete", data: responsePayload });
+              return;
+            }
+          }
+
+          const scanResponse = await executeScanPipeline({
+            scanMode,
+            validatedUrl,
+            competitorQuery,
+            productName: customProductName,
+            userId: userCtx.user?.id,
+            isPro,
+            onEvent: sendEvent,
+          });
+          sendEvent({ type: "complete", data: scanResponse });
+        } catch {
+          sendEvent({
+            type: "error",
+            error:
+              "Unable to complete the live intent scan right now. Please try again.",
+          });
+        } finally {
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Stream already closed by client abort
+            }
+          }
+        }
+      },
+    });
+
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
 
   try {
     const userCtx = await getCurrentUserContext();
@@ -179,73 +394,16 @@ export async function POST(request: Request) {
       }
     }
 
-    const startedAt = Date.now();
-    const scanId = crypto.randomUUID();
-    const aiTrace = {
-      traceId: scanId,
-      sessionId: scanId,
-      distinctId: userCtx.user?.id,
-    };
+    const scanResponse = await executeScanPipeline({
+      scanMode,
+      validatedUrl,
+      competitorQuery,
+      productName: customProductName,
+      userId: userCtx.user?.id,
+      isPro,
+    });
 
-    let profile: ProductProfile;
-    let profilerLlm: "gemini" | "openai" | "heuristic" = "heuristic";
-    let usedJinaFallback = false;
-
-    if (scanMode === "competitor" && competitorQuery) {
-      profile = buildCompetitorProfile(
-        competitorQuery,
-        typeof body.productName === "string" ? body.productName : undefined
-      );
-    } else if (validatedUrl) {
-      const scraped = await scrapeProductPage(validatedUrl.url);
-      usedJinaFallback = scraped.usedJinaFallback;
-      const extracted = await extractProductProfile(scraped, aiTrace);
-      profile = extracted.profile;
-      profilerLlm = extracted.llm;
-    } else {
-      return NextResponse.json(
-        { error: "Invalid scan input." },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    const { candidates, sourcesUsed: fetchSources } =
-      await fetchAllPlatforms(profile);
-    const { leads: scoredLeads, llmUsed: scorerLlm } = await scoreCandidates(
-      candidates,
-      profile,
-      aiTrace
-    );
-
-    const record = await saveCompletedScan(
-      {
-        scanId,
-        scannedAt: new Date().toISOString(),
-        durationMs: Math.max(1, Date.now() - startedAt),
-        profile: {
-          url: profile.url,
-          host: profile.host,
-          productName: profile.productName,
-          oneLiner: profile.oneLiner,
-          category: profile.category,
-          isTechnical: profile.isTechnical,
-          scanMode: profile.scanMode,
-          competitors: profile.competitors,
-          painKeywords: profile.painKeywords,
-        },
-        sourcesUsed: {
-          serper: fetchSources.serper,
-          hnAlgolia: fetchSources.hnAlgolia,
-          stackExchange: fetchSources.stackExchange,
-          jinaFallback: usedJinaFallback,
-          llm: scorerLlm ?? profilerLlm,
-        },
-        scoredLeads,
-      },
-      userCtx.user?.id
-    );
-
-    return NextResponse.json(buildScanResponse(record, isPro), {
+    return NextResponse.json(scanResponse, {
       status: 200,
       headers: { "Cache-Control": "no-store" },
     });

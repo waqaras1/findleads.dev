@@ -167,6 +167,8 @@ export async function loadCompletedScan(
       fitScore: typeof lead.fitScore === "number" ? lead.fitScore : lead.score,
       urgencyScore:
         typeof lead.urgencyScore === "number" ? lead.urgencyScore : lead.score,
+      buyerStage: lead.buyerStage ?? "Comparing Options",
+      replyAngle: lead.replyAngle ?? null,
       supportingQuote: lead.supportingQuote ?? null,
     }));
 

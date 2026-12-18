@@ -7,6 +7,9 @@ interface LlmProfilePayload {
   oneLiner?: string;
   category?: string;
   isTechnical?: boolean;
+  targetIcp?: string | null;
+  pricingSignal?: string | null;
+  differentiators?: string[];
   competitors?: string[];
   painKeywords?: string[];
   queries?: {
@@ -32,6 +35,13 @@ const KNOWN_PROFILES: Record<
     category: "Issue Tracking",
     isTechnical: true,
     scanMode: "url",
+    targetIcp: "Engineering teams and product leads shipping software",
+    pricingSignal: "Free tier + paid seats from $10/mo",
+    differentiators: [
+      "Sub-50ms keyboard-first issue workflows",
+      "Cycles, roadmaps, and GitHub/GitLab sync",
+      "Built-in triage and SLA automation",
+    ],
     competitors: ["Jira", "Asana", "Shortcut"],
     painKeywords: ["slow jira", "issue tracker", "sprint planning"],
     queries: {
@@ -60,6 +70,13 @@ const KNOWN_PROFILES: Record<
     category: "Scheduling Infrastructure",
     isTechnical: true,
     scanMode: "url",
+    targetIcp: "SaaS teams, founders, and platforms embedding booking flows",
+    pricingSignal: "Free individual + Teams from $12/user/mo",
+    differentiators: [
+      "Open-source core and API-first embeddable widgets",
+      "Team round-robin and routing forms",
+      "Self-hostable or managed cloud",
+    ],
     competitors: ["Calendly", "SavvyCal", "Chili Piper"],
     painKeywords: ["calendly", "scheduling", "booking", "calendar"],
     queries: {
@@ -88,6 +105,13 @@ const KNOWN_PROFILES: Record<
     category: "Product Analytics",
     isTechnical: true,
     scanMode: "url",
+    targetIcp: "Product engineers and growth teams tracking user behavior",
+    pricingSignal: "Generous free tier + usage-based pricing",
+    differentiators: [
+      "Analytics, session replay, and feature flags in one SDK",
+      "Built-in warehouse and SQL insights",
+      "Developer-transparent usage billing",
+    ],
     competitors: ["Mixpanel", "Amplitude", "Hotjar"],
     painKeywords: ["product analytics", "session replay", "feature flags"],
     queries: {
@@ -116,6 +140,13 @@ const KNOWN_PROFILES: Record<
     category: "Transactional Email",
     isTechnical: true,
     scanMode: "url",
+    targetIcp: "Developers and SaaS teams sending transactional product emails",
+    pricingSignal: "Free tier + plans starting at $20/mo",
+    differentiators: [
+      "React Email support and clean REST/SDK DX",
+      "Built-in deliverability insights and webhooks",
+      "Zero legacy SMTP configuration clutter",
+    ],
     competitors: ["SendGrid", "Postmark", "Mailgun"],
     painKeywords: [
       "sendgrid alternative",
@@ -218,6 +249,22 @@ function extractTopicPhrase(scraped: ScrapedPage, brandName: string): string {
   return picked.length > 0 ? picked.join(" ") : "SaaS tool";
 }
 
+function extractPricingSignal(text: string): string | null {
+  const priceMatch = text.match(
+    /\$\d{1,4}(?:\.\d{1,2})?(?:\s*\/\s*(?:mo|month|yr|year|seat|user))?/i
+  );
+  if (priceMatch && /free/i.test(text)) {
+    return `Free tier + from ${priceMatch[0].replace(/\s+/g, "")}`;
+  }
+  if (priceMatch) {
+    return `Plans from ${priceMatch[0].replace(/\s+/g, "")}`;
+  }
+  if (/\bfree\s+(?:tier|plan|forever)\b/i.test(text)) {
+    return "Free tier available";
+  }
+  return null;
+}
+
 function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
   const known = KNOWN_PROFILES[scraped.host];
   if (known) {
@@ -225,8 +272,18 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
       url: scraped.url,
       host: scraped.host,
       ...known,
+      pagesAnalyzed: scraped.pagesAnalyzed,
     };
   }
+
+  const combinedSource = [
+    scraped.title,
+    scraped.description,
+    scraped.headings.join(" "),
+    scraped.bodyExcerpt,
+    scraped.pricingExcerpt ?? "",
+    scraped.featuresExcerpt ?? "",
+  ].join(" ");
 
   const brandName = titleCaseBrand(scraped.host);
   const cleanTitle = scraped.title
@@ -243,9 +300,12 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
     scraped.headings[0]?.slice(0, 120) ||
     `${productName} (${scraped.host}) software solution.`;
 
-  const combinedText = `${scraped.title} ${scraped.description} ${scraped.headings.join(" ")} ${scraped.bodyExcerpt}`;
-  const isTechnical = inferTechnicalProduct(combinedText);
+  const isTechnical = inferTechnicalProduct(combinedSource);
   const topicPhrase = extractTopicPhrase(scraped, productName);
+  const differentiators = scraped.headings
+    .map((h) => h.trim().slice(0, 55))
+    .filter((h) => h.length >= 6 && h.toLowerCase() !== productName.toLowerCase())
+    .slice(0, 3);
 
   return {
     url: scraped.url,
@@ -255,6 +315,15 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
     category: topicPhrase,
     isTechnical,
     scanMode: "url",
+    targetIcp: isTechnical
+      ? `Software engineers and technical teams adopting ${topicPhrase}`
+      : `Teams and founders evaluating ${topicPhrase}`,
+    pricingSignal: extractPricingSignal(
+      `${scraped.pricingExcerpt ?? ""} ${scraped.bodyExcerpt}`
+    ),
+    differentiators:
+      differentiators.length > 0 ? differentiators : [oneLiner.slice(0, 55)],
+    pagesAnalyzed: scraped.pagesAnalyzed,
     competitors: [`${productName} alternatives`],
     painKeywords: [topicPhrase, `${productName} alternative`],
     queries: {
@@ -302,6 +371,13 @@ export function buildCompetitorProfile(
     category: `${cleanCompetitor} Alternatives`,
     isTechnical,
     scanMode: "competitor",
+    targetIcp: `Buyers actively comparing or migrating off ${cleanCompetitor}`,
+    pricingSignal: null,
+    differentiators: [
+      `Direct ${cleanCompetitor} replacement workflows`,
+      "Lower seat or usage overhead",
+    ],
+    pagesAnalyzed: [],
     competitors: [cleanCompetitor],
     painKeywords: [
       `${cleanCompetitor} alternative`,
@@ -365,6 +441,7 @@ export async function extractProductProfile(
         url: scraped.url,
         host: scraped.host,
         ...known,
+        pagesAnalyzed: scraped.pagesAnalyzed,
       },
       llm: "heuristic",
     };
@@ -374,10 +451,13 @@ export async function extractProductProfile(
 
   const systemPrompt = [
     "You extract concise B2B/SaaS product profiles and high-intent buyer search queries across 8 communities.",
-    "Return valid JSON only with keys: productName, oneLiner, category, isTechnical, competitors, painKeywords, queries.",
+    "Return valid JSON only with keys: productName, oneLiner, category, isTechnical, targetIcp, pricingSignal, differentiators, competitors, painKeywords, queries.",
     "Rules:",
     "- oneLiner must be <= 120 chars, factual, zero emojis.",
     "- isTechnical: boolean (true for developer tools, APIs, infra, open-source, engineering SaaS; false otherwise).",
+    "- targetIcp: concise 1-line ideal buyer profile (<= 90 chars).",
+    "- pricingSignal: concise pricing summary e.g. 'Free tier + $15/mo' or null if unknown (<= 50 chars).",
+    "- differentiators: 2 to 3 concrete strengths (<= 55 chars each).",
     "- competitors: 2 to 3 direct named competitors.",
     "- painKeywords: 2 to 3 short problem phrases.",
     "- ALL queries must omit any site: operator.",
@@ -398,6 +478,9 @@ export async function extractProductProfile(
     description: scraped.description,
     headings: scraped.headings,
     bodyExcerpt: scraped.bodyExcerpt.slice(0, 1400),
+    pricingExcerpt: scraped.pricingExcerpt?.slice(0, 800) ?? null,
+    featuresExcerpt: scraped.featuresExcerpt?.slice(0, 800) ?? null,
+    pagesAnalyzed: scraped.pagesAnalyzed,
   });
 
   const llmResult = await callStructuredJson<LlmProfilePayload>(
@@ -441,6 +524,20 @@ export async function extractProductProfile(
         : fallback.category,
     isTechnical,
     scanMode: "url",
+    targetIcp:
+      typeof raw.targetIcp === "string" && raw.targetIcp.trim()
+        ? raw.targetIcp.trim().slice(0, 90)
+        : fallback.targetIcp,
+    pricingSignal:
+      typeof raw.pricingSignal === "string" && raw.pricingSignal.trim()
+        ? raw.pricingSignal.trim().slice(0, 50)
+        : fallback.pricingSignal,
+    differentiators: sanitizeStringArray(
+      raw.differentiators,
+      fallback.differentiators ?? [],
+      3
+    ).map((item) => item.slice(0, 55)),
+    pagesAnalyzed: scraped.pagesAnalyzed,
     competitors: sanitizeStringArray(raw.competitors, fallback.competitors, 3),
     painKeywords: sanitizeStringArray(raw.painKeywords, fallback.painKeywords, 3),
     queries: {

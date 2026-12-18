@@ -6,12 +6,12 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  GlobeIcon,
   HackerNewsIcon,
   LinkedInIcon,
   RedditIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
+import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import {
   InlinePlatformSquircle,
   type SquircleItem,
@@ -300,7 +300,10 @@ export function HeroSection({
           className="fl-rise-in mx-auto mt-6 max-w-[640px]"
         >
           <div className="relative flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#141418] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_18px_45px_-16px_rgba(0,0,0,0.85)] transition-all focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/[0.10] sm:gap-2 sm:p-2">
-            <GlobeIcon className="ml-2.5 h-4 w-4 shrink-0 text-zinc-400 sm:ml-3" />
+            <SiteFavicon
+              urlOrDomain={urlInput}
+              className="ml-2.5 h-4 w-4 sm:ml-3"
+            />
 
             <div className="relative flex min-w-0 flex-1 items-center">
               <label htmlFor="product-url-input" className="sr-only">

@@ -235,6 +235,7 @@ export function DashboardShell({
       const sessionId = params.get("session_id");
       const scanIdParam = params.get("scanId") ?? initialScanId;
       const canceled = params.get("checkout_canceled") === "true";
+      const wantsUpgrade = params.get("upgrade") === "1";
 
       if (upgraded && sessionId) {
         try {
@@ -265,19 +266,30 @@ export function DashboardShell({
       }
 
       const me = await refreshMe();
+      const effectiveIsPro = me?.isPro ?? initialIsPro;
+      if (wantsUpgrade && !effectiveIsPro && active) {
+        setActiveView("billing");
+        setBannerNotice("Signed in — ready to unlock Pro below.");
+      }
+
       if (scanIdParam && active) {
         await loadScanById(scanIdParam);
       }
       if (active) {
         await fetchRecentScans();
-        if (me?.isPro || initialIsPro) {
+        if (effectiveIsPro) {
           await fetchPipeline();
         }
       }
 
-      if (upgraded || canceled || sessionId) {
-        const nextQuery = params.get("view")
-          ? `?view=${encodeURIComponent(params.get("view") as string)}`
+      if (upgraded || canceled || sessionId || wantsUpgrade) {
+        const cleanParams = new URLSearchParams();
+        const viewParam = params.get("view");
+        if (viewParam) {
+          cleanParams.set("view", viewParam);
+        }
+        const nextQuery = cleanParams.toString()
+          ? `?${cleanParams.toString()}`
           : "";
         window.history.replaceState({}, "", `/dashboard${nextQuery}`);
       }

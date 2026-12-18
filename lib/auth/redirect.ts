@@ -18,9 +18,12 @@ export function sanitizeNextPath(
   return trimmed;
 }
 
+export const sanitizeRedirectPath = sanitizeNextPath;
+
 export function buildAuthRedirectTarget(
   rawNext: string | null | undefined,
-  rawScanId: string | null | undefined
+  rawScanId: string | null | undefined,
+  rawIntent?: "upgrade" | null
 ): { nextPath: string; scanId: string | null } {
   const safeNext = sanitizeNextPath(rawNext, "/dashboard");
   const scanId =
@@ -28,10 +31,21 @@ export function buildAuthRedirectTarget(
       ? rawScanId.trim().slice(0, 128)
       : null;
 
-  const nextPath =
-    scanId && safeNext === "/dashboard"
-      ? `/dashboard?scanId=${encodeURIComponent(scanId)}`
-      : safeNext;
+  if (safeNext !== "/dashboard") {
+    return { nextPath: safeNext, scanId };
+  }
 
-  return { nextPath, scanId };
+  const params = new URLSearchParams();
+  if (scanId) {
+    params.set("scanId", scanId);
+  }
+  if (rawIntent === "upgrade") {
+    params.set("upgrade", "1");
+  }
+
+  const query = params.toString();
+  return {
+    nextPath: query ? `/dashboard?${query}` : "/dashboard",
+    scanId,
+  };
 }

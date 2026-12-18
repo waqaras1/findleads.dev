@@ -652,6 +652,35 @@ export function DiscordIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function GoogleGIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.4Z"
+        fill="#4285F4"
+      />
+      <path
+        d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6A10 10 0 0 0 12 22Z"
+        fill="#34A853"
+      />
+      <path
+        d="M6.2 13.8A6 6 0 0 1 5.9 12c0-.6.1-1.2.3-1.8V7.6H2.9A10 10 0 0 0 2 12c0 1.6.4 3.1.9 4.4l3.3-2.6Z"
+        fill="#FBBC05"
+      />
+      <path
+        d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.9 9.9 0 0 0 12 2a10 10 0 0 0-9.1 5.6l3.3 2.6C7 7.7 9.3 5.9 12 5.9Z"
+        fill="#EA4335"
+      />
+    </svg>
+  );
+}
+
 export function ShareIcon({ className, ...props }: IconProps) {
   return (
     <svg

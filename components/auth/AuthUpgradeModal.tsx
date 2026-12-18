@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AuthCredentialsForm } from "@/components/auth/AuthCredentialsForm";
 import { trackEvent } from "@/lib/analytics/posthog";
+import { buildAuthRedirectTarget } from "@/lib/auth/redirect";
 import {
   CheckIcon,
   FindLeadsMark,
@@ -67,6 +68,11 @@ export function AuthUpgradeModal({
   if (!open) return null;
 
   const showCheckoutStep = Boolean(user) && mode === "upgrade";
+  const oauthRedirectPath = buildAuthRedirectTarget(
+    "/dashboard",
+    activeScanId,
+    mode === "upgrade" ? "upgrade" : null
+  ).nextPath;
 
   const handleCheckout = async () => {
     setCheckoutError(null);
@@ -160,6 +166,7 @@ export function AuthUpgradeModal({
 
               <AuthCredentialsForm
                 initialMode={mode === "upgrade" ? "signup" : "signin"}
+                oauthRedirectPath={oauthRedirectPath}
                 onSuccess={async () => {
                   await onAuthSuccess(mode);
                   if (mode === "auth") {

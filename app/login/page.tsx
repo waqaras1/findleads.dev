@@ -8,7 +8,12 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; mode?: string; scanId?: string }>;
+  searchParams: Promise<{
+    next?: string;
+    mode?: string;
+    scanId?: string;
+    error?: string;
+  }>;
 }) {
   const params = await searchParams;
   const { nextPath, scanId } = buildAuthRedirectTarget(
@@ -22,12 +27,17 @@ export default async function LoginPage({
   }
 
   const initialMode = params.mode === "signup" ? "signup" : "signin";
+  const initialError =
+    typeof params.error === "string" && params.error.trim()
+      ? params.error.trim().slice(0, 220)
+      : null;
 
   return (
     <LoginView
       nextPath={nextPath}
       initialMode={initialMode}
       scanId={scanId}
+      initialError={initialError}
     />
   );
 }

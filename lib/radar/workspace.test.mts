@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildAuthRedirectTarget, sanitizeRedirectPath } from "../auth/redirect.ts";
 import { buildPipelineCsv, escapeCsvCell } from "./csv.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { parseRelativeAgeMinutes, sortPublicLeads } from "./sort.ts";
@@ -116,6 +117,19 @@ test("buildCompetitorProfile applies customCompetitors override into competitors
   assert.deepEqual(profile.competitors, ["Jira", "Linear"]);
   assert.ok(profile.queries.reddit[0].includes("Linear alternative"));
   assert.equal(profile.queries.hn[1], "Linear alternative");
+});
+
+test("buildAuthRedirectTarget preserves scanId and upgrade intent while blocking unsafe redirects", () => {
+  assert.deepEqual(buildAuthRedirectTarget("/dashboard", "scan-123", "upgrade"), {
+    nextPath: "/dashboard?scanId=scan-123&upgrade=1",
+    scanId: "scan-123",
+  });
+  assert.deepEqual(buildAuthRedirectTarget("//evil.com/steal", "scan-123", "upgrade"), {
+    nextPath: "/dashboard?scanId=scan-123&upgrade=1",
+    scanId: "scan-123",
+  });
+  assert.equal(sanitizeRedirectPath("https://evil.com", "/dashboard"), "/dashboard");
+  assert.equal(sanitizeRedirectPath("//evil.com", "/dashboard"), "/dashboard");
 });
 
 test("parseRelativeAgeMinutes orders relative timestamps accurately", () => {

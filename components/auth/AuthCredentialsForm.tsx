@@ -2,13 +2,20 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { GoogleGIcon } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import { sanitizeRedirectPath } from "@/lib/auth/redirect";
+import {
+  createBrowserSupabaseClient,
+  isSupabaseBrowserConfigured,
+} from "@/lib/supabase/client";
 
 interface AuthCredentialsFormProps {
   initialMode?: "signin" | "signup";
   mode?: "signin" | "signup";
   onModeChange?: (mode: "signin" | "signup") => void;
+  oauthRedirectPath?: string;
+  initialError?: string | null;
   onSuccess: () => void | Promise<void>;
 }
 
@@ -16,6 +23,8 @@ export function AuthCredentialsForm({
   initialMode = "signin",
   mode: controlledMode,
   onModeChange,
+  oauthRedirectPath = "/dashboard",
+  initialError = null,
   onSuccess,
 }: AuthCredentialsFormProps) {
   const [internalMode, setInternalMode] = useState<"signin" | "signup">(
@@ -27,7 +36,8 @@ export function AuthCredentialsForm({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   const switchMode = (next: "signin" | "signup") => {
@@ -35,6 +45,53 @@ export function AuthCredentialsForm({
     onModeChange?.(next);
     setErrorMessage(null);
     setInfoMessage(null);
+  };
+
+  const handleGoogleAuth = async () => {
+    setErrorMessage(null);
+    setInfoMessage(null);
+
+    if (!isSupabaseBrowserConfigured()) {
+      setErrorMessage(
+        "Supabase authentication is not configured yet. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+      );
+      return;
+    }
+
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) {
+      setErrorMessage(
+        "Supabase authentication is not configured yet. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+      );
+      return;
+    }
+
+    setOauthLoading(true);
+    try {
+      const safeOAuthNext = sanitizeRedirectPath(
+        oauthRedirectPath,
+        "/dashboard"
+      );
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeOAuthNext)}`,
+        },
+      });
+
+      if (error) {
+        setErrorMessage(
+          error.message ||
+            "Google sign-in is not enabled yet. Please continue with email."
+        );
+        setOauthLoading(false);
+      }
+    } catch {
+      setErrorMessage(
+        "Google sign-in is not enabled yet. Please continue with email."
+      );
+      setOauthLoading(false);
+    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -111,8 +168,10 @@ export function AuthCredentialsForm({
     }
   };
 
+  const isBusy = submitting || oauthLoading;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div
         role="tablist"
         aria-label="Authentication mode"
@@ -146,6 +205,26 @@ export function AuthCredentialsForm({
         </button>
       </div>
 
+      <button
+        type="button"
+        disabled={isBusy}
+        onClick={() => void handleGoogleAuth()}
+        className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-white/[0.13] bg-[#141418] text-[13.5px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all duration-200 hover:border-white/[0.24] hover:bg-[#1B1B21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <GoogleGIcon className="h-4 w-4 shrink-0" />
+        <span>
+          {oauthLoading ? "Redirecting to Google..." : "Continue with Google"}
+        </span>
+      </button>
+
+      <div className="my-4 flex items-center gap-3">
+        <span className="h-px flex-1 bg-white/[0.08]" aria-hidden="true" />
+        <span className="text-[11px] uppercase tracking-[0.12em] text-zinc-500">
+          or continue with email
+        </span>
+        <span className="h-px flex-1 bg-white/[0.08]" aria-hidden="true" />
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-3.5">
         <div className="space-y-1.5">
           <label
@@ -159,10 +238,11 @@ export function AuthCredentialsForm({
             type="email"
             autoComplete="email"
             required
+            disabled={isBusy}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="founder@company.com"
-            className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+            className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 disabled:opacity-60"
           />
         </div>
 
@@ -181,10 +261,11 @@ export function AuthCredentialsForm({
                 mode === "signup" ? "new-password" : "current-password"
               }
               required
+              disabled={isBusy}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="At least 6 characters"
-              className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] py-2.5 pr-14 pl-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+              className="w-full rounded-xl border border-white/[0.10] bg-[#09090B] py-2.5 pr-14 pl-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 disabled:opacity-60"
             />
             <button
               type="button"
@@ -211,7 +292,7 @@ export function AuthCredentialsForm({
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={isBusy}
           className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <span>

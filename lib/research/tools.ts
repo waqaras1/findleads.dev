@@ -12,11 +12,11 @@ import type {
 } from "./types.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
 
-const LINKEDIN_TIMEOUT_MS = 7_000;
-const EXA_TIMEOUT_MS = 5_500;
-const X_TIMEOUT_MS = 5_000;
+const LINKEDIN_TIMEOUT_MS = 5_500;
+const EXA_TIMEOUT_MS = 5_000;
+const X_TIMEOUT_MS = 4_500;
 const GITHUB_TIMEOUT_MS = 4_500;
-const SERPER_TIMEOUT_MS = 5_000;
+const SERPER_TIMEOUT_MS = 4_500;
 
 const SOCIAL_OR_COMMUNITY_HOSTS = new Set([
   "linkedin.com",

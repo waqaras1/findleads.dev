@@ -584,7 +584,7 @@ export async function runEmailDiscoveryWaterfall(params: {
   const checkMxFn = params.resolveMxFn ?? checkDomainMx;
   const [fetchedPages, hasMx] = await Promise.all([
     Promise.all(
-      pageUrls.slice(0, 8).map(async (url) => ({
+      pageUrls.slice(0, 3).map(async (url) => ({
         url,
         html: await fetchWebsiteHtml(url),
       }))
@@ -647,6 +647,8 @@ export async function runEmailDiscoveryWaterfall(params: {
     return fallbackStatus;
   };
 
+  const verifyDeadlineAt = Date.now() + 6_500;
+
   if (hasVerifier) {
     // Optionally verify 1 publicly scraped personal email so bounced addresses get filtered out
     const personalScraped = ranked
@@ -654,6 +656,7 @@ export async function runEmailDiscoveryWaterfall(params: {
       .slice(0, 1);
 
     for (const candidate of personalScraped) {
+      if (Date.now() >= verifyDeadlineAt) break;
       candidate.status = await verifySingleCandidate(candidate.email, "public");
     }
 
@@ -667,6 +670,7 @@ export async function runEmailDiscoveryWaterfall(params: {
         .slice(0, 3);
 
       for (const candidate of patternCandidates) {
+        if (Date.now() >= verifyDeadlineAt) break;
         const nextStatus = await verifySingleCandidate(
           candidate.email,
           "pattern"
@@ -686,7 +690,13 @@ export async function runEmailDiscoveryWaterfall(params: {
     (e) =>
       (e.status === "verified" || e.status === "public") && !e.isGeneric
   );
-  if (!hasPersonalHit && cleanDomain && hasMx && nameParts) {
+  if (
+    !hasPersonalHit &&
+    cleanDomain &&
+    hasMx &&
+    nameParts &&
+    Date.now() < verifyDeadlineAt - 1_000
+  ) {
     const icypeasFn = params.icypeasFn ?? findEmailWithIcypeas;
     const found = await icypeasFn(
       nameParts.firstName,

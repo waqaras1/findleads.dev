@@ -5,9 +5,11 @@ import {
   sanitizeSynthesizedDossier,
 } from "./agent.ts";
 import {
+  buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
+  sanitizeLeadHeadline,
 } from "./utils.ts";
 import {
   buildPriorityOwnerPatterns,
@@ -443,4 +445,67 @@ test("buildStructuredOutreachDraft extracts Subject, body, counts and looksLikeN
   assert.equal(looksLikeNewResearchTarget("@levelsio"), true);
   assert.equal(looksLikeNewResearchTarget("Guillermo Rauch at Vercel"), true);
   assert.equal(looksLikeNewResearchTarget("Make the last email shorter"), false);
+});
+
+test("sanitizeLeadHeadline rejects prompt URLs and extracts clean role from siteTitle", () => {
+  const rejected = sanitizeLeadHeadline(
+    "tell me about https://www.linkedin.com/in/jordanmazer/",
+    "tell me about https://www.linkedin.com/in/jordanmazer/",
+    "Jordan Mazer: Graphic Designer | Web Designer | Branding Designer",
+    "Jordan Mazer"
+  );
+  assert.equal(
+    rejected,
+    "Graphic Designer | Web Designer | Branding Designer"
+  );
+
+  assert.equal(
+    sanitizeLeadHeadline(
+      "Research https://x.com/levelsio",
+      "Research https://x.com/levelsio",
+      null,
+      "Pieter Levels"
+    ),
+    null
+  );
+
+  assert.equal(
+    sanitizeLeadHeadline(
+      "Founder & CEO at Cal.com",
+      "Peer Richelsen at cal.com",
+      "Cal.com | Open Scheduling Infrastructure",
+      "Peer Richelsen"
+    ),
+    "Founder & CEO at Cal.com"
+  );
+});
+
+test("buildDeterministicBriefMarkdown produces structured Markdown Key Findings with bullets", () => {
+  const brief = buildDeterministicBriefMarkdown({
+    fullName: "Jordan Mazer",
+    headline: "Graphic Designer | Web Designer | Branding Designer",
+    companyName: null,
+    companyDomain: "jordanmazer.com",
+    bestEmail: {
+      email: "jordanmgraphics@gmail.com",
+      status: "public",
+      source: "Website footer",
+      sourceUrl: "https://jordanmazer.com",
+      isGeneric: false,
+    },
+    emailCount: 1,
+    socials: {
+      linkedin: "https://www.linkedin.com/in/jordanmazer",
+      instagram: "https://www.instagram.com/jordanmazer",
+      website: "https://jordanmazer.com",
+    },
+    websiteSnapshot:
+      "Title: Jordan Mazer: Graphic Designer | Web Designer | Branding Designer\nDescription: Independent designer helping startups sharpen brand identity and web presence.",
+  });
+
+  assert.match(brief, /\*\*Jordan Mazer\*\*/);
+  assert.match(brief, /\*\*Key Findings\*\*/);
+  assert.match(brief, /- \*\*Primary contact:\*\* `jordanmgraphics@gmail\.com` \(public\)/);
+  assert.match(brief, /- \*\*Active presence:\*\*/);
+  assert.match(brief, /- \*\*Positioning angle:\*\*/);
 });

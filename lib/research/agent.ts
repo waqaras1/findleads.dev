@@ -28,7 +28,12 @@ import type {
   ResearchSourceCitation,
   ResearchTraceStep,
 } from "./types.ts";
-import { buildStructuredOutreachDraft } from "./utils.ts";
+import {
+  buildDeterministicBriefMarkdown,
+  buildStructuredOutreachDraft,
+  extractTitleFromSiteSnapshot,
+  sanitizeLeadHeadline,
+} from "./utils.ts";
 import {
   extractCanonicalSocialProfiles,
   extractJsonLdPeople,
@@ -37,7 +42,16 @@ import {
   selectHighSignalInternalPages,
 } from "./web-enrichment.ts";
 
-const RESEARCH_DEADLINE_MS = 20_000;
+const RESEARCH_DEADLINE_MS = 18_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
+}
 
 const BANNED_HOOK_RE =
   /\b(?:synerg(?:y|ies)|low-friction diagnostic question|practical peer observation|explore potential|initiatives in (?:the )?[a-z ]+)\b/i;
@@ -424,13 +438,20 @@ export async function runLeadResearchWaterfall(params: {
     discoveryTasks.serper = searchPersonSerperXRay(serperQuery1);
   }
 
-  const [liRes, xRes, ghRes, exaRes, serper1Res] = await Promise.all([
-    discoveryTasks.li ?? Promise.resolve(null),
-    discoveryTasks.x ?? Promise.resolve(null),
-    discoveryTasks.gh ?? Promise.resolve(null),
-    discoveryTasks.exa ?? Promise.resolve(null),
-    discoveryTasks.serper ?? Promise.resolve(null),
-  ]);
+  const [liSettled, xSettled, ghSettled, exaSettled, serper1Settled] =
+    await Promise.allSettled([
+      withTimeout(discoveryTasks.li ?? Promise.resolve(null), 5_500, null),
+      withTimeout(discoveryTasks.x ?? Promise.resolve(null), 5_500, null),
+      withTimeout(discoveryTasks.gh ?? Promise.resolve(null), 5_500, null),
+      withTimeout(discoveryTasks.exa ?? Promise.resolve(null), 5_500, null),
+      withTimeout(discoveryTasks.serper ?? Promise.resolve(null), 5_500, null),
+    ]);
+  const liRes = liSettled.status === "fulfilled" ? liSettled.value : null;
+  const xRes = xSettled.status === "fulfilled" ? xSettled.value : null;
+  const ghRes = ghSettled.status === "fulfilled" ? ghSettled.value : null;
+  const exaRes = exaSettled.status === "fulfilled" ? exaSettled.value : null;
+  const serper1Res =
+    serper1Settled.status === "fulfilled" ? serper1Settled.value : null;
 
   if (liRes) {
     fullName = fullName || liRes.fullName;
@@ -611,15 +632,26 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  const profileCountFound = Object.values(socials).filter(Boolean).length;
+  const profileNames: string[] = [];
+  if (socials.linkedin) profileNames.push("LinkedIn");
+  if (socials.x) profileNames.push("X");
+  if (socials.github) profileNames.push("GitHub");
+  if (socials.instagram) profileNames.push("Instagram");
+  if (socials.facebook) profileNames.push("Facebook");
+  if (socials.website) profileNames.push("Website");
+
+  const profileDetail =
+    profileNames.length > 0
+      ? fullName
+        ? `Matched ${fullName} · ${profileNames.slice(0, 3).join(" & ")}`
+        : `Matched ${profileNames.slice(0, 3).join(", ")}`
+      : "Completed public profile pass";
+
   emitStep({
     id: "profiles",
     label: "Checking public profiles",
     status: "done",
-    detail:
-      profileCountFound > 0
-        ? `Matched ${profileCountFound} public ${profileCountFound === 1 ? "profile" : "profiles"}`
-        : "Completed public profile pass",
+    detail: profileDetail,
   });
 
   // ── Step 2: Crawl company domain, portfolio & RDAP ───────────────────────
@@ -639,14 +671,18 @@ export async function runLeadResearchWaterfall(params: {
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 5_500
   ) {
     const [homepageRes, rdapRes] = await Promise.all([
-      safeFetchPublicUrl(primarySiteUrl, {
-        timeoutMs: 4_500,
-        headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
-          Accept: "text/html",
-        },
-      }).catch(() => null),
-      lookupDomainRdap(primarySiteUrl),
+      withTimeout(
+        safeFetchPublicUrl(primarySiteUrl, {
+          timeoutMs: 4_500,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+            Accept: "text/html",
+          },
+        }).catch(() => null),
+        5_000,
+        null
+      ),
+      withTimeout(lookupDomainRdap(primarySiteUrl), 5_000, null),
     ]);
 
     if (homepageRes && homepageRes.status >= 200 && homepageRes.status < 400) {
@@ -700,11 +736,14 @@ export async function runLeadResearchWaterfall(params: {
       });
     }
 
+    const scannedProfileCount = Object.values(socials).filter(Boolean).length;
     emitStep({
       id: "company",
       label: "Cross-referencing web & socials",
       status: "done",
-      detail: `Scanned ${companyDomain || primarySiteUrl}`,
+      detail: `Scanned ${companyDomain || primarySiteUrl}${
+        scannedProfileCount > 0 ? ` · ${scannedProfileCount} profiles` : ""
+      }`,
     });
   }
 
@@ -751,7 +790,15 @@ export async function runLeadResearchWaterfall(params: {
         };
 
   const emailDetail = waterfallResult.bestEmail
-    ? `${waterfallResult.bestEmail.email} (${waterfallResult.bestEmail.status.replace("_", " ")})`
+    ? `Found ${waterfallResult.bestEmail.email} (${
+        waterfallResult.bestEmail.status === "verified"
+          ? "Verified"
+          : waterfallResult.bestEmail.status === "public"
+            ? "Public"
+            : waterfallResult.bestEmail.status === "catch_all"
+              ? "Catch-All"
+              : "Pattern"
+      })`
     : "No verified work email found";
 
   emitStep({
@@ -768,16 +815,35 @@ export async function runLeadResearchWaterfall(params: {
     status: "running",
   });
 
+  const cleanHeadline = sanitizeLeadHeadline(
+    headline,
+    input.prompt,
+    extractTitleFromSiteSnapshot(websiteSnapshot),
+    fullName
+  );
+
+  const deterministicBrief = buildDeterministicBriefMarkdown({
+    fullName,
+    headline: cleanHeadline,
+    companyName,
+    companyDomain,
+    bestEmail: waterfallResult.bestEmail,
+    emailCount: waterfallResult.emails.length,
+    socials,
+    websiteSnapshot,
+    githubRepos: githubContext?.topRepos,
+  });
+
   const baseDossier: LeadDossier = {
     cacheKey,
     fullName,
-    headline,
+    headline: cleanHeadline,
     companyName,
     companyDomain,
     location,
     bioSummary: buildDeterministicSummary({
       fullName,
-      headline,
+      headline: cleanHeadline,
       companyName,
       companyDomain,
       bestEmail: waterfallResult.bestEmail,
@@ -792,7 +858,7 @@ export async function runLeadResearchWaterfall(params: {
     recentSignals: recentSignals.slice(0, 4),
     outreachHooks: buildGroundedDeterministicHooks({
       fullName,
-      headline,
+      headline: cleanHeadline,
       companyName,
       companyDomain,
       websiteSnapshot,
@@ -804,17 +870,27 @@ export async function runLeadResearchWaterfall(params: {
     updatedAt: new Date().toISOString(),
   };
 
-  let llmSynthesis: { bioSummary?: string; outreachHooks?: string[] } | null =
-    null;
+  let llmSynthesis: {
+    bioSummary?: string;
+    briefMarkdown?: string;
+    outreachHooks?: string[];
+  } | null = null;
 
-  if (Date.now() - startedAt < RESEARCH_DEADLINE_MS - 3_000) {
+  if (Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000) {
     const systemPrompt = [
       "You are an executive B2B lead researcher summarizing verified dossier findings.",
       "CRITICAL RULE: NEVER invent or guess any email address, phone number, job title, or URL that is not in the provided verified JSON.",
-      "bioSummary: Write a crisp 2-3 sentence executive brief explaining who the person is, what they build or lead using concrete details (domain, GitHub repos, or website copy), and the single sharpest outreach channel (<= 340 chars, zero emojis).",
+      "bioSummary: Write a crisp 2-sentence plain-text overview (<= 260 chars, zero emojis, zero markdown).",
+      "briefMarkdown: Write a crisp, scannable Markdown executive brief (strictly <= 140 words, zero emojis, 100% grounded in verified facts) using this exact structure:",
+      "**{Full Name}** is a **{Role/Headline}** operating at **{Domain/Company}**. {1 concrete sentence grounded in their actual site/GitHub/profile.}",
+      "",
+      "**Key Findings**",
+      "- **Primary contact:** `{bestEmail}` ({status}) — {optional alternate emails count or secondary channel}",
+      "- **Active presence:** {resolved platforms & notable repo/positioning detail}",
+      "- **Positioning angle:** {1 crisp factual observation from their site or public work}",
       "outreachHooks: Return 2 to 3 concrete, specific hooks (<= 150 chars each) grounded directly in their actual website/project, GitHub repositories, headline, or thread context.",
       "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
-      'Return valid JSON only: {"bioSummary":"...","outreachHooks":["...","..."]}',
+      'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
     ].join("\n");
 
     const userPrompt = JSON.stringify({
@@ -823,6 +899,7 @@ export async function runLeadResearchWaterfall(params: {
       companyName: baseDossier.companyName,
       companyDomain: baseDossier.companyDomain,
       location: baseDossier.location,
+      emailCount: baseDossier.emails.length,
       bestEmail: baseDossier.bestEmail
         ? {
             email: baseDossier.bestEmail.email,
@@ -840,11 +917,12 @@ export async function runLeadResearchWaterfall(params: {
 
     const llmRes = await callStructuredJson<{
       bioSummary?: string;
+      briefMarkdown?: string;
       outreachHooks?: string[];
     }>(
       systemPrompt,
       userPrompt,
-      Math.min(7_000, Math.max(2_500, RESEARCH_DEADLINE_MS - (Date.now() - startedAt))),
+      Math.min(6_500, Math.max(2_500, RESEARCH_DEADLINE_MS - (Date.now() - startedAt))),
       trace && { ...trace, name: "synthesize_lead_dossier" },
       { tier: "reply" }
     );
@@ -858,18 +936,29 @@ export async function runLeadResearchWaterfall(params: {
     llmSynthesis,
   });
 
+  const rawBrief =
+    typeof llmSynthesis?.briefMarkdown === "string"
+      ? llmSynthesis.briefMarkdown
+          .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "")
+          .trim()
+      : "";
+  const finalBriefMarkdown =
+    rawBrief.length >= 60 && rawBrief.includes("**")
+      ? rawBrief
+      : deterministicBrief;
+
   emitStep({
     id: "synthesize",
     label: "Synthesizing dossier & hooks",
     status: "done",
-    detail: finalDossier.fullName ?? finalDossier.companyDomain ?? "Ready",
+    detail: "Structured brief & outreach angles ready",
   });
 
   return {
     ambiguous: false,
     clarifyingQuestion: null,
     dossier: finalDossier,
-    assistantMessage: finalDossier.bioSummary,
+    assistantMessage: finalBriefMarkdown,
     steps,
   };
 }

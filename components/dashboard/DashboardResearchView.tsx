@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
+import { ResearchMarkdown } from "@/components/dashboard/ResearchMarkdown";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -60,6 +61,7 @@ interface DashboardResearchViewProps {
   onSelectDossier: (record: DossierHistoryRecord) => void;
   onDeleteDossier?: (id: string) => void | Promise<void>;
   onNewResearch: () => void;
+  onStopResearch?: () => void;
   onDraftOutreach: (
     channel: "cold_email" | "linkedin_note" | "x_dm"
   ) => Promise<void>;
@@ -82,11 +84,31 @@ const LAUNCHPAD_EXAMPLES = [
   },
 ];
 
-const PIPELINE_STEPS: Array<{ id: string; label: string }> = [
-  { id: "lookup_social", label: "Checking public profiles" },
-  { id: "cross_ref", label: "Cross-referencing web & socials" },
-  { id: "email_waterfall", label: "Scanning domain & verifying mailbox" },
-  { id: "synthesize", label: "Synthesizing dossier & hooks" },
+const PIPELINE_STEPS: Array<{
+  id: string;
+  label: string;
+  activeSubLabel: string;
+}> = [
+  {
+    id: "profiles",
+    label: "Checking public profiles",
+    activeSubLabel: "Inspecting public profile signals",
+  },
+  {
+    id: "company",
+    label: "Cross-referencing web & socials",
+    activeSubLabel: "Scanning domain metadata & links",
+  },
+  {
+    id: "email",
+    label: "Scanning domain & verifying mailbox",
+    activeSubLabel: "Checking public records & delivery status",
+  },
+  {
+    id: "synthesize",
+    label: "Synthesizing dossier & hooks",
+    activeSubLabel: "Writing executive brief & tailored angles",
+  },
 ];
 
 const DRAFT_REFINEMENT_CHIPS = [
@@ -148,6 +170,33 @@ function normalizeHostUrl(url: string | null | undefined): string {
     .replace(/^https?:\/\/(www\.)?/i, "")
     .replace(/\/+$/, "")
     .toLowerCase();
+}
+
+function extractTargetLabel(rawPrompt: string | null | undefined): string {
+  if (!rawPrompt) return "target";
+  const trimmed = rawPrompt.trim();
+  const liMatch = trimmed.match(/linkedin\.com\/in\/([a-zA-Z0-9\-_%]+)/i);
+  if (liMatch?.[1]) return `linkedin.com/in/${liMatch[1]}`;
+  const xMatch = trimmed.match(/(?:x|twitter)\.com\/([a-zA-Z0-9_]+)/i);
+  if (xMatch?.[1]) return `@${xMatch[1]}`;
+  const ghMatch = trimmed.match(/github\.com\/([a-zA-Z0-9-]+)/i);
+  if (ghMatch?.[1]) return `github.com/${ghMatch[1]}`;
+  const urlMatch = trimmed.match(/https?:\/\/(?:www\.)?([^/\s]+)/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+  return trimmed
+    .replace(
+      /^(?:tell me about|research|find|lookup|look up|who is|enrich)\s+/i,
+      ""
+    )
+    .slice(0, 44);
+}
+
+function extractDomainFromUrl(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return rawUrl;
+  }
 }
 
 function EmailVerificationReadout({
@@ -212,22 +261,33 @@ function ChannelLabel({
 function computeBestOutreachRoute(dossier: LeadDossier): string {
   const email = dossier.bestEmail;
   if (email && (email.status === "verified" || email.status === "public")) {
-    return `Cold email to ${email.email} (${email.status === "verified" ? "verified mailbox" : "publicly listed"}), paired with a short reference to ${dossier.companyName || dossier.companyDomain || "their active work"}.`;
+    return `Cold email to ${email.email} (${
+      email.status === "verified" ? "verified mailbox" : "publicly listed"
+    }), paired with a short reference to ${
+      dossier.companyName || dossier.companyDomain || "their active work"
+    }.`;
   }
   if (dossier.socials.linkedin) {
-    return `LinkedIn connection note first${email ? ` (follow up at ${email.email})` : ""} — keep it under 300 characters and lead with a peer observation.`;
+    return `LinkedIn connection note first${
+      email ? ` (follow up at ${email.email})` : ""
+    } — keep it under 300 characters and lead with a peer observation.`;
   }
   if (dossier.socials.x) {
     return "Short X DM or public thread reply first to earn familiarity before asking for time.";
   }
   if (email) {
-    return `Email ${email.email} (${email.status === "catch_all" ? "catch-all domain — verify carefully" : "likely domain pattern"}) with a concise 3-sentence note.`;
+    return `Email ${email.email} (${
+      email.status === "catch_all"
+        ? "catch-all domain — verify carefully"
+        : "likely domain pattern"
+    }) with a concise 3-sentence note.`;
   }
   if (dossier.socials.github) {
     return "Engage around one of their active repositories or shipped features before pitching.";
   }
   return "Use their primary website contact route with a single specific product observation.";
 }
+
 function getDossierAnchorUrl(dossier: LeadDossier | null): string | null {
   if (!dossier) return null;
   return (
@@ -270,6 +330,7 @@ export function DashboardResearchView({
   onSelectDossier,
   onDeleteDossier,
   onNewResearch,
+  onStopResearch,
   onDraftOutreach,
   onSaveToPipeline,
   onUpgradeCheckout,
@@ -365,8 +426,12 @@ export function DashboardResearchView({
 
   const handleComposerSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (isStreaming) {
+      onStopResearch?.();
+      return;
+    }
     const trimmed = composerInput.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed) return;
     const startsNew = looksLikeNewResearchTarget(trimmed);
     setComposerInput("");
     onSubmitPrompt(trimmed, startsNew ? { forceRefresh: false } : undefined);
@@ -500,9 +565,14 @@ export function DashboardResearchView({
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     if (activeDossier) {
-      return [activeDossier.fullName, activeDossier.companyDomain || activeDossier.companyName]
-        .filter(Boolean)
-        .join(" at ") || activeDossier.cacheKey;
+      return (
+        [
+          activeDossier.fullName,
+          activeDossier.companyDomain || activeDossier.companyName,
+        ]
+          .filter(Boolean)
+          .join(" at ") || activeDossier.cacheKey
+      );
     }
     return "";
   }, [activeDossier, activeDossierId, dossiers, messages]);
@@ -513,6 +583,12 @@ export function DashboardResearchView({
   // MODE A: CENTERED RESEARCH LAUNCHPAD
   // =========================================================================
   if (isModeA) {
+    const singleRecent = dossiers.length === 1;
+    const dossierGridClass =
+      dossiers.length === 2
+        ? "grid grid-cols-1 gap-3 sm:grid-cols-2"
+        : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+
     return (
       <div className="relative min-h-[calc(100vh-56px)] overflow-hidden px-4 py-8 sm:px-8 sm:py-12">
         <DashboardRadarArt />
@@ -612,7 +688,7 @@ export function DashboardResearchView({
             ))}
           </div>
 
-          {/* Bottom Grid: Recent Dossiers or 3-Column Capability Strip */}
+          {/* Bottom Grid: Recent Dossiers (Symmetrical!) or 3-Column Capability Strip */}
           {dossiers.length > 0 ? (
             <div className="mt-10 w-full text-left">
               <div className="mb-3 flex items-center justify-between px-1">
@@ -623,8 +699,10 @@ export function DashboardResearchView({
                   {dossiers.length} saved
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {dossiers.slice(0, 9).map((record) => {
+
+              {singleRecent ? (
+                (() => {
+                  const record = dossiers[0];
                   const name = getDossierDisplayName(record.dossier);
                   const bestStatus =
                     record.dossier.bestEmail?.status ?? "none";
@@ -638,58 +716,63 @@ export function DashboardResearchView({
                           : "bg-zinc-600";
 
                   return (
-                    <div
-                      key={record.id}
-                      className="group relative flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
-                    >
+                    <div className="group relative flex w-full max-w-[780px] items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0E0E11] px-4 py-3.5 transition-colors hover:border-white/[0.16] hover:bg-[#111114]">
                       <button
                         type="button"
                         onClick={() => onSelectDossier(record)}
-                        className="block w-full cursor-pointer text-left focus:outline-none"
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left focus:outline-none"
                       >
-                        <div className="flex items-start gap-2.5 pr-6">
-                          {record.dossier.companyDomain ? (
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#141418]">
-                              <SiteFavicon
-                                urlOrDomain={record.dossier.companyDomain}
-                                className="h-4 w-4"
-                              />
-                            </div>
-                          ) : (
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#141418] font-mono text-[11px] font-semibold text-zinc-300">
-                              {getInitials(name)}
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13.5px] font-semibold text-zinc-100 group-hover:text-white">
+                        {record.dossier.companyDomain ? (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#141418]">
+                            <SiteFavicon
+                              urlOrDomain={record.dossier.companyDomain}
+                              className="h-5 w-5"
+                            />
+                          </div>
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#141418] font-mono text-[12px] font-semibold text-zinc-200">
+                            {getInitials(name)}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate text-[14px] font-semibold text-zinc-100 group-hover:text-white">
                               {name}
                             </p>
-                            <p className="truncate text-[11.5px] text-zinc-400">
-                              {[
-                                record.dossier.headline,
-                                record.dossier.companyName,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") ||
-                                record.dossier.companyDomain ||
-                                record.inputQuery}
-                            </p>
+                            {record.dossier.companyDomain && (
+                              <span className="font-mono text-[11px] text-zinc-500">
+                                {record.dossier.companyDomain}
+                              </span>
+                            )}
                           </div>
+                          <p className="truncate text-[12px] text-zinc-400">
+                            {[
+                              record.dossier.headline,
+                              record.dossier.companyName,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") ||
+                              record.dossier.companyDomain ||
+                              record.inputQuery}
+                          </p>
                         </div>
-
-                        <div className="mt-3.5 flex items-center justify-between border-t border-white/[0.06] pt-2.5">
-                          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+                        <div className="hidden shrink-0 items-center gap-4 sm:flex">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] text-zinc-300">
                             <span
                               aria-hidden="true"
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                              className={`h-1.5 w-1.5 rounded-full ${dotClass}`}
                             />
-                            <span className="truncate">
+                            <span>
                               {record.dossier.bestEmail?.email ??
-                                "Social routes ready"}
+                                "Social routes"}
                             </span>
                           </span>
-                          <span className="ml-2 shrink-0 font-mono text-[10.5px] text-zinc-500">
+                          <span className="font-mono text-[11px] text-zinc-500">
                             {formatRelativeDate(record.updatedAt)}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-300 group-hover:text-[#10B981]">
+                            <span>Open</span>
+                            <ArrowRightIcon className="h-3.5 w-3.5" />
                           </span>
                         </div>
                       </button>
@@ -703,15 +786,105 @@ export function DashboardResearchView({
                           }}
                           title="Delete dossier"
                           aria-label={`Delete dossier ${name}`}
-                          className="absolute right-3 top-3 cursor-pointer rounded-md p-1 text-zinc-600 opacity-0 transition-all hover:bg-white/[0.06] hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
+                          className="shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-600 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
                         >
                           <TrashIcon className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
                   );
-                })}
-              </div>
+                })()
+              ) : (
+                <div className={dossierGridClass}>
+                  {dossiers.slice(0, 9).map((record) => {
+                    const name = getDossierDisplayName(record.dossier);
+                    const bestStatus =
+                      record.dossier.bestEmail?.status ?? "none";
+                    const dotClass =
+                      bestStatus === "verified"
+                        ? "bg-[#10B981]"
+                        : bestStatus === "public"
+                          ? "bg-white"
+                          : bestStatus === "catch_all"
+                            ? "bg-amber-400"
+                            : "bg-zinc-600";
+
+                    return (
+                      <div
+                        key={record.id}
+                        className="group relative flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectDossier(record)}
+                          className="block w-full cursor-pointer text-left focus:outline-none"
+                        >
+                          <div className="flex items-start gap-2.5 pr-6">
+                            {record.dossier.companyDomain ? (
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#141418]">
+                                <SiteFavicon
+                                  urlOrDomain={record.dossier.companyDomain}
+                                  className="h-4 w-4"
+                                />
+                              </div>
+                            ) : (
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#141418] font-mono text-[11px] font-semibold text-zinc-300">
+                                {getInitials(name)}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[13.5px] font-semibold text-zinc-100 group-hover:text-white">
+                                {name}
+                              </p>
+                              <p className="truncate text-[11.5px] text-zinc-400">
+                                {[
+                                  record.dossier.headline,
+                                  record.dossier.companyName,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") ||
+                                  record.dossier.companyDomain ||
+                                  record.inputQuery}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3.5 flex items-center justify-between border-t border-white/[0.06] pt-2.5">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                              />
+                              <span className="truncate">
+                                {record.dossier.bestEmail?.email ??
+                                  "Social routes ready"}
+                              </span>
+                            </span>
+                            <span className="ml-2 shrink-0 font-mono text-[10.5px] text-zinc-500">
+                              {formatRelativeDate(record.updatedAt)}
+                            </span>
+                          </div>
+                        </button>
+
+                        {onDeleteDossier && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onDeleteDossier(record.id);
+                            }}
+                            title="Delete dossier"
+                            aria-label={`Delete dossier ${name}`}
+                            className="absolute right-3 top-3 cursor-pointer rounded-md p-1 text-zinc-600 opacity-0 transition-all hover:bg-white/[0.06] hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
             <div className="mt-10 grid w-full grid-cols-1 divide-y divide-white/[0.07] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0E0E11]/90 text-left sm:grid-cols-3 sm:divide-x sm:divide-y-0">
@@ -767,12 +940,215 @@ export function DashboardResearchView({
             status: "done",
           }))
         : [];
-  const completedStepsCount = displaySteps.filter(
-    (step) => step.status === "done"
-  ).length;
+
+  const doneCount = activeSteps.filter((s) => s.status === "done").length;
+  const laserPercent = isStreaming
+    ? doneCount === 0
+      ? 24
+      : doneCount === 1
+        ? 52
+        : doneCount === 2
+          ? 78
+          : 94
+    : 100;
+
   const activeTargetLabel = activeDossier
     ? getDossierDisplayName(activeDossier)
-    : "Live Research";
+    : extractTargetLabel(
+        messages.find((m) => m.role === "user")?.content ?? ""
+      );
+
+  const firstUserMsgIdx = messages.findIndex((m) => m.role === "user");
+  const lastUserMsgIdx = messages
+    .map((m) => m.role)
+    .lastIndexOf("user");
+  const firstAssistantMsgIdx = messages.findIndex(
+    (m) => m.role === "assistant"
+  );
+
+  const sourceCount = activeDossier?.sources?.length ?? 0;
+
+  const renderLiveTelemetryCard = () => {
+    const investigatingLabel = extractTargetLabel(
+      messages[lastUserMsgIdx >= 0 ? lastUserMsgIdx : 0]?.content ?? ""
+    );
+
+    return (
+      <div className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.10] bg-[#0B0B0E]">
+        {/* Top strip with SINGLE live timer */}
+        <div className="flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="relative flex h-2 w-2 shrink-0 items-center justify-center"
+            >
+              <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981]/60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
+            </span>
+            <span className="truncate text-[12.5px] font-medium text-zinc-100">
+              Investigating {investigatingLabel}...
+            </span>
+          </div>
+          <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-zinc-400">
+            {elapsedSeconds.toFixed(1)}s
+          </span>
+        </div>
+
+        {/* 3px Laser Progress Track */}
+        <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
+          <div
+            className="relative h-full overflow-hidden bg-[#10B981] transition-[width] duration-500 ease-out"
+            style={{ width: `${laserPercent}%` }}
+          >
+            <div className="fl-scan-beam absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent" />
+          </div>
+        </div>
+
+        {/* Connected Vertical 4-Stage Timeline Rail */}
+        <div className="relative p-4">
+          <div
+            aria-hidden="true"
+            className="absolute bottom-7 left-[27px] top-7 w-px bg-white/[0.10]"
+          />
+          <div className="space-y-2.5">
+            {PIPELINE_STEPS.map((stage, idx) => {
+              const matched = activeSteps.find(
+                (s) =>
+                  s.id === stage.id ||
+                  s.label
+                    .toLowerCase()
+                    .includes(stage.label.slice(0, 12).toLowerCase())
+              );
+              const isDone =
+                matched?.status === "done" || matched?.status === "skipped";
+              const firstIncompleteIdx = PIPELINE_STEPS.findIndex((candidate) => {
+                const m = activeSteps.find(
+                  (s) =>
+                    s.id === candidate.id ||
+                    s.label
+                      .toLowerCase()
+                      .includes(candidate.label.slice(0, 12).toLowerCase())
+                );
+                return !m || m.status === "running";
+              });
+              const isActive =
+                !isDone &&
+                (matched?.status === "running" || idx === firstIncompleteIdx);
+
+              return (
+                <div
+                  key={stage.id}
+                  className={`relative flex items-start justify-between gap-3 rounded-xl px-2.5 py-2 transition-colors ${
+                    isActive
+                      ? "border border-white/[0.08] bg-white/[0.03]"
+                      : "border border-transparent"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0B0B0E]">
+                      {isDone ? (
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981] text-[#04140D]">
+                          <CheckIcon className="h-2.5 w-2.5" />
+                        </span>
+                      ) : isActive ? (
+                        <span className="relative flex h-4 w-4 items-center justify-center rounded-full border border-[#10B981]/60 bg-[#0B0B0E]">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#10B981]" />
+                        </span>
+                      ) : (
+                        <span className="h-3.5 w-3.5 rounded-full border border-white/[0.16] bg-[#0B0B0E]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-[12.5px] leading-tight ${
+                          isDone
+                            ? "font-medium text-zinc-100"
+                            : isActive
+                              ? "font-medium text-white"
+                              : "text-zinc-500"
+                        }`}
+                      >
+                        {matched?.label || stage.label}
+                      </p>
+                      {isActive && (
+                        <p className="mt-1 text-[11px] text-zinc-400">
+                          {matched?.detail || stage.activeSubLabel}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {isDone && matched?.detail && (
+                    <span className="fl-step-enter max-w-[200px] shrink-0 truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
+                      {matched.detail}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCollapsedTraceBar = () => {
+    if (displaySteps.length === 0) return null;
+    const durationPart =
+      lastCompletedDuration !== null
+        ? ` · ${lastCompletedDuration.toFixed(1)}s`
+        : "";
+    const sourcesPart =
+      sourceCount > 0 ? ` · ${sourceCount} sources` : "";
+
+    return (
+      <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0E]/90">
+        <button
+          type="button"
+          onClick={() =>
+            setExpandedTraceKey((prev) =>
+              prev === currentScopeKey ? null : currentScopeKey
+            )
+          }
+          className="flex w-full cursor-pointer items-center justify-between px-3.5 py-2 text-[12px] text-zinc-300 transition-colors hover:text-white"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+            <span>
+              Verified across {displaySteps.length} stages
+              {sourcesPart}
+              {durationPart}
+            </span>
+          </span>
+          <ChevronDownIcon
+            className={`h-3.5 w-3.5 text-zinc-400 transition-transform duration-200 ${
+              traceExpanded ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+        {traceExpanded && (
+          <div className="space-y-1.5 border-t border-white/[0.06] px-3.5 py-2.5">
+            {displaySteps.map((step) => (
+              <div
+                key={step.id}
+                className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CheckIcon className="h-3 w-3 shrink-0 text-[#10B981]" />
+                  <span>{step.label}</span>
+                </span>
+                {step.detail && (
+                  <span className="max-w-[200px] truncate rounded-md border border-white/[0.06] bg-white/[0.03] px-1.5 py-0.5 text-[10.5px] text-zinc-300">
+                    {step.detail}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6 lg:py-5">
@@ -806,7 +1182,6 @@ export function DashboardResearchView({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Custom Machined Recent Dossiers Popover */}
           {dossiers.length > 0 && (
             <div ref={historyMenuRef} className="relative">
               <button
@@ -903,10 +1278,10 @@ export function DashboardResearchView({
       {/* Split Workspace Grid — Viewport-Locked on Wide Viewports */}
       <div className="grid grid-cols-1 gap-4 min-[900px]:h-[calc(100vh-156px)] min-[900px]:min-h-[540px] min-[900px]:grid-cols-12 min-[900px]:overflow-hidden lg:h-[calc(100vh-112px)]">
         {/* =============================================================== */}
-        {/* LEFT PANE: LIVE CONSOLE + INTELLIGENCE BRIEF + DRAFT CARDS       */}
+        {/* LEFT PANE: STRICT CHRONOLOGICAL CONSOLE + MARKDOWN BRIEFS        */}
         {/* =============================================================== */}
         <section className="flex min-h-[420px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0E0E11] min-[900px]:col-span-6 min-[900px]:min-h-0">
-          {/* Slim Console Header */}
+          {/* Slim Console Header (NO duplicate timer!) */}
           <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#111114]/70 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <span
@@ -919,144 +1294,38 @@ export function DashboardResearchView({
                 Research Console
               </span>
             </div>
-            <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-zinc-400">
-              {isStreaming ? (
-                <span>{elapsedSeconds.toFixed(1)}s</span>
-              ) : lastCompletedDuration !== null ? (
-                <span>{lastCompletedDuration.toFixed(1)}s</span>
-              ) : activeDossier?.bestEmail ? (
+            <div className="flex items-center gap-2">
+              {!isStreaming && activeDossier?.bestEmail ? (
                 <EmailVerificationReadout
                   status={activeDossier.bestEmail.status}
                 />
-              ) : null}
+              ) : (
+                <span className="text-[11px] text-zinc-500">
+                  {isStreaming ? "Live" : "Ready"}
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Scrollable Conversation & Trace Area */}
+          {/* Scrollable Thread (STRICT order: User -> Telemetry Trace -> Brief) */}
           <div className="flex-1 min-h-0 space-y-3.5 overflow-y-auto px-4 py-4">
-            {/* Live 4-Stage Research Timeline (Expanded while streaming, collapsible afterward) */}
-            {isStreaming ? (
-              <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-3.5">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-zinc-400">
-                    Live Lookup Progress
-                  </span>
-                  <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-                    {elapsedSeconds.toFixed(1)}s
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {PIPELINE_STEPS.map((stage, idx) => {
-                    const matched = activeSteps.find(
-                      (s) =>
-                        s.id === stage.id ||
-                        s.label
-                          .toLowerCase()
-                          .includes(stage.label.slice(0, 12).toLowerCase())
-                    );
-                    const status =
-                      matched?.status ??
-                      (idx === 0 && activeSteps.length === 0
-                        ? "running"
-                        : "running");
-                    const isDone = status === "done";
-                    const isRunning = matched?.status === "running" || (!matched && idx === activeSteps.length);
-                    return (
-                      <div
-                        key={stage.id}
-                        className="flex items-center justify-between gap-2 text-[12.5px]"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {isDone ? (
-                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981]/20 text-[#10B981]">
-                              <CheckIcon className="h-2.5 w-2.5" />
-                            </span>
-                          ) : isRunning ? (
-                            <span className="flex h-4 w-4 items-center justify-center">
-                              <span className="h-2 w-2 animate-pulse rounded-full bg-[#10B981]" />
-                            </span>
-                          ) : (
-                            <span className="flex h-4 w-4 items-center justify-center">
-                              <span className="h-1.5 w-1.5 rounded-full bg-zinc-700" />
-                            </span>
-                          )}
-                          <span
-                            className={
-                              isDone
-                                ? "text-zinc-200"
-                                : isRunning
-                                  ? "font-medium text-white"
-                                  : "text-zinc-500"
-                            }
-                          >
-                            {matched?.label || stage.label}
-                          </span>
-                        </div>
-                        {matched?.detail && (
-                          <span className="max-w-[180px] truncate font-mono text-[10.5px] text-zinc-500">
-                            {matched.detail}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : displaySteps.length > 0 && lastCompletedDuration !== null ? (
-              <div className="rounded-xl border border-white/[0.07] bg-[#111114]/70">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedTraceKey((prev) =>
-                      prev === currentScopeKey ? null : currentScopeKey
-                    )
-                  }
-                  className="flex w-full cursor-pointer items-center justify-between px-3.5 py-2 text-[12px] text-zinc-400 transition-colors hover:text-zinc-200"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                    <span>
-                      Research completed in {lastCompletedDuration.toFixed(1)}s ·{" "}
-                      {completedStepsCount || displaySteps.length} steps verified
-                    </span>
-                  </span>
-                  <ChevronDownIcon
-                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                      traceExpanded ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {traceExpanded && (
-                  <div className="space-y-1.5 border-t border-white/[0.06] px-3.5 py-2.5">
-                    {displaySteps.map((step) => (
-                      <div
-                        key={step.id}
-                        className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <CheckIcon className="h-3 w-3 text-[#10B981]" />
-                          <span>{step.label}</span>
-                        </span>
-                        {step.detail && (
-                          <span className="max-w-[180px] truncate font-mono text-[10.5px] text-zinc-500">
-                            {step.detail}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {/* Messages Thread */}
             {messages.map((msg, idx) => {
               if (msg.role === "user") {
+                const showLiveTraceHere = isStreaming && idx === lastUserMsgIdx;
+                const showCollapsedTraceHere =
+                  !isStreaming &&
+                  idx === firstUserMsgIdx &&
+                  displaySteps.length > 0;
+
                 return (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl border border-white/[0.08] bg-[#141418] px-3.5 py-2 text-[13px] leading-relaxed text-zinc-100">
-                      {msg.content}
+                  <div key={msg.id} className="space-y-3">
+                    <div className="flex justify-end">
+                      <div className="max-w-[85%] break-words [overflow-wrap:anywhere] rounded-2xl border border-white/[0.08] bg-[#16161B] px-3.5 py-2 text-[13px] leading-relaxed text-zinc-100">
+                        {msg.content}
+                      </div>
                     </div>
+                    {showLiveTraceHere && renderLiveTelemetryCard()}
+                    {showCollapsedTraceHere && renderCollapsedTraceBar()}
                   </div>
                 );
               }
@@ -1079,9 +1348,8 @@ export function DashboardResearchView({
                 return (
                   <div
                     key={msg.id}
-                    className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#111114]"
+                    className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111114]"
                   >
-                    {/* Card Header */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#141418]/80 px-3.5 py-2">
                       <div className="flex items-center gap-2">
                         <MailIcon className="h-3.5 w-3.5 text-[#10B981]" />
@@ -1126,7 +1394,6 @@ export function DashboardResearchView({
                       </div>
                     </div>
 
-                    {/* Dedicated Subject Line */}
                     {structuredDraft.subject && (
                       <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0E0E11]/50 px-3.5 py-2">
                         <div className="min-w-0 flex-1 text-[12px]">
@@ -1154,12 +1421,10 @@ export function DashboardResearchView({
                       </div>
                     )}
 
-                    {/* Message Body */}
                     <div className="whitespace-pre-wrap px-3.5 py-3 text-[13px] leading-relaxed text-zinc-200">
                       {structuredDraft.body}
                     </div>
 
-                    {/* Quick Refinement Chips */}
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] bg-[#0E0E11]/40 px-3.5 py-2">
                       {DRAFT_REFINEMENT_CHIPS.map((chip) => (
                         <button
@@ -1177,22 +1442,19 @@ export function DashboardResearchView({
                 );
               }
 
-              // Standard Intelligence Brief / Follow-up Message
               const showBriefActions =
                 activeDossier &&
-                (idx === 1 || idx === messages.length - 1);
+                (idx === firstAssistantMsgIdx || idx === messages.length - 1);
 
               return (
                 <div
                   key={msg.id}
-                  className="space-y-3 rounded-xl border border-white/[0.08] bg-[#111114] p-3.5"
+                  className="fl-step-enter space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#111114] p-4 sm:p-5"
                 >
-                  <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-200">
-                    {msg.content}
-                  </div>
+                  <ResearchMarkdown content={msg.content} />
 
-                  {activeDossier && idx <= 2 && (
-                    <div className="border-l-2 border-[#10B981] bg-[#0B0B0E] px-3 py-2 text-[12px] text-zinc-300">
+                  {activeDossier && idx === firstAssistantMsgIdx && (
+                    <div className="border-l-2 border-[#10B981] bg-[#0B0B0E] px-3 py-2 text-[12px] leading-relaxed text-zinc-300">
                       <span className="font-semibold text-zinc-100">
                         Best Route:{" "}
                       </span>
@@ -1201,7 +1463,7 @@ export function DashboardResearchView({
                   )}
 
                   {showBriefActions && (
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
                       <button
                         type="button"
                         disabled={outreachBusy || isStreaming}
@@ -1249,7 +1511,7 @@ export function DashboardResearchView({
                         ) : (
                           <>
                             <CopyIcon className="h-3 w-3" />
-                            <span>Copy Summary</span>
+                            <span>Copy Brief</span>
                           </>
                         )}
                       </button>
@@ -1258,10 +1520,14 @@ export function DashboardResearchView({
                 </div>
               );
             })}
+
+            {/* Edge case: streaming before optimistic user message existed */}
+            {isStreaming && lastUserMsgIdx === -1 && renderLiveTelemetryCard()}
+
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Pinned Composer Footer */}
+          {/* Pinned Composer Footer with Real Stop Affordance */}
           <form
             onSubmit={handleComposerSubmit}
             className="shrink-0 border-t border-white/[0.07] bg-[#0B0B0E] p-3"
@@ -1271,74 +1537,128 @@ export function DashboardResearchView({
                 ref={composerInputRef}
                 type="text"
                 value={composerInput}
+                disabled={isStreaming}
                 onChange={(e) => setComposerInput(e.target.value)}
-                placeholder="Ask a follow-up, tweak angle, or paste a new LinkedIn URL / @handle..."
-                aria-label="Follow-up or new research prompt"
-                className="min-w-0 flex-1 bg-transparent py-1 text-[13px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!composerInput.trim() || isStreaming}
-                className={
-                  composerInput.trim() && !isStreaming
-                    ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
-                    : "inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.07] px-3.5 py-1.5 text-[12px] font-medium text-zinc-400"
+                placeholder={
+                  isStreaming
+                    ? "Researching live sources..."
+                    : "Ask a follow-up, tweak angle, or paste a new LinkedIn URL / @handle..."
                 }
-              >
-                <span>{composerStartsNew ? "Research" : "Send"}</span>
-                <ArrowRightIcon className="h-3 w-3" />
-              </button>
+                aria-label="Follow-up or new research prompt"
+                className="min-w-0 flex-1 bg-transparent py-1 text-[13px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
+              />
+              {isStreaming ? (
+                <button
+                  type="submit"
+                  className="fl-sweep [--sweep-bg:#1F1F26] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0E0E11] px-3.5 py-1.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.24]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2.5 w-2.5 rounded-[2px] bg-zinc-200"
+                  />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!composerInput.trim()}
+                  className={
+                    composerInput.trim()
+                      ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
+                      : "inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.07] px-3.5 py-1.5 text-[12px] font-medium text-zinc-400"
+                  }
+                >
+                  <span>{composerStartsNew ? "Research" : "Send"}</span>
+                  <ArrowRightIcon className="h-3 w-3" />
+                </button>
+              )}
             </div>
           </form>
         </section>
 
         {/* =============================================================== */}
-        {/* RIGHT PANE: STRICT 3-ZONE FLEX DOSSIER OR HYDRATING SKELETON    */}
+        {/* RIGHT PANE: LIVING LOCK-ON SKELETON OR 3-ZONE DOSSIER            */}
         {/* =============================================================== */}
         <aside className="flex min-h-[420px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0E0E11] min-[900px]:col-span-6 min-[900px]:min-h-0">
           {!activeDossier ? (
-            // Live Dark-Carbon Hydrating Skeleton
+            // Living Radar Lock-On Skeleton with Shimmer Sweep
             <>
-              <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#111114]/60 px-4 py-3.5">
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 animate-pulse rounded-xl bg-white/[0.07]" />
-                  <div className="space-y-1.5">
-                    <div className="h-3.5 w-36 animate-pulse rounded bg-white/[0.08]" />
-                    <div className="h-2.5 w-48 animate-pulse rounded bg-white/[0.05]" />
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#111114]/70 px-4 py-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  {/* Mini conic emerald radar emblem */}
+                  <div
+                    aria-hidden="true"
+                    className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-[#0B0B0E]"
+                  >
+                    <div
+                      className="fl-radar-sweep-mini absolute inset-0 rounded-full"
+                      style={{
+                        background:
+                          "conic-gradient(from 0deg, transparent 0deg, rgba(16,185,129,0.45) 75deg, transparent 85deg)",
+                      }}
+                    />
+                    <div className="relative z-10 h-2 w-2 rounded-full bg-[#10B981]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-[13.5px] font-semibold text-zinc-100">
+                      Assembling Contact Dossier
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-zinc-400">
+                      {activeTargetLabel}
+                    </p>
                   </div>
                 </div>
-                <span className="font-mono text-[11px] text-zinc-500">
-                  Hydrating dossier...
+                <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-[0.08em] text-zinc-500">
+                  Locking on
                 </span>
               </div>
 
               <div className="flex-1 min-h-0 space-y-4 overflow-y-auto px-4 py-4">
                 <div className="rounded-xl border border-white/[0.07] bg-[#111114] p-3.5">
-                  <div className="h-2.5 w-24 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="mt-2.5 h-4 w-52 animate-pulse rounded bg-white/[0.08]" />
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-zinc-500">
+                    Primary Contact
+                  </p>
+                  <div className="fl-shimmer-sweep mt-2.5 h-4 w-56 rounded-md bg-white/[0.04]" />
+                  <div className="fl-shimmer-sweep mt-2 h-3 w-36 rounded-md bg-white/[0.03]" />
                 </div>
-                <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#111114] p-3.5">
-                  <div className="h-3 w-full animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-3 w-4/5 animate-pulse rounded bg-white/[0.05]" />
+
+                <div className="space-y-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-zinc-500">
+                    Verified Profiles
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[0, 1, 2, 3].map((slot) => (
+                      <div
+                        key={slot}
+                        className="fl-shimmer-sweep h-12 rounded-xl border border-white/[0.06] bg-[#111114]"
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {[0, 1, 2, 3].map((slot) => (
-                    <div
-                      key={slot}
-                      className="h-12 animate-pulse rounded-xl border border-white/[0.06] bg-[#111114]"
-                    />
-                  ))}
+
+                <div className="space-y-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-zinc-500">
+                    Outreach Angles
+                  </p>
+                  <div className="fl-shimmer-sweep h-11 rounded-xl border border-white/[0.06] bg-[#111114]" />
+                  <div className="fl-shimmer-sweep h-11 rounded-xl border border-white/[0.06] bg-[#111114]" />
                 </div>
-                <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#111114] p-3.5">
-                  <div className="h-2.5 w-32 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-8 w-full animate-pulse rounded-lg bg-white/[0.04]" />
-                  <div className="h-8 w-full animate-pulse rounded-lg bg-white/[0.04]" />
+
+                <div className="space-y-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-zinc-500">
+                    Sources
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <div className="fl-shimmer-sweep h-7 w-28 rounded-lg border border-white/[0.06] bg-[#111114]" />
+                    <div className="fl-shimmer-sweep h-7 w-32 rounded-lg border border-white/[0.06] bg-[#111114]" />
+                    <div className="fl-shimmer-sweep h-7 w-24 rounded-lg border border-white/[0.06] bg-[#111114]" />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-3">
-                <div className="h-9 w-40 rounded-lg border border-white/[0.07] bg-white/[0.04]" />
-                <div className="h-9 w-36 rounded-lg border border-white/[0.07] bg-white/[0.04]" />
+              <div className="grid shrink-0 grid-cols-1 gap-2.5 border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-3 sm:grid-cols-2">
+                <div className="fl-shimmer-sweep h-9 rounded-lg border border-white/[0.06] bg-white/[0.03]" />
+                <div className="fl-shimmer-sweep h-9 rounded-lg border border-white/[0.06] bg-white/[0.03]" />
               </div>
             </>
           ) : (
@@ -1376,15 +1696,19 @@ export function DashboardResearchView({
                         </a>
                       )}
                     </div>
-                    <p className="mt-0.5 truncate text-[12px] text-zinc-400">
-                      {[
-                        activeDossier.headline,
-                        activeDossier.companyName,
-                        activeDossier.location,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || activeRefreshPrompt}
-                    </p>
+                    {(activeDossier.headline ||
+                      activeDossier.companyName ||
+                      activeDossier.location) && (
+                      <p className="mt-0.5 truncate text-[12px] text-zinc-400">
+                        {[
+                          activeDossier.headline,
+                          activeDossier.companyName,
+                          activeDossier.location,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1404,9 +1728,9 @@ export function DashboardResearchView({
                 </button>
               </div>
 
-              {/* ZONE 2: SCROLLABLE BODY */}
+              {/* ZONE 2: SCROLLABLE DOSSIER BODY (Zero duplicate BACKGROUND!) */}
               <div className="flex-1 min-h-0 space-y-4 overflow-y-auto px-4 py-4">
-                {/* Email Card */}
+                {/* Primary Contact Email Card */}
                 <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-zinc-400">
@@ -1430,30 +1754,40 @@ export function DashboardResearchView({
                       <span className="min-w-0 truncate font-mono text-[13.5px] font-medium text-zinc-100">
                         {bestEmailAddress}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void copyText("best-email", bestEmailAddress)
-                        }
-                        className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-white/[0.09] bg-[#141418] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
-                      >
-                        {copiedKey === "best-email" ? (
-                          <>
-                            <CheckIcon className="h-3 w-3 text-[#10B981]" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <CopyIcon className="h-3 w-3" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <a
+                          href={`mailto:${encodeURIComponent(bestEmailAddress)}`}
+                          title="Compose email"
+                          aria-label={`Email ${bestEmailAddress}`}
+                          className="fl-sweep [--sweep-bg:#1F1F26] inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-white/[0.09] bg-[#141418] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
+                        >
+                          <MailIcon className="h-3.5 w-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyText("best-email", bestEmailAddress)
+                          }
+                          className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-white/[0.09] bg-[#141418] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                        >
+                          {copiedKey === "best-email" ? (
+                            <>
+                              <CheckIcon className="h-3 w-3 text-[#10B981]" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <CopyIcon className="h-3 w-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <p className="mt-1.5 text-[12.5px] text-zinc-400">
                       No public or domain mailbox confirmed yet — use the
-                      recommended social channel below.
+                      recommended social channel.
                     </p>
                   )}
 
@@ -1523,19 +1857,7 @@ export function DashboardResearchView({
                   )}
                 </div>
 
-                {/* Bio / Context Summary */}
-                {activeDossier.bioSummary && (
-                  <div className="space-y-1.5 px-0.5">
-                    <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
-                      Background
-                    </p>
-                    <p className="text-[13px] leading-relaxed text-zinc-300">
-                      {activeDossier.bioSummary}
-                    </p>
-                  </div>
-                )}
-
-                {/* Resolved Profiles Grid */}
+                {/* Verified Profiles Grid */}
                 {profileLinks.length > 0 && (
                   <div className="space-y-2">
                     <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
@@ -1586,7 +1908,7 @@ export function DashboardResearchView({
                   </div>
                 )}
 
-                {/* Tailored Outreach Hooks (Interactive) */}
+                {/* Tailored Outreach Angles (Interactive) */}
                 {activeDossier.outreachHooks.length > 0 && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -1621,7 +1943,7 @@ export function DashboardResearchView({
                   </div>
                 )}
 
-                {/* Sources */}
+                {/* Sources with Crisp Favicons */}
                 {activeDossier.sources.length > 0 && (
                   <div className="space-y-2 pb-1">
                     <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
@@ -1634,10 +1956,14 @@ export function DashboardResearchView({
                           href={source.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex max-w-[230px] items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111114] px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-200"
+                          className="inline-flex max-w-[230px] items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111114] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.16] hover:text-white"
                         >
+                          <SiteFavicon
+                            urlOrDomain={extractDomainFromUrl(source.url)}
+                            className="h-3 w-3"
+                          />
                           <span className="truncate">{source.title}</span>
-                          <ExternalLinkIcon className="h-2.5 w-2.5 shrink-0" />
+                          <ExternalLinkIcon className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
                         </a>
                       ))}
                     </div>
@@ -1645,16 +1971,16 @@ export function DashboardResearchView({
                 )}
               </div>
 
-              {/* ZONE 3: PINNED ACTION FOOTER (NEVER CLIPS) */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-3">
+              {/* ZONE 3: BALANCED FULL-WIDTH PINNED ACTION FOOTER */}
+              <div className="grid shrink-0 grid-cols-1 gap-2.5 border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-3 sm:grid-cols-2">
                 <button
                   type="button"
                   disabled={outreachBusy || isStreaming}
                   onClick={() => void onDraftOutreach("cold_email")}
                   className={
                     outreachBusy || isStreaming
-                      ? "inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.07] px-4 py-2 text-[12.5px] font-medium text-zinc-400"
-                      : "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D]"
+                      ? "inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.07] px-4 py-2 text-[12.5px] font-medium text-zinc-400"
+                      : "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D]"
                   }
                 >
                   <MailIcon className="h-3.5 w-3.5" />
@@ -1667,7 +1993,7 @@ export function DashboardResearchView({
                   type="button"
                   disabled={isSaved || isSaving || !anchorUrl}
                   onClick={() => void onSaveToPipeline(activeDossier)}
-                  className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3.5 py-2 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-default disabled:opacity-60"
+                  className="fl-sweep [--sweep-bg:#1F1F26] inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3.5 py-2 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-default disabled:opacity-60"
                 >
                   {isSaved ? (
                     <>

@@ -2047,6 +2047,11 @@ export function DashboardShell({
               onDraftOutreach={handleDraftOutreachFromResearch}
               onDeleteDossier={handleDeleteDossier}
               onSaveToPipeline={handleSaveDossierToPipeline}
+              onStopResearch={() => {
+                researchAbortRef.current?.abort();
+                setResearchStreaming(false);
+                setResearchSteps([]);
+              }}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}

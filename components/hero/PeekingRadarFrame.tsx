@@ -14,7 +14,10 @@ import {
   SearchTrendIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
+import { LeadSortControl } from "@/components/radar/LeadSortControl";
+import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
+import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
 import {
   ALL_PLATFORMS,
   PLATFORM_SHORT_NAMES,
@@ -193,6 +196,10 @@ export function PeekingRadarFrame({
     scanId: string | null;
     filter: "all" | Platform;
   }>({ scanId: null, filter: "all" });
+  const [sortSelection, setSortSelection] = useState<{
+    scanId: string | null;
+    mode: LeadSortMode;
+  }>({ scanId: null, mode: "intent" });
   const [nowMs, setNowMs] = useState(0);
   const paywallCardRef = useRef<HTMLDivElement | null>(null);
   const trackedPaywallScansRef = useRef<Set<string>>(new Set());
@@ -200,6 +207,8 @@ export function PeekingRadarFrame({
   const currentScanId = scanData?.scanId ?? null;
   const platformFilter =
     filterSelection.scanId === currentScanId ? filterSelection.filter : "all";
+  const sortMode =
+    sortSelection.scanId === currentScanId ? sortSelection.mode : "intent";
 
   useEffect(() => {
     if (status !== "scanning" || !scanStartedAt) return;
@@ -287,10 +296,11 @@ export function PeekingRadarFrame({
   const filteredLeads = (scanData?.leads ?? []).filter((lead) =>
     platformFilter === "all" ? true : lead.platform === platformFilter
   );
-  const unlockedLeads = filteredLeads.filter(
+  const sortedLeads = sortPublicLeads(filteredLeads, sortMode);
+  const unlockedLeads = sortedLeads.filter(
     (lead): lead is UnlockedPublicLead => !lead.locked
   );
-  const redactedLeads = filteredLeads
+  const redactedLeads = sortedLeads
     .filter((lead) => lead.locked)
     .slice(0, 5);
 
@@ -409,6 +419,13 @@ export function PeekingRadarFrame({
                     >
                       Pipeline ({pipelineCount})
                     </button>
+                  )}
+                  {scanData && (
+                    <ShareReportButton
+                      scanId={scanData.scanId}
+                      host={scanData.profile.host}
+                      className="py-0.5 text-[11px]"
+                    />
                   )}
                   {onRescan && (
                     <button
@@ -583,60 +600,72 @@ export function PeekingRadarFrame({
                   </p>
                 </div>
 
-                <div
-                  role="tablist"
-                  aria-label="Filter leads by platform"
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  {(
-                    [
-                      { id: "all" as const, label: "All" },
-                      ...ALL_PLATFORMS.filter(
-                        (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
-                      ).map((p) => ({
-                        id: p,
-                        label: PLATFORM_SHORT_NAMES[p],
-                      })),
-                    ] as const
-                  ).map((filter) => {
-                    const count =
-                      filter.id === "all"
-                        ? scanData.stats.totalFound
-                        : (scanData.stats.byPlatform[filter.id] ?? 0);
-                    const isActive = platformFilter === filter.id;
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div
+                    role="tablist"
+                    aria-label="Filter leads by platform"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {(
+                      [
+                        { id: "all" as const, label: "All" },
+                        ...ALL_PLATFORMS.filter(
+                          (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
+                        ).map((p) => ({
+                          id: p,
+                          label: PLATFORM_SHORT_NAMES[p],
+                        })),
+                      ] as const
+                    ).map((filter) => {
+                      const count =
+                        filter.id === "all"
+                          ? scanData.stats.totalFound
+                          : (scanData.stats.byPlatform[filter.id] ?? 0);
+                      const isActive = platformFilter === filter.id;
 
-                    return (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() =>
-                          setFilterSelection({
-                            scanId: currentScanId,
-                            filter: filter.id,
-                          })
-                        }
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
-                          isActive
-                            ? "border-white/25 bg-white/[0.10] text-white"
-                            : "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
-                        }`}
-                      >
-                        {filter.id !== "all" && (
-                          <PlatformIcon platform={filter.id} className="h-3 w-3 shrink-0" />
-                        )}
-                        <span>{filter.label}</span>
-                        <span
-                          className={`font-mono text-[10.5px] tabular-nums ${
-                            isActive ? "text-zinc-200" : "text-zinc-400"
+                      return (
+                        <button
+                          key={filter.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() =>
+                            setFilterSelection({
+                              scanId: currentScanId,
+                              filter: filter.id,
+                            })
+                          }
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                            isActive
+                              ? "border-white/25 bg-white/[0.10] text-white"
+                              : "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
                           }`}
                         >
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          {filter.id !== "all" && (
+                            <PlatformIcon platform={filter.id} className="h-3 w-3 shrink-0" />
+                          )}
+                          <span>{filter.label}</span>
+                          <span
+                            className={`font-mono text-[10.5px] tabular-nums ${
+                              isActive ? "text-zinc-200" : "text-zinc-400"
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <LeadSortControl
+                    value={sortMode}
+                    onChange={(next) =>
+                      setSortSelection({
+                        scanId: currentScanId,
+                        mode: next,
+                      })
+                    }
+                  />
                 </div>
               </div>
 

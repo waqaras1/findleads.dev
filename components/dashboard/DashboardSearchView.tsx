@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowRightIcon,
@@ -17,8 +17,11 @@ import {
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { normalizeProductUrl } from "@/components/hero/HeroSection";
+import { LeadSortControl } from "@/components/radar/LeadSortControl";
+import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
 import type { AlertFrequency } from "@/lib/auth/plan";
+import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
 import {
   ALL_PLATFORMS,
   PLATFORM_DISPLAY_NAMES,
@@ -85,6 +88,7 @@ interface DashboardSearchViewProps {
   repliedCount: number;
   alertFrequency: AlertFrequency;
   hasWebhook: boolean;
+  keyboardShortcutsPaused?: boolean;
   onNavigateTab: (tab: "search" | "pipeline" | "billing") => void;
   onStartScan: (params: DashboardScanTrigger) => void;
   onRescan: (options?: {
@@ -115,6 +119,7 @@ export function DashboardSearchView({
   repliedCount,
   alertFrequency,
   hasWebhook,
+  keyboardShortcutsPaused = false,
   onNavigateTab,
   onStartScan,
   onRescan,
@@ -129,6 +134,14 @@ export function DashboardSearchView({
     scanId: string | null;
     filter: "all" | Platform;
   }>({ scanId: null, filter: "all" });
+  const [sortSelection, setSortSelection] = useState<{
+    scanId: string | null;
+    mode: LeadSortMode;
+  }>({ scanId: null, mode: "intent" });
+  const [focusedLeadState, setFocusedLeadState] = useState<{
+    scanId: string | null;
+    leadId: string | null;
+  }>({ scanId: null, leadId: null });
   const [refineState, setRefineState] = useState<{
     scanId: string | null;
     open: boolean;
@@ -136,10 +149,14 @@ export function DashboardSearchView({
   }>({ scanId: null, open: false, competitors: [] });
   const [newCompetitorInput, setNewCompetitorInput] = useState("");
   const [nowMs, setNowMs] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const leadRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const currentScanId = scanData?.scanId ?? null;
   const platformFilter =
     filterSelection.scanId === currentScanId ? filterSelection.filter : "all";
+  const sortMode =
+    sortSelection.scanId === currentScanId ? sortSelection.mode : "intent";
   const isRefineOpen =
     refineState.scanId === currentScanId && refineState.open;
   const draftCompetitors =
@@ -287,10 +304,125 @@ export function DashboardSearchView({
   const filteredLeads = (scanData?.leads ?? []).filter((lead) =>
     platformFilter === "all" ? true : lead.platform === platformFilter
   );
-  const unlockedLeads = filteredLeads.filter(
+  const sortedLeads = sortPublicLeads(filteredLeads, sortMode);
+  const unlockedLeads = sortedLeads.filter(
     (lead): lead is UnlockedPublicLead => !lead.locked
   );
-  const redactedLeads = filteredLeads.filter((lead) => lead.locked);
+  const redactedLeads = sortedLeads.filter((lead) => lead.locked);
+
+  const focusedLeadId =
+    focusedLeadState.scanId === currentScanId &&
+    focusedLeadState.leadId &&
+    unlockedLeads.some((lead) => lead.id === focusedLeadState.leadId)
+      ? focusedLeadState.leadId
+      : null;
+
+  useEffect(() => {
+    if (status !== "loaded" || keyboardShortcutsPaused) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      const tagName = target?.tagName ?? "";
+      if (
+        tagName === "INPUT" ||
+        tagName === "TEXTAREA" ||
+        tagName === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (event.key === "/") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (unlockedLeads.length === 0) return;
+
+      const currentIdx = focusedLeadId
+        ? unlockedLeads.findIndex((lead) => lead.id === focusedLeadId)
+        : -1;
+
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextIdx =
+          currentIdx === -1
+            ? 0
+            : Math.min(unlockedLeads.length - 1, currentIdx + 1);
+        const nextLead = unlockedLeads[nextIdx];
+        if (nextLead) {
+          setFocusedLeadState({ scanId: currentScanId, leadId: nextLead.id });
+          leadRefs.current[nextLead.id]?.scrollIntoView({
+            block: "nearest",
+            behavior: "smooth",
+          });
+        }
+        return;
+      }
+
+      if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevIdx =
+          currentIdx === -1 ? 0 : Math.max(0, currentIdx - 1);
+        const prevLead = unlockedLeads[prevIdx];
+        if (prevLead) {
+          setFocusedLeadState({ scanId: currentScanId, leadId: prevLead.id });
+          leadRefs.current[prevLead.id]?.scrollIntoView({
+            block: "nearest",
+            behavior: "smooth",
+          });
+        }
+        return;
+      }
+
+      const activeLead =
+        (focusedLeadId
+          ? unlockedLeads.find((lead) => lead.id === focusedLeadId)
+          : null) ?? unlockedLeads[0];
+      if (!activeLead) return;
+
+      if (event.key === "r") {
+        event.preventDefault();
+        setFocusedLeadState({ scanId: currentScanId, leadId: activeLead.id });
+        onSelectLeadForReply(activeLead);
+        return;
+      }
+
+      if (event.key === "o") {
+        event.preventDefault();
+        setFocusedLeadState({ scanId: currentScanId, leadId: activeLead.id });
+        window.open(activeLead.url, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (event.key === "s") {
+        event.preventDefault();
+        setFocusedLeadState({ scanId: currentScanId, leadId: activeLead.id });
+        if (isPro) {
+          onSaveLead(activeLead);
+        } else {
+          onUpgradeCheckout();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    currentScanId,
+    focusedLeadId,
+    isPro,
+    keyboardShortcutsPaused,
+    onSaveLead,
+    onSelectLeadForReply,
+    onUpgradeCheckout,
+    status,
+    unlockedLeads,
+  ]);
 
   if (status === "idle") {
     return (
@@ -399,6 +531,7 @@ export function DashboardSearchView({
               </label>
 
               <input
+                ref={searchInputRef}
                 id="dashboard-url-input"
                 type="text"
                 inputMode={searchMode === "url" ? "url" : "text"}
@@ -608,6 +741,7 @@ export function DashboardSearchView({
                 {searchMode === "url" ? "Product URL" : "Competitor or tool"}
               </label>
               <input
+                ref={searchInputRef}
                 id="dashboard-url-input"
                 type="text"
                 inputMode={searchMode === "url" ? "url" : "text"}
@@ -691,6 +825,43 @@ export function DashboardSearchView({
                     <span>Retry Search</span>
                   </button>
                 </div>
+                {unlockedLeads.length > 0 && (
+                  <div className="hidden items-center justify-between border-t border-white/[0.06] bg-[#0B0B0E] px-5 py-2.5 font-mono text-[11px] text-zinc-500 lg:flex">
+                    <div className="flex items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          j/k
+                        </kbd>
+                        <span>navigate</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          r
+                        </kbd>
+                        <span>draft</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          o
+                        </kbd>
+                        <span>open</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          s
+                        </kbd>
+                        <span>save</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          /
+                        </kbd>
+                        <span>search</span>
+                      </span>
+                    </div>
+                    <span>{unlockedLeads.length} unlocked</span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -732,6 +903,11 @@ export function DashboardSearchView({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <ShareReportButton
+                        scanId={scanData.scanId}
+                        host={scanData.profile.host}
+                        className="py-1.5 text-xs"
+                      />
                       <button
                         type="button"
                         onClick={handleToggleRefine}
@@ -754,58 +930,70 @@ export function DashboardSearchView({
                     </div>
                   </div>
 
-                  <div
-                    role="tablist"
-                    aria-label="Filter leads by platform"
-                    className="mt-3.5 flex flex-wrap items-center gap-1.5"
-                  >
-                    {(
-                      [
-                        { id: "all" as const, label: "All" },
-                        ...ALL_PLATFORMS.filter(
-                          (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
-                        ).map((p) => ({
-                          id: p,
-                          label: PLATFORM_SHORT_NAMES[p],
-                        })),
-                      ] as const
-                    ).map((tab) => {
-                      const count =
-                        tab.id === "all"
-                          ? scanData.stats.totalFound
-                          : (scanData.stats.byPlatform[tab.id] ?? 0);
-                      const isActive = platformFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          onClick={() =>
-                            setFilterSelection({
-                              scanId: currentScanId,
-                              filter: tab.id,
-                            })
-                          }
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                            isActive
-                              ? "border-white/25 bg-white/[0.10] text-white"
-                              : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
-                          }`}
-                        >
-                          {tab.id !== "all" && (
-                            <PlatformIcon
-                              platform={tab.id}
-                              className="h-3 w-3 shrink-0"
-                            />
-                          )}
-                          <span>{tab.label}</span>
-                          <span className="font-mono text-[10.5px] tabular-nums text-zinc-400">
-                            {count}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                      role="tablist"
+                      aria-label="Filter leads by platform"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {(
+                        [
+                          { id: "all" as const, label: "All" },
+                          ...ALL_PLATFORMS.filter(
+                            (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
+                          ).map((p) => ({
+                            id: p,
+                            label: PLATFORM_SHORT_NAMES[p],
+                          })),
+                        ] as const
+                      ).map((tab) => {
+                        const count =
+                          tab.id === "all"
+                            ? scanData.stats.totalFound
+                            : (scanData.stats.byPlatform[tab.id] ?? 0);
+                        const isActive = platformFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            onClick={() =>
+                              setFilterSelection({
+                                scanId: currentScanId,
+                                filter: tab.id,
+                              })
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                              isActive
+                                ? "border-white/25 bg-white/[0.10] text-white"
+                                : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {tab.id !== "all" && (
+                              <PlatformIcon
+                                platform={tab.id}
+                                className="h-3 w-3 shrink-0"
+                              />
+                            )}
+                            <span>{tab.label}</span>
+                            <span className="font-mono text-[10.5px] tabular-nums text-zinc-400">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <LeadSortControl
+                      value={sortMode}
+                      onChange={(next) =>
+                        setSortSelection({
+                          scanId: currentScanId,
+                          mode: next,
+                        })
+                      }
+                    />
                   </div>
                 </div>
 
@@ -888,10 +1076,24 @@ export function DashboardSearchView({
                       const isSaved = savedUrls.has(lead.url);
                       const isSaving = savingLeadId === lead.id;
                       const isSelected = selectedReplyLeadId === lead.id;
+                      const isFocused = focusedLeadId === lead.id;
                       return (
                         <article
                           key={lead.id}
-                          className="relative flex flex-col gap-3 px-4 py-4 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100 sm:flex-row sm:items-start sm:justify-between sm:gap-5 sm:px-6"
+                          ref={(node) => {
+                            leadRefs.current[lead.id] = node;
+                          }}
+                          onMouseEnter={() =>
+                            setFocusedLeadState({
+                              scanId: currentScanId,
+                              leadId: lead.id,
+                            })
+                          }
+                          className={`relative flex flex-col gap-3 px-4 py-4 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-[#10B981] before:transition-opacity before:duration-200 sm:flex-row sm:items-start sm:justify-between sm:gap-5 sm:px-6 ${
+                            isFocused
+                              ? "bg-white/[0.03] before:opacity-100"
+                              : "before:opacity-0 hover:bg-white/[0.025] hover:before:opacity-100"
+                          }`}
                         >
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2.5">
@@ -1158,6 +1360,43 @@ export function DashboardSearchView({
                         </span>
                       </button>
                     </div>
+                  </div>
+                )}
+                {unlockedLeads.length > 0 && (
+                  <div className="hidden items-center justify-between border-t border-white/[0.06] bg-[#0B0B0E] px-5 py-2.5 font-mono text-[11px] text-zinc-500 lg:flex">
+                    <div className="flex items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          j/k
+                        </kbd>
+                        <span>navigate</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          r
+                        </kbd>
+                        <span>draft</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          o
+                        </kbd>
+                        <span>open</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          s
+                        </kbd>
+                        <span>save</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <kbd className="rounded border border-white/[0.12] bg-[#141418] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          /
+                        </kbd>
+                        <span>search</span>
+                      </span>
+                    </div>
+                    <span>{unlockedLeads.length} unlocked</span>
                   </div>
                 )}
               </div>

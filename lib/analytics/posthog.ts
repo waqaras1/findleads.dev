@@ -9,6 +9,7 @@ export type FunnelEvent =
   | "checkout_started"
   | "upgraded"
   | "reply_copied"
+  | "report_shared"
   | "user_signed_up"
   | "user_signed_in"
   | "user_signed_out";

@@ -1011,6 +1011,7 @@ export function DashboardShell({
               repliedCount={repliedOrWonCount}
               alertFrequency={alertFrequency}
               hasWebhook={Boolean(alertWebhookUrl)}
+              keyboardShortcutsPaused={Boolean(activeReplyLead)}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {

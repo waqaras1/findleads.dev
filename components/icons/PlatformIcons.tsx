@@ -606,6 +606,26 @@ export function SearchTrendIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function ShareIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M12 3v11" />
+      <path d="m7.5 7.5 4.5-4.5 4.5 4.5" />
+      <path d="M5 14.5v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

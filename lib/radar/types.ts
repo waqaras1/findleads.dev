@@ -164,6 +164,7 @@ export interface UnlockedPublicLead {
   platform: Platform;
   community: string;
   postedAt: string;
+  postedTimestamp?: number | null;
   score: number;
   fitScore: number;
   urgencyScore: number;
@@ -186,6 +187,7 @@ export interface LockedPublicLead {
   platform: Platform;
   community: string;
   postedAt: string;
+  postedTimestamp?: number | null;
   score: number;
   ranksOnGoogle: boolean;
   intentType: IntentType;

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPipelineCsv, escapeCsvCell } from "./csv.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
-import type { SavedLead } from "./types.ts";
+import { parseRelativeAgeMinutes, sortPublicLeads } from "./sort.ts";
+import type { PublicLead, SavedLead } from "./types.ts";
 import { buildWebhookPayload, parseAllowedWebhookUrl } from "./webhook.ts";
 
 test("parseAllowedWebhookUrl accepts official Slack/Discord webhooks and blocks unsafe targets", () => {
@@ -115,4 +116,132 @@ test("buildCompetitorProfile applies customCompetitors override into competitors
   assert.deepEqual(profile.competitors, ["Jira", "Linear"]);
   assert.ok(profile.queries.reddit[0].includes("Linear alternative"));
   assert.equal(profile.queries.hn[1], "Linear alternative");
+});
+
+test("parseRelativeAgeMinutes orders relative timestamps accurately", () => {
+  assert.ok(
+    parseRelativeAgeMinutes("22m ago") < parseRelativeAgeMinutes("3h ago")
+  );
+  assert.ok(
+    parseRelativeAgeMinutes("3h ago") < parseRelativeAgeMinutes("2d ago")
+  );
+  assert.ok(
+    parseRelativeAgeMinutes("2d ago") < parseRelativeAgeMinutes("2w ago")
+  );
+  assert.ok(
+    parseRelativeAgeMinutes("2w ago") < parseRelativeAgeMinutes("1mo ago")
+  );
+  assert.equal(parseRelativeAgeMinutes("just now"), 0);
+});
+
+test("sortPublicLeads sorts by intent, newest, and google while keeping unlocked leads first", () => {
+  const sampleLeads: PublicLead[] = [
+    {
+      id: "locked-newest-top",
+      platform: "reddit",
+      community: "r/SaaS",
+      postedAt: "2m ago",
+      postedTimestamp: Date.now() - 2 * 60_000,
+      score: 9.9,
+      ranksOnGoogle: true,
+      intentType: "Competitor Switch",
+      locked: true,
+      author: null,
+      title: null,
+      snippet: null,
+      url: null,
+      matchReason: null,
+      supportingQuote: null,
+      redactedTitleHint: "Hidden",
+    },
+    {
+      id: "unlocked-older-high",
+      platform: "hn",
+      community: "Ask HN",
+      postedAt: "4d ago",
+      postedTimestamp: Date.now() - 4 * 86_400_000,
+      score: 9.5,
+      fitScore: 9.5,
+      urgencyScore: 9.4,
+      ranksOnGoogle: false,
+      intentType: "Tool Request",
+      locked: false,
+      author: null,
+      title: "Older high score thread",
+      snippet: "Looking for recommendations",
+      url: "https://news.ycombinator.com/item?id=1",
+      matchReason: "Asking for tool",
+      supportingQuote: null,
+    },
+    {
+      id: "unlocked-mid-google",
+      platform: "reddit",
+      community: "r/startups",
+      postedAt: "1d ago",
+      score: 8.6,
+      fitScore: 8.8,
+      urgencyScore: 8.4,
+      ranksOnGoogle: true,
+      intentType: "Pain Point",
+      locked: false,
+      author: null,
+      title: "Google ranking thread",
+      snippet: "Pain point snippet",
+      url: "https://reddit.com/r/startups/comments/abc/test",
+      matchReason: "Pain point",
+      supportingQuote: null,
+    },
+    {
+      id: "unlocked-newest-low",
+      platform: "x",
+      community: "X",
+      postedAt: "15m ago",
+      postedTimestamp: Date.now() - 15 * 60_000,
+      score: 8.1,
+      fitScore: 8.1,
+      urgencyScore: 8.2,
+      ranksOnGoogle: false,
+      intentType: "Tool Request",
+      locked: false,
+      author: null,
+      title: "Fresh X thread",
+      snippet: "Fresh request",
+      url: "https://x.com/user/status/123",
+      matchReason: "Fresh ask",
+      supportingQuote: null,
+    },
+  ];
+
+  const byIntent = sortPublicLeads(sampleLeads, "intent");
+  assert.deepEqual(
+    byIntent.map((l) => l.id),
+    [
+      "unlocked-older-high",
+      "unlocked-mid-google",
+      "unlocked-newest-low",
+      "locked-newest-top",
+    ]
+  );
+
+  const byNewest = sortPublicLeads(sampleLeads, "newest");
+  assert.deepEqual(
+    byNewest.map((l) => l.id),
+    [
+      "unlocked-newest-low",
+      "unlocked-mid-google",
+      "unlocked-older-high",
+      "locked-newest-top",
+    ]
+  );
+
+  const byGoogle = sortPublicLeads(sampleLeads, "google");
+  assert.deepEqual(
+    byGoogle.map((l) => l.id),
+    [
+      "unlocked-mid-google",
+      "unlocked-older-high",
+      "unlocked-newest-low",
+      "locked-newest-top",
+    ]
+  );
 });

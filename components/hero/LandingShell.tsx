@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AuthUpgradeModal } from "@/components/auth/AuthUpgradeModal";
 import { Footer } from "@/components/hero/Footer";
 import { HeroRadarArt } from "@/components/hero/HeroRadarArt";
@@ -16,17 +17,14 @@ import {
 } from "@/components/hero/PeekingRadarFrame";
 import { PricingSection } from "@/components/hero/PricingSection";
 import { ReplyStudioSection } from "@/components/hero/ReplyStudioSection";
-import { PipelineDrawer } from "@/components/radar/PipelineDrawer";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
 import {
   identifyUser,
   resetAnalyticsUser,
   trackEvent,
 } from "@/lib/analytics/posthog";
-import type { AlertFrequency } from "@/lib/auth/plan";
 import { evaluateReplySafety } from "@/lib/radar/reply-safety";
 import type {
-  Platform,
   PipelineStatus,
   ReplyDraftResponse,
   ReplyProfileSummary,
@@ -110,11 +108,10 @@ interface MePayload {
   user: { id: string; email: string } | null;
   plan: "free" | "pro";
   isPro: boolean;
-  alertFrequency: AlertFrequency;
-  alertPlatforms: Platform[];
 }
 
 export function LandingShell() {
+  const router = useRouter();
   const [urlInput, setUrlInput] = useState("");
   const [activeScan, setActiveScan] = useState<ParsedProductUrl | null>(null);
   const [scanStatus, setScanStatus] = useState<RadarStatus>("idle");
@@ -124,14 +121,6 @@ export function LandingShell() {
 
   const [user, setUser] = useState<{ id: string; email: string } | null>(null);
   const [isPro, setIsPro] = useState(false);
-  const [alertFrequency, setAlertFrequency] =
-    useState<AlertFrequency>("daily");
-  const [alertPlatforms, setAlertPlatforms] = useState<Platform[]>([
-    "reddit",
-    "x",
-    "linkedin",
-    "hn",
-  ]);
   const [savedLeads, setSavedLeads] = useState<SavedLead[]>([]);
   const [savingLeadId, setSavingLeadId] = useState<string | null>(null);
 
@@ -139,7 +128,6 @@ export function LandingShell() {
   const [authModalMode, setAuthModalMode] = useState<"auth" | "upgrade">(
     "auth"
   );
-  const [pipelineOpen, setPipelineOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<"live" | "sample">("sample");
@@ -214,8 +202,6 @@ export function LandingShell() {
       const me = (await response.json()) as MePayload;
       setUser(me.user);
       setIsPro(me.isPro);
-      setAlertFrequency(me.alertFrequency);
-      setAlertPlatforms(me.alertPlatforms);
 
       if (me.user) {
         identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
@@ -567,51 +553,6 @@ export function LandingShell() {
     }
   };
 
-  const handleUpdatePipelineStatus = async (
-    id: string,
-    nextStatus: PipelineStatus
-  ) => {
-    const response = await fetch(`/api/pipeline/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    if (!response.ok) return;
-    const data = (await response.json()) as { lead?: SavedLead };
-    if (data.lead) {
-      const updated = data.lead;
-      setSavedLeads((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
-      );
-    }
-  };
-
-  const handleDeletePipelineLead = async (id: string) => {
-    const response = await fetch(`/api/pipeline/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!response.ok) return;
-    setSavedLeads((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  const handleSaveAlerts = async (
-    frequency: AlertFrequency,
-    platforms: Platform[]
-  ): Promise<boolean> => {
-    const response = await fetch("/api/me/alerts", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        alertFrequency: frequency,
-        alertPlatforms: platforms,
-      }),
-    });
-    if (!response.ok) return false;
-    setAlertFrequency(frequency);
-    setAlertPlatforms(platforms);
-    return true;
-  };
-
   const handleSignOut = async () => {
     const supabase = createBrowserSupabaseClient();
     if (supabase) {
@@ -622,7 +563,6 @@ export function LandingShell() {
     setUser(null);
     setIsPro(false);
     setSavedLeads([]);
-    setPipelineOpen(false);
     setFreeRepliesRemaining(1);
     if (scanData?.scanId) {
       await refreshScanById(scanData.scanId);
@@ -690,11 +630,8 @@ export function LandingShell() {
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
       <Navbar
         user={user}
-        isPro={isPro}
-        pipelineCount={savedLeads.length}
         onOpenAuth={handleOpenAuth}
         onOpenUpgrade={handleOpenUpgrade}
-        onOpenPipeline={() => setPipelineOpen(true)}
         onSignOut={() => void handleSignOut()}
       />
       <main className="relative overflow-hidden">
@@ -722,7 +659,7 @@ export function LandingShell() {
           onQuickPreset={handleQuickPreset}
           onSelectLeadForReply={handleOpenReplyStudio}
           onSaveLead={(lead) => void handleSaveLead(lead)}
-          onOpenPipeline={() => setPipelineOpen(true)}
+          onOpenPipeline={() => router.push("/dashboard?view=pipeline")}
           onOpenUpgrade={handleOpenUpgrade}
         />
         <ReplyStudioSection onPreviewReplyStudio={handlePreviewReplyStudio} />
@@ -768,26 +705,6 @@ export function LandingShell() {
         onOpenUpgrade={handleOpenUpgrade}
       />
 
-      <PipelineDrawer
-        open={pipelineOpen}
-        leads={savedLeads}
-        isPro={isPro}
-        alertFrequency={alertFrequency}
-        alertPlatforms={alertPlatforms}
-        onUpdateStatus={handleUpdatePipelineStatus}
-        onDeleteLead={handleDeletePipelineLead}
-        onDraftReply={(lead) => {
-          setPipelineOpen(false);
-          handleOpenReplyStudio(lead);
-        }}
-        onSaveAlerts={handleSaveAlerts}
-        onOpenUpgrade={() => {
-          setPipelineOpen(false);
-          handleOpenUpgrade();
-        }}
-        onClose={() => setPipelineOpen(false)}
-      />
-
       <AuthUpgradeModal
         open={authModalOpen}
         mode={authModalMode}
@@ -796,8 +713,22 @@ export function LandingShell() {
         lockedCount={scanData?.stats.lockedCount ?? 0}
         activeScanId={scanData?.scanId ?? null}
         onClose={() => setAuthModalOpen(false)}
-        onAuthSuccess={async () => {
+        onOpenDashboard={() => {
+          const target = scanData?.scanId
+            ? `/dashboard?scanId=${encodeURIComponent(scanData.scanId)}`
+            : "/dashboard";
+          router.push(target);
+        }}
+        onAuthSuccess={async (flowMode) => {
           const me = await refreshUserContext();
+          if (flowMode === "auth") {
+            const target = scanData?.scanId
+              ? `/dashboard?scanId=${encodeURIComponent(scanData.scanId)}`
+              : "/dashboard";
+            router.push(target);
+            router.refresh();
+            return;
+          }
           if (scanData?.scanId && me?.isPro) {
             await refreshScanById(scanData.scanId);
           }

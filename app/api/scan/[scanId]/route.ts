@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { buildScanResponse } from "@/lib/radar/response";
-import { loadCompletedScan } from "@/lib/radar/store";
+import { claimScanForUser, loadCompletedScan } from "@/lib/radar/store";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +29,10 @@ export async function GET(
       { error: "Scan not found or expired." },
       { status: 404, headers: { "Cache-Control": "no-store" } }
     );
+  }
+
+  if (userCtx.user) {
+    await claimScanForUser(cleanScanId, userCtx.user.id);
   }
 
   return NextResponse.json(buildScanResponse(record, userCtx.isPro), {

@@ -1,13 +1,25 @@
 import {
   type CachedScanRecord,
+  claimCachedScanUser,
   getCachedScanById,
+  listCachedScansForUser,
   setCachedScan,
 } from "@/lib/radar/cache";
-import type { ProductProfile, ScoredLead } from "@/lib/radar/types";
+import type { Platform, ProductProfile, ScoredLead } from "@/lib/radar/types";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+
+export interface RecentScanSummary {
+  scanId: string;
+  host: string;
+  productName: string;
+  totalFound: number;
+  byPlatform: Record<Platform, number>;
+  createdAt: string;
+}
 
 interface PersistedScanRow {
   id: string;
+  user_id?: string | null;
   host: string;
   product_url: string;
   profile_json: Omit<ProductProfile, "queries">;
@@ -21,11 +33,41 @@ interface PersistedScanRow {
   created_at: string;
 }
 
+function summarizePlatformCounts(leads: Array<{ platform?: string }>): {
+  totalFound: number;
+  byPlatform: Record<Platform, number>;
+} {
+  const byPlatform: Record<Platform, number> = {
+    reddit: 0,
+    x: 0,
+    linkedin: 0,
+    hn: 0,
+  };
+
+  let totalFound = 0;
+  for (const lead of leads) {
+    if (
+      lead.platform === "reddit" ||
+      lead.platform === "x" ||
+      lead.platform === "linkedin" ||
+      lead.platform === "hn"
+    ) {
+      byPlatform[lead.platform] += 1;
+      totalFound += 1;
+    }
+  }
+
+  return { totalFound, byPlatform };
+}
+
 export async function saveCompletedScan(
-  record: Omit<CachedScanRecord, "expiresAt">,
+  record: Omit<CachedScanRecord, "expiresAt" | "userId">,
   userId?: string | null
 ): Promise<CachedScanRecord> {
-  const cached = setCachedScan(record);
+  const cached = setCachedScan({
+    ...record,
+    userId: userId ?? null,
+  });
 
   try {
     const admin = createServiceRoleClient();
@@ -52,6 +94,28 @@ export async function saveCompletedScan(
   return cached;
 }
 
+export async function claimScanForUser(
+  scanId: string,
+  userId: string
+): Promise<void> {
+  if (!scanId || !userId) return;
+
+  claimCachedScanUser(scanId, userId);
+
+  try {
+    const admin = createServiceRoleClient();
+    if (!admin) return;
+
+    await admin
+      .from("scans")
+      .update({ user_id: userId })
+      .eq("id", scanId)
+      .is("user_id", null);
+  } catch {
+    // Non-blocking fail-safe
+  }
+}
+
 export async function loadCompletedScan(
   scanId: string
 ): Promise<CachedScanRecord | null> {
@@ -65,7 +129,7 @@ export async function loadCompletedScan(
     const { data, error } = await admin
       .from("scans")
       .select(
-        "id, host, product_url, profile_json, leads_json, sources_json, duration_ms, created_at"
+        "id, user_id, host, product_url, profile_json, leads_json, sources_json, duration_ms, created_at"
       )
       .eq("id", scanId)
       .maybeSingle();
@@ -79,6 +143,7 @@ export async function loadCompletedScan(
 
     return setCachedScan({
       scanId: row.id,
+      userId: row.user_id ?? null,
       scannedAt: row.created_at,
       durationMs: row.duration_ms ?? 0,
       profile: row.profile_json,
@@ -92,4 +157,62 @@ export async function loadCompletedScan(
   } catch {
     return null;
   }
+}
+
+export async function listRecentScansForUser(
+  userId: string,
+  limit = 15
+): Promise<RecentScanSummary[]> {
+  if (!userId) return [];
+
+  const summaryById = new Map<string, RecentScanSummary>();
+
+  try {
+    const admin = createServiceRoleClient();
+    if (admin) {
+      const { data, error } = await admin
+        .from("scans")
+        .select("id, host, profile_json, leads_json, created_at")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(limit);
+
+      if (!error && Array.isArray(data)) {
+        for (const item of data as unknown as PersistedScanRow[]) {
+          const leads = Array.isArray(item.leads_json) ? item.leads_json : [];
+          const { totalFound, byPlatform } = summarizePlatformCounts(leads);
+          summaryById.set(item.id, {
+            scanId: item.id,
+            host: item.host,
+            productName: item.profile_json?.productName || item.host,
+            totalFound,
+            byPlatform,
+            createdAt: item.created_at,
+          });
+        }
+      }
+    }
+  } catch {
+    // Fall back to in-memory cache entries when Postgres is unavailable
+  }
+
+  for (const cached of listCachedScansForUser(userId)) {
+    if (!summaryById.has(cached.scanId)) {
+      const { totalFound, byPlatform } = summarizePlatformCounts(
+        cached.scoredLeads
+      );
+      summaryById.set(cached.scanId, {
+        scanId: cached.scanId,
+        host: cached.profile.host,
+        productName: cached.profile.productName || cached.profile.host,
+        totalFound,
+        byPlatform,
+        createdAt: cached.scannedAt,
+      });
+    }
+  }
+
+  return Array.from(summaryById.values())
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, limit);
 }

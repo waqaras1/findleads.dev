@@ -1,10 +1,11 @@
-import type { ProductProfile, ScoredLead } from "@/lib/radar/types";
+import type { ProductProfile, ScoredLead } from "./types.ts";
 
 const MAX_CACHE_ENTRIES = 100;
 const CACHE_TTL_MS = 15 * 60 * 1_000;
 
 export interface CachedScanRecord {
   scanId: string;
+  userId?: string | null;
   scannedAt: string;
   durationMs: number;
   profile: Omit<ProductProfile, "queries">;
@@ -91,4 +92,32 @@ export function setCachedScan(
   store.byId.set(fullRecord.scanId, fullRecord);
   store.hostToId.set(fullRecord.profile.host.toLowerCase(), fullRecord.scanId);
   return fullRecord;
+}
+
+export function claimCachedScanUser(scanId: string, userId: string): boolean {
+  const store = getCacheStore();
+  const entry = getCachedScanById(scanId);
+  if (!entry) return false;
+  if (!entry.userId) {
+    entry.userId = userId;
+    store.byId.set(scanId, entry);
+  }
+  return entry.userId === userId;
+}
+
+export function listCachedScansForUser(userId: string): CachedScanRecord[] {
+  const store = getCacheStore();
+  const now = Date.now();
+  pruneExpired(store, now);
+
+  const owned: CachedScanRecord[] = [];
+  for (const entry of store.byId.values()) {
+    if (entry.userId === userId) {
+      owned.push(entry);
+    }
+  }
+
+  return owned.sort(
+    (a, b) => Date.parse(b.scannedAt) - Date.parse(a.scannedAt)
+  );
 }

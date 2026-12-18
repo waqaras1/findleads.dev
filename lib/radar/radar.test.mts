@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { sanitizeNextPath } from "../auth/redirect.ts";
+import {
+  claimCachedScanUser,
+  listCachedScansForUser,
+  setCachedScan,
+} from "./cache.ts";
 import {
   matchesExpectedPlatform,
   unwrapSearchResultUrl,
@@ -197,4 +203,45 @@ test("matchesExpectedPlatform validates Reddit, X, and LinkedIn post URLs strict
     matchesExpectedPlatform("https://www.linkedin.com/in/janedoe", "linkedin"),
     false
   );
+});
+
+test("sanitizeNextPath only permits safe relative app paths", () => {
+  assert.equal(sanitizeNextPath("/dashboard"), "/dashboard");
+  assert.equal(
+    sanitizeNextPath("/dashboard?scanId=abc&view=pipeline"),
+    "/dashboard?scanId=abc&view=pipeline"
+  );
+  assert.equal(sanitizeNextPath("https://evil.com/phish"), "/dashboard");
+  assert.equal(sanitizeNextPath("//evil.com/phish"), "/dashboard");
+  assert.equal(sanitizeNextPath("/\\evil.com"), "/dashboard");
+  assert.equal(sanitizeNextPath("javascript:alert(1)"), "/dashboard");
+  assert.equal(sanitizeNextPath(""), "/dashboard");
+});
+
+test("claimCachedScanUser attaches anonymous scans cleanly without stealing", () => {
+  setCachedScan({
+    scanId: "anon-scan-1",
+    userId: null,
+    scannedAt: "2026-12-18T00:00:00.000Z",
+    durationMs: 1200,
+    profile: {
+      url: "https://linear.app",
+      host: "linear.app",
+      productName: "Linear",
+      oneLiner: "Issue tracking",
+      category: "DevTools",
+      competitors: ["Jira"],
+      painKeywords: ["slow"],
+    },
+    sourcesUsed: { serper: true, hnAlgolia: true, llm: "gemini" },
+    scoredLeads: [makeScoredLead(0)],
+  });
+
+  assert.equal(claimCachedScanUser("anon-scan-1", "user-a"), true);
+  assert.equal(claimCachedScanUser("anon-scan-1", "user-b"), false);
+
+  const userAScans = listCachedScansForUser("user-a");
+  assert.equal(userAScans.length, 1);
+  assert.equal(userAScans[0].scanId, "anon-scan-1");
+  assert.equal(listCachedScansForUser("user-b").length, 0);
 });

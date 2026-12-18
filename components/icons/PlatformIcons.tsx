@@ -1,4 +1,5 @@
 import type { SVGProps } from "react";
+import type { Platform } from "@/lib/radar/types";
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -470,4 +471,62 @@ export function BellIcon({ className, ...props }: IconProps) {
       <path d="M10 18.25a2 2 0 0 0 4 0" />
     </svg>
   );
+}
+
+export function SearchIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="11" cy="11" r="6.75" />
+      <path d="m16 16 4.25 4.25" />
+    </svg>
+  );
+}
+
+export function MenuIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M4.5 7h15" />
+      <path d="M4.5 12h15" />
+      <path d="M4.5 17h15" />
+    </svg>
+  );
+}
+
+export function PlatformIcon({
+  platform,
+  className = "h-3.5 w-3.5",
+}: {
+  platform: Platform;
+  className?: string;
+}) {
+  switch (platform) {
+    case "reddit":
+      return <RedditIcon className={className} />;
+    case "hn":
+      return <HackerNewsIcon className={className} />;
+    case "x":
+      return <XIcon tone="light" className={className} />;
+    case "linkedin":
+      return <LinkedInIcon className={className} />;
+  }
 }

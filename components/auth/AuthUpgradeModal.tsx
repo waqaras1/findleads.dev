@@ -25,7 +25,8 @@ interface AuthUpgradeModalProps {
   lockedCount: number;
   activeScanId: string | null;
   onClose: () => void;
-  onAuthSuccess: () => Promise<void> | void;
+  onAuthSuccess: (flowMode: "auth" | "upgrade") => Promise<void> | void;
+  onOpenDashboard?: () => void;
 }
 
 export function AuthUpgradeModal({
@@ -37,6 +38,7 @@ export function AuthUpgradeModal({
   activeScanId,
   onClose,
   onAuthSuccess,
+  onOpenDashboard,
 }: AuthUpgradeModalProps) {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -157,7 +159,7 @@ export function AuthUpgradeModal({
               <AuthCredentialsForm
                 initialMode={mode === "upgrade" ? "signup" : "signin"}
                 onSuccess={async () => {
-                  await onAuthSuccess();
+                  await onAuthSuccess(mode);
                   if (mode === "auth") {
                     onClose();
                   }
@@ -166,22 +168,30 @@ export function AuthUpgradeModal({
             </>
           ) : isPro ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-4">
-                <p className="text-sm font-semibold text-emerald-200">
-                  Your Pro plan is active
+              <div className="rounded-xl border border-white/[0.12] bg-[#111114] p-4">
+                <p className="inline-flex items-center gap-2 text-sm font-semibold text-white">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full bg-[#10B981]"
+                  />
+                  <span>Your Pro plan is active</span>
                 </p>
-                <p className="mt-1 text-xs text-zinc-300">
-                  Signed in as <span className="font-mono">{user.email}</span>.
-                  All live buyer threads, Reply Studio tones, and your Saved
-                  Pipeline are unlocked.
+                <p className="mt-1.5 text-xs leading-[1.55] text-zinc-400">
+                  Signed in as{" "}
+                  <span className="font-mono text-zinc-200">{user.email}</span>.
+                  All live buyer threads, Reply Studio tones, and your workspace
+                  pipeline are unlocked.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={onClose}
-                className="w-full cursor-pointer rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2.5 text-xs font-medium text-white hover:bg-white/[0.09]"
+                onClick={() => {
+                  onClose();
+                  onOpenDashboard?.();
+                }}
+                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
               >
-                Back to Radar
+                <span>Open Dashboard</span>
               </button>
             </div>
           ) : (

@@ -117,8 +117,8 @@ export async function POST(request: Request) {
           userId: userCtx.user.id,
         },
       },
-      success_url: `${appUrl}/?upgraded=true${scanQuery}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${appUrl}/?checkout_canceled=true${scanQuery}#pricing`,
+      success_url: `${appUrl}/dashboard?upgraded=true${scanQuery}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appUrl}/dashboard?checkout_canceled=true${scanQuery}`,
     };
 
     let session: Stripe.Checkout.Session;

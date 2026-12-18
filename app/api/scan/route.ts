@@ -7,7 +7,7 @@ import { extractProductProfile } from "@/lib/radar/profiler";
 import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
-import { saveCompletedScan } from "@/lib/radar/store";
+import { claimScanForUser, saveCompletedScan } from "@/lib/radar/store";
 
 export const dynamic = "force-dynamic";
 
@@ -123,7 +123,10 @@ export async function POST(request: Request) {
 
     if (!bypassCache) {
       const cached = getCachedScanByHost(validated.host);
-      if (cached) {
+      if (cached && (!userCtx.user || !cached.userId || cached.userId === userCtx.user.id)) {
+        if (userCtx.user && !cached.userId) {
+          await claimScanForUser(cached.scanId, userCtx.user.id);
+        }
         return NextResponse.json(buildScanResponse(cached, isPro), {
           status: 200,
           headers: { "Cache-Control": "no-store" },

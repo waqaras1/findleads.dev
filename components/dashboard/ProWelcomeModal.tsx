@@ -314,10 +314,10 @@ export function ProWelcomeModal({
                 className="fl-pro-rise rounded-xl border border-white/[0.08] bg-[#111114]/90 p-3 sm:p-3.5"
               >
                 <p className="text-[12.5px] font-semibold text-white">
-                  24/7 Monitors &amp; CRM
+                  Lead Research &amp; Monitors
                 </p>
                 <p className="mt-1 text-[11.5px] leading-snug text-zinc-400">
-                  Recurring buyer alerts, brand voice &amp; CSV export.
+                  100 verified lookups/mo, 24/7 alerts &amp; CRM export.
                 </p>
               </div>
             </div>

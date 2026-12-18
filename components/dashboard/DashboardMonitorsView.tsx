@@ -19,6 +19,7 @@ import {
   SearchIcon,
   SearchTrendIcon,
   TrashIcon,
+  UserSearchIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
@@ -97,6 +98,7 @@ interface DashboardMonitorsViewProps {
   onDeleteMonitor: (id: string) => Promise<void>;
   onMarkHitsRead: (hitIds?: string[]) => Promise<void>;
   onDraftReply: (lead: UnlockedPublicLead) => void;
+  onFindContact?: (lead: UnlockedPublicLead) => void;
   onSaveLead: (lead: UnlockedPublicLead) => void;
   onUpgradeCheckout: () => void;
 }
@@ -141,6 +143,7 @@ export function DashboardMonitorsView({
   onDeleteMonitor,
   onMarkHitsRead,
   onDraftReply,
+  onFindContact,
   onSaveLead,
   onUpgradeCheckout,
 }: DashboardMonitorsViewProps) {
@@ -896,6 +899,21 @@ export function DashboardMonitorsView({
                           <span>Open Thread</span>
                           <ExternalLinkIcon className="h-3.5 w-3.5" />
                         </a>
+
+                        {onFindContact && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!hit.isRead) void onMarkHitsRead([hit.id]);
+                              onFindContact(unlockedLead);
+                            }}
+                            title="Research this person's email and profiles"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                          >
+                            <UserSearchIcon className="h-3.5 w-3.5 text-zinc-400" />
+                            <span>Find Contact</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"

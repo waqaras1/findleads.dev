@@ -11,6 +11,7 @@ import {
   RedditIcon,
   SearchIcon,
   TrashIcon,
+  UserSearchIcon,
 } from "@/components/icons/PlatformIcons";
 import { calculateSafeReplyRatio } from "@/lib/radar/brand-voice";
 import { buildPipelineCsv } from "@/lib/radar/csv";
@@ -68,6 +69,7 @@ interface DashboardPipelineViewProps {
   onUpdateNotes: (id: string, notes: string | null) => Promise<boolean>;
   onDeleteLead: (id: string) => Promise<void>;
   onDraftReply: (lead: UnlockedPublicLead) => void;
+  onFindContact?: (lead: SavedLead) => void;
   onNavigateToSearch: () => void;
   onUpgradeCheckout: () => void;
 }
@@ -80,6 +82,7 @@ export function DashboardPipelineView({
   onUpdateNotes,
   onDeleteLead,
   onDraftReply,
+  onFindContact,
   onNavigateToSearch,
   onUpgradeCheckout,
 }: DashboardPipelineViewProps) {
@@ -544,6 +547,19 @@ export function DashboardPipelineView({
                             <span className="text-[11.5px] font-medium text-zinc-400">
                               {lead.intentType}
                             </span>
+                            {lead.contactEmail && (
+                              <>
+                                <span
+                                  className="text-zinc-700"
+                                  aria-hidden="true"
+                                >
+                                  ·
+                                </span>
+                                <span className="font-mono text-[11px] text-zinc-300">
+                                  {lead.contactEmail}
+                                </span>
+                              </>
+                            )}
                             {savedNoteNoticeId === lead.id && (
                               <>
                                 <span
@@ -638,6 +654,18 @@ export function DashboardPipelineView({
                             <span>Open Thread</span>
                             <ExternalLinkIcon className="h-3.5 w-3.5" />
                           </a>
+
+                          {onFindContact && (
+                            <button
+                              type="button"
+                              onClick={() => onFindContact(lead)}
+                              title="Research this person's email and profiles"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                            >
+                              <UserSearchIcon className="h-3.5 w-3.5 text-zinc-400" />
+                              <span>Find Contact</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"

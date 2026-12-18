@@ -1,0 +1,899 @@
+import {
+  extractEmailsFromText,
+  isGenericRoleEmail,
+  isPlaceholderOrJunkEmail,
+} from "./email-waterfall.ts";
+import { isPlausiblePersonName } from "./person-name.ts";
+import type {
+  DiscoveredEmail,
+  LeadSocials,
+  ResearchLeadContext,
+  ResearchSourceCitation,
+} from "./types.ts";
+import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
+
+const LINKEDIN_TIMEOUT_MS = 7_000;
+const EXA_TIMEOUT_MS = 5_500;
+const X_TIMEOUT_MS = 5_000;
+const GITHUB_TIMEOUT_MS = 4_500;
+const SERPER_TIMEOUT_MS = 5_000;
+
+const SOCIAL_OR_COMMUNITY_HOSTS = new Set([
+  "linkedin.com",
+  "x.com",
+  "twitter.com",
+  "github.com",
+  "reddit.com",
+  "bsky.app",
+  "news.ycombinator.com",
+  "ycombinator.com",
+  "stackoverflow.com",
+  "indiehackers.com",
+  "facebook.com",
+  "instagram.com",
+  "youtube.com",
+  "t.co",
+  "bit.ly",
+  "lnkd.in",
+]);
+
+const GENERIC_AMBIGUOUS_SINGLE_WORDS = new Set([
+  "alex",
+  "john",
+  "mike",
+  "michael",
+  "david",
+  "sarah",
+  "chris",
+  "mark",
+  "sam",
+  "ben",
+  "dan",
+  "matt",
+  "james",
+  "founder",
+  "ceo",
+  "cto",
+  "help",
+  "test",
+  "hello",
+  "hi",
+  "research",
+  "find",
+]);
+
+export interface ParsedEntityHints {
+  rawPrompt: string;
+  linkedinUrl: string | null;
+  xHandle: string | null;
+  githubUsername: string | null;
+  redditHandle: string | null;
+  explicitEmail: string | null;
+  domain: string | null;
+  websiteUrl: string | null;
+  nameHint: string | null;
+  companyHint: string | null;
+  ambiguousPrompt: boolean;
+  clarifyingQuestion: string | null;
+}
+
+function cleanText(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
+}
+
+function extractDomainIfCompany(rawHost: string): string | null {
+  const clean = rawHost.trim().toLowerCase().replace(/^www\./, "");
+  if (!clean || !clean.includes(".")) return null;
+  for (const blocked of SOCIAL_OR_COMMUNITY_HOSTS) {
+    if (clean === blocked || clean.endsWith(`.${blocked}`)) return null;
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) return null;
+  return clean;
+}
+
+export function parseEntityHints(
+  prompt: string,
+  leadContext?: ResearchLeadContext
+): ParsedEntityHints {
+  const trimmed = cleanText(prompt);
+  let linkedinUrl: string | null = null;
+  let xHandle: string | null = null;
+  let githubUsername: string | null = null;
+  let redditHandle: string | null = null;
+  let explicitEmail: string | null = null;
+  let domain: string | null = null;
+  let websiteUrl: string | null = null;
+  let nameHint: string | null = null;
+  let companyHint: string | null = leadContext?.companyHint?.trim() || null;
+
+  // 1. Scan prompt + optional leadContext URL/author for direct profile identifiers
+  const combinedInspect = [
+    trimmed,
+    leadContext?.url ?? "",
+    leadContext?.author ?? "",
+    leadContext?.authorHeadline ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const liMatch = combinedInspect.match(
+    /https?:\/\/(?:[\w.]+\.)?linkedin\.com\/in\/([a-zA-Z0-9\-_%]+)/i
+  );
+  if (liMatch?.[1]) {
+    linkedinUrl = `https://www.linkedin.com/in/${liMatch[1]}`;
+  } else {
+    const bareLi = trimmed.match(/\blinkedin\.com\/in\/([a-zA-Z0-9\-_%]+)/i);
+    if (bareLi?.[1]) {
+      linkedinUrl = `https://www.linkedin.com/in/${bareLi[1]}`;
+    }
+  }
+
+  const ghMatch = combinedInspect.match(
+    /(?:https?:\/\/)?(?:www\.)?github\.com\/([a-zA-Z0-9-]{1,39})(?:\/|$|\s)/i
+  );
+  if (
+    ghMatch?.[1] &&
+    !/^(features|pricing|issues|pulls|orgs|topics|explore)$/i.test(ghMatch[1])
+  ) {
+    githubUsername = ghMatch[1];
+  }
+
+  const xUrlMatch = combinedInspect.match(
+    /(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/([a-zA-Z0-9_]{1,30})(?:\/|\s|$)/i
+  );
+  if (
+    xUrlMatch?.[1] &&
+    !/^(i|intent|share|search|home|explore)$/i.test(xUrlMatch[1])
+  ) {
+    xHandle = xUrlMatch[1];
+  } else {
+    const atMatch = trimmed.match(/(?:^|\s)@([a-zA-Z0-9_]{2,30})\b/);
+    if (atMatch?.[1]) {
+      xHandle = atMatch[1];
+    } else if (
+      leadContext?.platform === "x" &&
+      typeof leadContext.author === "string"
+    ) {
+      const ctxHandle = leadContext.author.trim().replace(/^@/, "");
+      if (/^[a-zA-Z0-9_]{2,30}$/.test(ctxHandle)) {
+        xHandle = ctxHandle;
+      }
+    }
+  }
+
+  const redditMatch = combinedInspect.match(/\bu\/([a-zA-Z0-9_-]{2,32})\b/i);
+  if (redditMatch?.[1]) {
+    redditHandle = redditMatch[1];
+  }
+
+  const emailMatch = combinedInspect.match(
+    /\b([a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})\b/i
+  );
+  if (emailMatch?.[1] && !isPlaceholderOrJunkEmail(emailMatch[1])) {
+    explicitEmail = emailMatch[1].toLowerCase();
+    const emailDomain = extractDomainIfCompany(explicitEmail.split("@")[1] ?? "");
+    if (emailDomain && !/^(gmail\.com|yahoo\.com|outlook\.com|icloud\.com|hotmail\.com|proton\.me|protonmail\.com)$/i.test(emailDomain)) {
+      domain = emailDomain;
+      websiteUrl = `https://${emailDomain}`;
+    }
+  }
+
+  // Extract explicit company domain or URL from prompt (excluding social platforms)
+  for (const urlMatch of trimmed.matchAll(
+    /(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(\/[^\s]*)?/gi
+  )) {
+    const rawHost = urlMatch[1];
+    if (!rawHost) continue;
+    const candidateDomain = extractDomainIfCompany(rawHost);
+    if (candidateDomain) {
+      domain = domain ?? candidateDomain;
+      websiteUrl = websiteUrl ?? `https://${candidateDomain}`;
+      break;
+    }
+  }
+
+  // Parse "Name at Company" / "Name @ Company" / "Name, Company" / "Name - Company"
+  const strippedForName = trimmed
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\b(?:linkedin|github|reddit)\.com\/\S+/gi, " ")
+    .replace(/\b(?:x|twitter)\.com\/\S+/gi, " ")
+    .replace(/\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b/gi, " ")
+    .replace(/(?:^|\s)@[a-zA-Z0-9_]{2,30}\b/g, " ")
+    .replace(
+      /^(?:research|find|lookup|look up|who is|enrich)\s+(?:contact\s+(?:for|on)\s+)?/i,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const atSplit = strippedForName.match(
+    /^([A-Za-z][A-Za-z'’.\-\s]{2,45}?)\s+(?:at|from|of|@|,|\-|–)\s+([A-Za-z0-9][A-Za-z0-9&.'’\-\s]{1,50})$/i
+  );
+  if (atSplit?.[1] && atSplit?.[2]) {
+    const candidatePerson = cleanText(atSplit[1]);
+    const candidateComp = cleanText(atSplit[2]).replace(/\b(?:email|contact|linkedin)\b/gi, "").trim();
+    if (isPlausiblePersonName(candidatePerson)) {
+      nameHint = candidatePerson;
+    }
+    if (candidateComp && !companyHint) {
+      companyHint = candidateComp;
+    }
+  } else {
+    // Check if stripped text itself starts with a plausible 2-word person name
+    const cleanCandidate = strippedForName
+      .replace(/\b(?:linkedin|email|contact|company|domain)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (isPlausiblePersonName(cleanCandidate)) {
+      nameHint = cleanCandidate;
+    } else if (
+      !nameHint &&
+      leadContext?.author &&
+      !leadContext.author.startsWith("@") &&
+      !leadContext.author.startsWith("u/") &&
+      isPlausiblePersonName(leadContext.author)
+    ) {
+      nameHint = cleanText(leadContext.author);
+    }
+  }
+
+  // Extract company hint from authorHeadline like "CTO @ Acme" or "Founder at Linear"
+  if (!companyHint && leadContext?.authorHeadline) {
+    const headlineComp = leadContext.authorHeadline.match(
+      /(?:@|\bat\b|\bof\b)\s*([A-Z][A-Za-z0-9&.\-\s]{1,36})/
+    );
+    if (headlineComp?.[1]) {
+      companyHint = cleanText(headlineComp[1]).split(/[|,·•]/)[0]?.trim() || null;
+    }
+  }
+
+  const wordTokens = strippedForName.split(" ").filter(Boolean);
+  const hasDirectAnchor = Boolean(
+    linkedinUrl ||
+      xHandle ||
+      githubUsername ||
+      redditHandle ||
+      explicitEmail ||
+      domain ||
+      leadContext?.author ||
+      leadContext?.url
+  );
+  const looksSingleCommonWord =
+    !hasDirectAnchor &&
+    wordTokens.length <= 1 &&
+    (wordTokens.length === 0 ||
+      GENERIC_AMBIGUOUS_SINGLE_WORDS.has(wordTokens[0].toLowerCase()) ||
+      wordTokens[0].length < 4);
+
+  const ambiguousPrompt = Boolean(looksSingleCommonWord);
+  const clarifyingQuestion = ambiguousPrompt
+    ? "Who are we researching? Share a full name + company, a LinkedIn /in/ URL, an @handle, or a domain."
+    : null;
+
+  return {
+    rawPrompt: trimmed,
+    linkedinUrl,
+    xHandle,
+    githubUsername,
+    redditHandle,
+    explicitEmail,
+    domain,
+    websiteUrl,
+    nameHint,
+    companyHint,
+    ambiguousPrompt,
+    clarifyingQuestion,
+  };
+}
+
+export interface LinkedInProfileData {
+  fullName: string | null;
+  headline: string | null;
+  location: string | null;
+  avatarUrl: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  emails: DiscoveredEmail[];
+  socials: LeadSocials;
+  recentSignals: Array<{ text: string; url?: string | null; source: string }>;
+  sourceUrl: string;
+}
+
+function normalizeCompanyDomainFromUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    const candidate = /^https?:\/\//i.test(rawUrl.trim())
+      ? rawUrl.trim()
+      : `https://${rawUrl.trim()}`;
+    const host = new URL(candidate).hostname.toLowerCase().replace(/^www\./, "");
+    return extractDomainIfCompany(host);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLinkedInProfile(
+  linkedinUrl: string
+): Promise<LinkedInProfileData | null> {
+  const apiKey = process.env.SCRAPECREATORS_API_KEY?.trim();
+  if (!apiKey || !linkedinUrl) return null;
+
+  try {
+    const response = await fetch(
+      `https://api.scrapecreators.com/v1/linkedin/profile?url=${encodeURIComponent(
+        linkedinUrl
+      )}`,
+      {
+        method: "GET",
+        headers: {
+          "x-api-key": apiKey,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as Record<string, unknown>;
+    const root =
+      payload.data && typeof payload.data === "object"
+        ? (payload.data as Record<string, unknown>)
+        : payload;
+
+    const fullNameRaw =
+      typeof root.name === "string"
+        ? root.name
+        : typeof root.fullName === "string"
+          ? root.fullName
+          : [root.firstName, root.lastName]
+              .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
+              .join(" ");
+    const fullName = fullNameRaw.trim() || null;
+
+    const headline =
+      typeof root.headline === "string"
+        ? cleanText(root.headline).slice(0, 140)
+        : typeof root.subTitle === "string"
+          ? cleanText(root.subTitle).slice(0, 140)
+          : null;
+
+    const location =
+      typeof root.location === "string"
+        ? cleanText(root.location).slice(0, 90)
+        : typeof root.city === "string"
+          ? cleanText(root.city).slice(0, 90)
+          : null;
+
+    const avatarUrl =
+      typeof root.image === "string"
+        ? root.image.trim()
+        : typeof root.avatar === "string"
+          ? root.avatar.trim()
+          : typeof root.profilePicture === "string"
+            ? root.profilePicture.trim()
+            : null;
+
+    const experiences = Array.isArray(root.experience)
+      ? root.experience
+      : Array.isArray(root.positions)
+        ? root.positions
+        : [];
+    const firstExp =
+      experiences[0] && typeof experiences[0] === "object"
+        ? (experiences[0] as Record<string, unknown>)
+        : null;
+
+    const companyName =
+      typeof firstExp?.companyName === "string"
+        ? cleanText(firstExp.companyName)
+        : typeof firstExp?.company === "string"
+          ? cleanText(firstExp.company)
+          : typeof root.company === "string"
+            ? cleanText(root.company)
+            : null;
+
+    const companyUrlCandidate =
+      typeof firstExp?.companyUrl === "string"
+        ? firstExp.companyUrl
+        : typeof firstExp?.website === "string"
+          ? firstExp.website
+          : typeof root.website === "string"
+            ? root.website
+            : null;
+    const companyDomain = normalizeCompanyDomainFromUrl(companyUrlCandidate);
+
+    const aboutText = [
+      typeof root.about === "string" ? root.about : "",
+      typeof root.summary === "string" ? root.summary : "",
+      headline ?? "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const emails = extractEmailsFromText(
+      aboutText,
+      linkedinUrl,
+      "LinkedIn profile"
+    );
+
+    const socials: LeadSocials = { linkedin: linkedinUrl };
+    if (companyDomain) {
+      socials.website = `https://${companyDomain}`;
+    }
+
+    const recentSignals: Array<{ text: string; url?: string | null; source: string }> =
+      [];
+    const activity = Array.isArray(root.activity)
+      ? root.activity
+      : Array.isArray(root.posts)
+        ? root.posts
+        : Array.isArray(root.recent_posts)
+          ? root.recent_posts
+          : [];
+
+    for (const entry of activity.slice(0, 3)) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const text =
+        typeof item.text === "string"
+          ? item.text
+          : typeof item.title === "string"
+            ? item.title
+            : typeof item.commentary === "string"
+              ? item.commentary
+              : "";
+      const cleaned = cleanText(text).slice(0, 180);
+      if (!cleaned) continue;
+      recentSignals.push({
+        text: cleaned,
+        url: typeof item.url === "string" ? item.url : linkedinUrl,
+        source: "LinkedIn",
+      });
+    }
+
+    if (!fullName && !headline && recentSignals.length === 0) return null;
+
+    return {
+      fullName,
+      headline,
+      location,
+      avatarUrl,
+      companyName,
+      companyDomain,
+      emails,
+      socials,
+      recentSignals,
+      sourceUrl: linkedinUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildExaPeopleRequestBody(query: string): {
+  query: string;
+  category: "people";
+  numResults: number;
+  contents: { highlights: true };
+} {
+  return {
+    query,
+    category: "people",
+    numResults: 5,
+    contents: { highlights: true },
+  };
+}
+
+export interface ExaPeopleResult {
+  matches: Array<{
+    title: string;
+    url: string;
+    highlightText: string;
+  }>;
+  socials: LeadSocials;
+  emails: DiscoveredEmail[];
+  citations: ResearchSourceCitation[];
+}
+
+export async function searchPeopleExa(
+  query: string
+): Promise<ExaPeopleResult | null> {
+  const apiKey = process.env.EXA_API_KEY?.trim();
+  if (!apiKey || !query.trim()) return null;
+
+  try {
+    const response = await fetch("https://api.exa.ai/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(EXA_TIMEOUT_MS),
+      headers: {
+        "x-api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(buildExaPeopleRequestBody(query.trim())),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      results?: Array<{
+        title?: string;
+        url?: string;
+        highlights?: string[];
+        text?: string;
+      }>;
+    };
+
+    const matches: ExaPeopleResult["matches"] = [];
+    let socials: LeadSocials = {};
+    const emails: DiscoveredEmail[] = [];
+    const citations: ResearchSourceCitation[] = [];
+
+    for (const item of payload.results ?? []) {
+      const url = typeof item.url === "string" ? item.url.trim() : "";
+      if (!url) continue;
+      const title =
+        typeof item.title === "string" ? cleanText(item.title) : url;
+      const highlightText = Array.isArray(item.highlights)
+        ? cleanText(item.highlights.join(" "))
+        : typeof item.text === "string"
+          ? cleanText(item.text.slice(0, 320))
+          : "";
+
+      matches.push({ title, url, highlightText });
+
+      const classified = classifySocialUrl(url);
+      if (classified) {
+        socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+      }
+      citations.push({
+        title: title.slice(0, 90),
+        url,
+        kind:
+          classified?.key === "linkedin"
+            ? "linkedin"
+            : classified?.key === "x"
+              ? "x"
+              : classified?.key === "github"
+                ? "github"
+                : "web",
+      });
+
+      if (highlightText) {
+        emails.push(
+          ...extractEmailsFromText(highlightText, url, "Web profile snippet")
+        );
+      }
+    }
+
+    return { matches, socials, emails, citations };
+  } catch {
+    return null;
+  }
+}
+
+export interface XUserProfileData {
+  handle: string;
+  fullName: string | null;
+  bio: string | null;
+  location: string | null;
+  followers: number | null;
+  websiteUrl: string | null;
+  companyDomain: string | null;
+  avatarUrl: string | null;
+  emails: DiscoveredEmail[];
+  profileUrl: string;
+}
+
+export async function fetchXUserProfile(
+  rawHandle: string
+): Promise<XUserProfileData | null> {
+  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
+  const handle = rawHandle.trim().replace(/^@/, "");
+  if (!apiKey || !handle) return null;
+
+  try {
+    const response = await fetch(
+      `https://api.twitterapi.io/twitter/user/info?userName=${encodeURIComponent(
+        handle
+      )}`,
+      {
+        method: "GET",
+        headers: {
+          "X-API-Key": apiKey,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(X_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      status?: string;
+      data?: {
+        unavailable?: boolean;
+        userName?: string;
+        name?: string;
+        description?: string;
+        location?: string;
+        followers?: number;
+        profilePicture?: string;
+        url?: string;
+        entities?: {
+          url?: {
+            urls?: Array<{ expanded_url?: string }>;
+          };
+          description?: {
+            urls?: Array<{ expanded_url?: string }>;
+          };
+        };
+      };
+    };
+
+    if (payload.status !== "success" || !payload.data || payload.data.unavailable) {
+      return null;
+    }
+
+    const user = payload.data;
+    const expandedSite =
+      user.entities?.url?.urls?.[0]?.expanded_url ??
+      user.entities?.description?.urls?.[0]?.expanded_url ??
+      user.url ??
+      null;
+    const companyDomain = normalizeCompanyDomainFromUrl(expandedSite);
+    const bio = typeof user.description === "string" ? cleanText(user.description) : null;
+    const profileUrl = `https://x.com/${user.userName || handle}`;
+
+    const emails = bio
+      ? extractEmailsFromText(bio, profileUrl, "X bio")
+      : [];
+
+    return {
+      handle: user.userName || handle,
+      fullName: typeof user.name === "string" ? cleanText(user.name) : null,
+      bio,
+      location:
+        typeof user.location === "string" && user.location.trim()
+          ? cleanText(user.location)
+          : null,
+      followers:
+        typeof user.followers === "number" && Number.isFinite(user.followers)
+          ? user.followers
+          : null,
+      websiteUrl: companyDomain ? `https://${companyDomain}` : null,
+      companyDomain,
+      avatarUrl:
+        typeof user.profilePicture === "string" ? user.profilePicture : null,
+      emails,
+      profileUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface GitHubProfileData {
+  username: string;
+  fullName: string | null;
+  bio: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  websiteUrl: string | null;
+  location: string | null;
+  xHandle: string | null;
+  avatarUrl: string | null;
+  emails: DiscoveredEmail[];
+  profileUrl: string;
+}
+
+export async function fetchGitHubProfile(
+  rawUsername: string
+): Promise<GitHubProfileData | null> {
+  const username = rawUsername.trim().replace(/^@/, "");
+  if (!username) return null;
+
+  const token = process.env.GITHUB_TOKEN?.trim();
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "FindLeadsResearch/1.0",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    const [userRes, eventsRes] = await Promise.allSettled([
+      fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
+        headers,
+        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+      }),
+      fetch(
+        `https://api.github.com/users/${encodeURIComponent(
+          username
+        )}/events/public?per_page=15`,
+        {
+          headers,
+          signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+        }
+      ),
+    ]);
+
+    if (userRes.status !== "fulfilled" || !userRes.value.ok) return null;
+    const userJson = (await userRes.value.json()) as {
+      login?: string;
+      name?: string | null;
+      bio?: string | null;
+      company?: string | null;
+      blog?: string | null;
+      location?: string | null;
+      email?: string | null;
+      twitter_username?: string | null;
+      avatar_url?: string | null;
+      html_url?: string | null;
+    };
+
+    const profileUrl =
+      userJson.html_url || `https://github.com/${userJson.login || username}`;
+    const emails: DiscoveredEmail[] = [];
+
+    if (
+      typeof userJson.email === "string" &&
+      !isPlaceholderOrJunkEmail(userJson.email)
+    ) {
+      const clean = userJson.email.trim().toLowerCase();
+      emails.push({
+        email: clean,
+        status: "public",
+        source: "GitHub profile",
+        sourceUrl: profileUrl,
+        isGeneric: isGenericRoleEmail(clean),
+      });
+    }
+
+    if (eventsRes.status === "fulfilled" && eventsRes.value.ok) {
+      const events = (await eventsRes.value.json()) as Array<{
+        payload?: {
+          commits?: Array<{
+            author?: { email?: string; name?: string };
+          }>;
+        };
+      }>;
+
+      if (Array.isArray(events)) {
+        for (const event of events) {
+          for (const commit of event.payload?.commits ?? []) {
+            const rawEmail = commit.author?.email?.trim().toLowerCase() ?? "";
+            if (
+              !rawEmail ||
+              rawEmail.includes("noreply.github.com") ||
+              isPlaceholderOrJunkEmail(rawEmail)
+            ) {
+              continue;
+            }
+            if (!emails.some((entry) => entry.email === rawEmail)) {
+              emails.push({
+                email: rawEmail,
+                status: "public",
+                source: "GitHub public activity",
+                sourceUrl: profileUrl,
+                isGeneric: isGenericRoleEmail(rawEmail),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    const companyDomain = normalizeCompanyDomainFromUrl(userJson.blog);
+    const companyName =
+      typeof userJson.company === "string" && userJson.company.trim()
+        ? cleanText(userJson.company).replace(/^@/, "")
+        : null;
+
+    return {
+      username: userJson.login || username,
+      fullName: userJson.name ? cleanText(userJson.name) : null,
+      bio: userJson.bio ? cleanText(userJson.bio) : null,
+      companyName,
+      companyDomain,
+      websiteUrl: companyDomain ? `https://${companyDomain}` : null,
+      location: userJson.location ? cleanText(userJson.location) : null,
+      xHandle: userJson.twitter_username?.trim() || null,
+      avatarUrl: userJson.avatar_url || null,
+      emails,
+      profileUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface SerperXRayResult {
+  hits: Array<{ title: string; link: string; snippet: string }>;
+  socials: LeadSocials;
+  candidateDomains: string[];
+  emails: DiscoveredEmail[];
+  citations: ResearchSourceCitation[];
+}
+
+export async function searchPersonSerperXRay(
+  query: string
+): Promise<SerperXRayResult | null> {
+  const apiKey = process.env.SERPER_API_KEY?.trim();
+  if (!apiKey || !query.trim()) return null;
+
+  try {
+    const response = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(SERPER_TIMEOUT_MS),
+      headers: {
+        "X-API-KEY": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ q: query.trim(), num: 6 }),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      organic?: Array<{
+        title?: string;
+        link?: string;
+        snippet?: string;
+      }>;
+    };
+
+    const hits: SerperXRayResult["hits"] = [];
+    let socials: LeadSocials = {};
+    const candidateDomains: string[] = [];
+    const emails: DiscoveredEmail[] = [];
+    const citations: ResearchSourceCitation[] = [];
+
+    for (const item of payload.organic ?? []) {
+      const link = typeof item.link === "string" ? item.link.trim() : "";
+      if (!link) continue;
+      const title =
+        typeof item.title === "string" ? cleanText(item.title) : link;
+      const snippet =
+        typeof item.snippet === "string" ? cleanText(item.snippet) : "";
+      hits.push({ title, link, snippet });
+
+      const classified = classifySocialUrl(link);
+      if (classified) {
+        socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+      } else {
+        const companyDom = normalizeCompanyDomainFromUrl(link);
+        if (
+          companyDom &&
+          !/^(medium\.com|substack\.com|wikipedia\.org|crunchbase\.com|g2\.com|capterra\.com|zoominfo\.com|rocketreach\.co|apollo\.io)$/i.test(
+            companyDom
+          ) &&
+          !candidateDomains.includes(companyDom)
+        ) {
+          candidateDomains.push(companyDom);
+        }
+      }
+
+      citations.push({
+        title: title.slice(0, 90),
+        url: link,
+        kind:
+          classified?.key === "linkedin"
+            ? "linkedin"
+            : classified?.key === "x"
+              ? "x"
+              : classified?.key === "github"
+                ? "github"
+                : "web",
+      });
+
+      if (snippet) {
+        emails.push(
+          ...extractEmailsFromText(snippet, link, "Public search listing")
+        );
+      }
+    }
+
+    return { hits, socials, candidateDomains, emails, citations };
+  } catch {
+    return null;
+  }
+}

@@ -778,6 +778,27 @@ export function PlayIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function UserSearchIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="10" cy="8" r="4" />
+      <path d="M3.5 19.5c.8-3 3.4-4.5 6.5-4.5 1.3 0 2.5.3 3.5.9" />
+      <circle cx="17" cy="16.5" r="3" />
+      <path d="m19.5 19 2 2" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

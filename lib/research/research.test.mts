@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sanitizeSynthesizedDossier } from "./agent.ts";
+import {
+  buildPriorityOwnerPatterns,
+  decodeCloudflareEmail,
+  extractEmailsFromText,
+  findEmailWithIcypeas,
+  GENERIC_ROLE_LOCAL_PARTS,
+  generateCorporateEmailPatterns,
+  isGenericRoleEmail,
+  mapMillionVerifierResult,
+  rankDiscoveredEmails,
+} from "./email-waterfall.ts";
+import {
+  isBlockedIp,
+  UnsafeUrlError,
+  validatePublicUrlSyntax,
+} from "./safe-fetch.ts";
+import {
+  buildExaPeopleRequestBody,
+  parseEntityHints,
+} from "./tools.ts";
+import type { LeadDossier } from "./types.ts";
+
+test("parseEntityHints extracts LinkedIn, X, GitHub, Reddit, domains, and detects ambiguous single-word prompts", () => {
+  const li = parseEntityHints(
+    "https://www.linkedin.com/in/peer-richelsen-cal/?utm_source=share"
+  );
+  assert.equal(li.linkedinUrl, "https://www.linkedin.com/in/peer-richelsen-cal");
+  assert.equal(li.ambiguousPrompt, false);
+
+  const x = parseEntityHints("@rauchg vercel.com");
+  assert.equal(x.xHandle, "rauchg");
+  assert.equal(x.domain, "vercel.com");
+  assert.equal(x.ambiguousPrompt, false);
+
+  const gh = parseEntityHints("Check github.com/karri-linear");
+  assert.equal(gh.githubUsername, "karri-linear");
+  assert.equal(gh.ambiguousPrompt, false);
+
+  const rd = parseEntityHints("Research u/founder_bob from r/SaaS", {
+    platform: "reddit",
+    author: "u/founder_bob",
+    authorHeadline: "Founder at MetricFlow",
+    community: "r/SaaS",
+  });
+  assert.equal(rd.redditHandle, "founder_bob");
+  assert.equal(rd.companyHint, "MetricFlow");
+  assert.equal(rd.ambiguousPrompt, false);
+
+  const named = parseEntityHints("Karri Saarinen at Linear");
+  assert.equal(named.nameHint, "Karri Saarinen");
+  assert.equal(named.companyHint, "Linear");
+  assert.equal(named.ambiguousPrompt, false);
+
+  const ambiguous = parseEntityHints("alex");
+  assert.equal(ambiguous.ambiguousPrompt, true);
+  assert.ok(ambiguous.clarifyingQuestion);
+});
+
+test("safe-fetch SSRF guard blocks loopback, metadata, private ranges, IPv6 ::1, and non-HTTP protocols", () => {
+  assert.equal(isBlockedIp("127.0.0.1"), true);
+  assert.equal(isBlockedIp("169.254.169.254"), true);
+  assert.equal(isBlockedIp("10.0.0.1"), true);
+  assert.equal(isBlockedIp("192.168.1.5"), true);
+  assert.equal(isBlockedIp("::1"), true);
+  assert.equal(isBlockedIp("fe80::1"), true);
+  assert.equal(isBlockedIp("8.8.8.8"), false);
+
+  assert.throws(
+    () => validatePublicUrlSyntax("file:///etc/passwd"),
+    UnsafeUrlError
+  );
+  assert.throws(
+    () => validatePublicUrlSyntax("http://localhost:3000/api"),
+    UnsafeUrlError
+  );
+  assert.equal(
+    validatePublicUrlSyntax("https://cal.com/pricing").hostname,
+    "cal.com"
+  );
+});
+
+test("email-waterfall decodes Cloudflare obfuscation, builds corporate patterns, and maps verifier statuses", async () => {
+  // CF hex encoding for "jane@acme.io" with key 0x2a: 2a 40 4b 44 4f 6a 4b 49 47 4f 04 43 45
+  const sampleEmail = "jane@acme.io";
+  const key = 0x2a;
+  const encodedHex =
+    key.toString(16).padStart(2, "0") +
+    Array.from(sampleEmail)
+      .map((ch) => (ch.charCodeAt(0) ^ key).toString(16).padStart(2, "0"))
+      .join("");
+
+  assert.equal(decodeCloudflareEmail(encodedHex), "jane@acme.io");
+
+  const extracted = extractEmailsFromText(
+    `<p>Reach us via <span data-cfemail="${encodedHex}">[email protected]</span> or support [at] acme [dot] io</p>`,
+    "https://acme.io/contact"
+  );
+  assert.ok(extracted.some((e) => e.email === "jane@acme.io" && !e.isGeneric));
+  assert.ok(
+    extracted.some((e) => e.email === "support@acme.io" && e.isGeneric)
+  );
+
+  assert.equal(GENERIC_ROLE_LOCAL_PARTS.has("support"), true);
+  assert.equal(isGenericRoleEmail("info@acme.io"), true);
+  assert.equal(isGenericRoleEmail("jane@acme.io"), false);
+
+  const patterns = generateCorporateEmailPatterns("Jane", "Doe", "acme.io");
+  assert.deepEqual(patterns, [
+    "jane@acme.io",
+    "jane.doe@acme.io",
+    "jdoe@acme.io",
+    "jane_doe@acme.io",
+    "doe@acme.io",
+  ]);
+  const ownerPatterns = buildPriorityOwnerPatterns(["Jane Doe"], "acme.io");
+  assert.equal(ownerPatterns[0], "jane@acme.io");
+
+  const rankedPatterns = rankDiscoveredEmails(
+    patterns.map((email) => ({
+      email,
+      status: "pattern" as const,
+      source: "Domain pattern (MX active)",
+      sourceUrl: "https://acme.io",
+      isGeneric: false,
+    }))
+  );
+  assert.equal(rankedPatterns[0].email, "jane@acme.io");
+
+  assert.equal(mapMillionVerifierResult("ok"), "verified");
+  assert.equal(mapMillionVerifierResult("catch_all"), "catch_all");
+  assert.equal(mapMillionVerifierResult("invalid"), "invalid");
+  assert.equal(mapMillionVerifierResult("disposable"), "invalid");
+  assert.equal(mapMillionVerifierResult("unknown", "pattern"), "pattern");
+
+  // Verify Icypeas passes raw Authorization header WITHOUT "Bearer " prefix
+  const seenHeaders: Array<Record<string, string>> = [];
+  let callIndex = 0;
+  const mockFetch = (async (_url: unknown, init?: RequestInit) => {
+    seenHeaders.push((init?.headers ?? {}) as Record<string, string>);
+    callIndex += 1;
+    if (callIndex === 1) {
+      return new Response(JSON.stringify({ item: { _id: "search-123" } }), {
+        status: 200,
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            status: "DEBITED",
+            results: {
+              emails: [{ email: "jane@acme.io", certainty: "ultra_sure" }],
+            },
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  }) as typeof fetch;
+
+  const icypeasHit = await findEmailWithIcypeas("Jane", "Doe", "acme.io", {
+    apiKey: "icypeas_raw_secret",
+    fetchFn: mockFetch,
+    pollIntervalMs: 5,
+  });
+
+  assert.equal(icypeasHit?.email, "jane@acme.io");
+  assert.equal(icypeasHit?.status, "verified");
+  assert.equal(seenHeaders[0]?.Authorization, "icypeas_raw_secret");
+  assert.equal(seenHeaders[0]?.Authorization.startsWith("Bearer "), false);
+});
+
+test("buildExaPeopleRequestBody strictly omits date and domain exclusion filters on people category", () => {
+  const body = buildExaPeopleRequestBody("Karri Saarinen Linear");
+  assert.equal(body.category, "people");
+  assert.equal("startPublishedDate" in body, false);
+  assert.equal("endPublishedDate" in body, false);
+  assert.equal("excludeDomains" in body, false);
+});
+
+test("sanitizeSynthesizedDossier enforces zero-hallucination contact provenance", () => {
+  const verifiedDossier: LeadDossier = {
+    cacheKey: "li:jane-doe",
+    fullName: "Jane Doe",
+    headline: "VP Engineering at Acme",
+    companyName: "Acme",
+    companyDomain: "acme.io",
+    location: "San Francisco",
+    bioSummary: "Deterministic summary",
+    emails: [
+      {
+        email: "jane@acme.io",
+        status: "verified",
+        source: "Company website",
+        sourceUrl: "https://acme.io/team",
+        isGeneric: false,
+      },
+    ],
+    bestEmail: {
+      email: "jane@acme.io",
+      status: "verified",
+      source: "Company website",
+      sourceUrl: "https://acme.io/team",
+      isGeneric: false,
+    },
+    phone: null,
+    whatsappUrl: null,
+    socials: { linkedin: "https://www.linkedin.com/in/jane-doe" },
+    recentSignals: [],
+    outreachHooks: ["Verified initial hook"],
+    sources: [
+      { title: "Acme Team", url: "https://acme.io/team", kind: "website" },
+    ],
+    updatedAt: "2026-12-18T00:00:00.000Z",
+  };
+
+  // Even if LLM synthesis attempts to smuggle extra/hallucinated fields, only bioSummary & outreachHooks are accepted
+  const maliciousSynthesis = {
+    bioSummary: "Jane leads engineering at Acme in San Francisco.",
+    outreachHooks: ["Reference her engineering leadership at Acme."],
+    emails: [{ email: "hallucinated@evil.com", status: "verified" }],
+    bestEmail: { email: "hallucinated@evil.com", status: "verified" },
+    phone: "+1-555-000-0000",
+    socials: { x: "https://x.com/fake" },
+  } as unknown as { bioSummary?: unknown; outreachHooks?: unknown };
+
+  const sanitized = sanitizeSynthesizedDossier({
+    verifiedDossier,
+    llmSynthesis: maliciousSynthesis,
+  });
+
+  assert.equal(sanitized.emails.length, 1);
+  assert.equal(sanitized.emails[0].email, "jane@acme.io");
+  assert.equal(sanitized.bestEmail?.email, "jane@acme.io");
+  assert.equal(sanitized.phone, null);
+  assert.equal(sanitized.socials.x, undefined);
+  assert.equal(
+    sanitized.bioSummary,
+    "Jane leads engineering at Acme in San Francisco."
+  );
+  assert.deepEqual(sanitized.outreachHooks, [
+    "Reference her engineering leadership at Acme.",
+  ]);
+});

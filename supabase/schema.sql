@@ -103,6 +103,7 @@ create table if not exists public.saved_leads (
 
 alter table public.saved_leads add column if not exists notes text;
 alter table public.saved_leads add column if not exists mentioned_product boolean not null default true;
+alter table public.saved_leads add column if not exists contact_email text;
 
 create index if not exists saved_leads_user_updated_idx
   on public.saved_leads (user_id, updated_at desc);
@@ -287,7 +288,63 @@ create policy "monitor_hits_delete_own"
   to authenticated
   using (auth.uid() = user_id);
 
--- 7. Explicit role privileges (required on projects with restricted default schema grants)
+-- 7. AI Lead Research Agent Dossiers (30-day cached contact & profile dossiers)
+create table if not exists public.lead_dossiers (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  cache_key text not null,
+  input_query text not null,
+  full_name text,
+  headline text,
+  company_name text,
+  company_domain text,
+  location text,
+  summary text,
+  best_email text,
+  best_email_status text not null default 'not_found' check (best_email_status in ('verified', 'public', 'catch_all', 'pattern', 'not_found')),
+  dossier_json jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, cache_key)
+);
+
+create index if not exists lead_dossiers_user_updated_idx
+  on public.lead_dossiers (user_id, updated_at desc);
+
+alter table public.lead_dossiers enable row level security;
+
+drop policy if exists "lead_dossiers_select_own" on public.lead_dossiers;
+create policy "lead_dossiers_select_own"
+  on public.lead_dossiers
+  for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "lead_dossiers_insert_own" on public.lead_dossiers;
+create policy "lead_dossiers_insert_own"
+  on public.lead_dossiers
+  for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "lead_dossiers_update_own" on public.lead_dossiers;
+create policy "lead_dossiers_update_own"
+  on public.lead_dossiers
+  for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "lead_dossiers_delete_own" on public.lead_dossiers;
+create policy "lead_dossiers_delete_own"
+  on public.lead_dossiers
+  for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+alter table public.saved_leads add column if not exists research_dossier_id uuid references public.lead_dossiers(id) on delete set null;
+
+-- 8. Explicit role privileges (required on projects with restricted default schema grants)
 grant usage on schema public to anon, authenticated, service_role;
 
 grant select, insert, update, delete on table public.profiles to service_role;
@@ -301,3 +358,4 @@ grant select, insert, update, delete on table public.saved_leads to service_role
 grant select, insert, update, delete on table public.dismissed_leads to service_role, authenticated;
 grant select, insert, update, delete on table public.monitors to service_role, authenticated;
 grant select, insert, update, delete on table public.monitor_hits to service_role, authenticated;
+grant select, insert, update, delete on table public.lead_dossiers to service_role, authenticated;

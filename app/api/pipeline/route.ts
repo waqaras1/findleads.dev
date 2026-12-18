@@ -30,6 +30,8 @@ interface SavedLeadRow {
   last_reply_draft: string | null;
   notes?: string | null;
   mentioned_product?: boolean;
+  contact_email?: string | null;
+  research_dossier_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -50,6 +52,8 @@ export function mapSavedLeadRow(row: SavedLeadRow): SavedLead {
     lastReplyDraft: row.last_reply_draft,
     notes: row.notes ?? null,
     mentionedProduct: row.mentioned_product !== false,
+    contactEmail: row.contact_email ?? null,
+    researchDossierId: row.research_dossier_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -201,6 +205,15 @@ export async function POST(request: Request) {
   if (typeof body.mentionedProduct === "boolean") {
     upsertPayload.mentioned_product = body.mentionedProduct;
   }
+  if (typeof body.contactEmail === "string" && body.contactEmail.trim()) {
+    upsertPayload.contact_email = body.contactEmail.trim().slice(0, 120);
+  }
+  if (
+    typeof body.researchDossierId === "string" &&
+    /^[0-9a-f-]{36}$/i.test(body.researchDossierId.trim())
+  ) {
+    upsertPayload.research_dossier_id = body.researchDossierId.trim();
+  }
 
   let { data, error } = await client
     .from("saved_leads")
@@ -210,11 +223,14 @@ export async function POST(request: Request) {
 
   if (
     error &&
-    typeof upsertPayload.mentioned_product === "boolean" &&
-    error.message.includes("mentioned_product")
+    (error.message.includes("mentioned_product") ||
+      error.message.includes("contact_email") ||
+      error.message.includes("research_dossier_id"))
   ) {
     const fallbackPayload = { ...upsertPayload };
     delete fallbackPayload.mentioned_product;
+    delete fallbackPayload.contact_email;
+    delete fallbackPayload.research_dossier_id;
     const retryRes = await client
       .from("saved_leads")
       .upsert(fallbackPayload, { onConflict: "user_id,url" })

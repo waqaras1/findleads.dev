@@ -85,6 +85,8 @@ export interface SavedLead {
   lastReplyDraft: string | null;
   notes?: string | null;
   mentionedProduct?: boolean;
+  contactEmail?: string | null;
+  researchDossierId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

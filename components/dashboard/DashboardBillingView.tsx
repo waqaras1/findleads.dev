@@ -28,14 +28,14 @@ import { parseAllowedWebhookUrl } from "@/lib/radar/webhook";
 const FREE_PERKS = [
   "Scan any product URL or competitor",
   "First 3 live buyer threads unlocked per scan",
-  "1 live Reply Studio draft & shareable reports",
+  "1 live Reply Studio draft & 1 Lead Research lookup",
 ] as const;
 
 const PRO_PERKS = [
   "Every live buyer thread & direct link unlocked",
-  "Unlimited Reply Studio drafts in all 3 tones",
-  "Full Pipeline CRM with notes & CSV export",
-  "Instant Slack & Discord webhook buyer alerts",
+  "100 verified Lead Research dossiers per month",
+  "Unlimited Reply Studio drafts & full Pipeline CRM",
+  "Instant Slack, Discord & daily email buyer alerts",
 ] as const;
 
 const CADENCE_OPTIONS: readonly { id: AlertFrequency; label: string }[] = [

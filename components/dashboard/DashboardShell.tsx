@@ -10,6 +10,7 @@ import {
 } from "@/components/dashboard/DashboardMonitorsView";
 import { DashboardPipelineView } from "@/components/dashboard/DashboardPipelineView";
 import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
+import { DashboardResearchView } from "@/components/dashboard/DashboardResearchView";
 import {
   type DashboardScanTrigger,
   DashboardSearchView,
@@ -26,6 +27,7 @@ import {
   PlatformIcon,
   RadarMonitorIcon,
   SearchIcon,
+  UserSearchIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
@@ -39,6 +41,14 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
+import type {
+  DossierHistoryRecord,
+  LeadDossier,
+  ResearchAgentStreamEvent,
+  ResearchChatMessage,
+  ResearchLeadContext,
+  ResearchTraceStep,
+} from "@/lib/research/types";
 import {
   ALL_PLATFORMS,
   type BrandVoiceProfile,
@@ -57,7 +67,12 @@ import {
 } from "@/lib/radar/types";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
-export type DashboardViewTab = "search" | "monitors" | "pipeline" | "billing";
+export type DashboardViewTab =
+  | "search"
+  | "research"
+  | "monitors"
+  | "pipeline"
+  | "billing";
 
 interface MePayload {
   authenticated: boolean;
@@ -80,6 +95,7 @@ interface DashboardShellProps {
   initialEmailDigestEnabled: boolean;
   initialBrandVoice: BrandVoiceProfile | null;
   initialRecentScans: RecentScanSummary[];
+  initialRecentDossiers?: DossierHistoryRecord[];
   initialView: DashboardViewTab;
   initialScanId: string | null;
   initialUpgraded?: boolean;
@@ -103,6 +119,7 @@ export function DashboardShell({
   initialEmailDigestEnabled,
   initialBrandVoice,
   initialRecentScans,
+  initialRecentDossiers = [],
   initialView,
   initialScanId,
   initialUpgraded = false,
@@ -133,6 +150,28 @@ export function DashboardShell({
     initialBrandVoice
   );
   const [recentScans, setRecentScans] = useState(initialRecentScans);
+
+  const [dossiers, setDossiers] = useState<DossierHistoryRecord[]>(
+    initialRecentDossiers
+  );
+  const [activeDossierId, setActiveDossierId] = useState<string | null>(
+    initialRecentDossiers[0]?.id ?? null
+  );
+  const [activeDossier, setActiveDossier] = useState<LeadDossier | null>(
+    initialRecentDossiers[0]?.dossier ?? null
+  );
+  const [researchMessages, setResearchMessages] = useState<
+    ResearchChatMessage[]
+  >(initialRecentDossiers[0]?.messages ?? []);
+  const [researchSteps, setResearchSteps] = useState<ResearchTraceStep[]>([]);
+  const [researchStreaming, setResearchStreaming] = useState(false);
+  const [outreachBusy, setOutreachBusy] = useState(false);
+  const [researchError, setResearchError] = useState<{
+    message: string;
+    code?: string;
+  } | null>(null);
+  const [savingDossierId, setSavingDossierId] = useState<string | null>(null);
+  const researchAbortRef = useRef<AbortController | null>(null);
 
   const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
   const [monitorHits, setMonitorHits] = useState<MonitorHitRecord[]>([]);
@@ -1115,6 +1154,23 @@ export function DashboardShell({
     setMonitorHits((prev) => prev.filter((item) => item.monitorId !== id));
   };
 
+  const fetchDossiers = useCallback(async () => {
+    try {
+      const response = await fetch("/api/research/dossiers", {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        dossiers?: DossierHistoryRecord[];
+      };
+      if (Array.isArray(data.dossiers)) {
+        setDossiers(data.dossiers);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
   const handleMarkHitsRead = async (hitIds?: string[]) => {
     const idSet =
       Array.isArray(hitIds) && hitIds.length > 0 ? new Set(hitIds) : null;
@@ -1131,6 +1187,278 @@ export function DashboardShell({
       });
     } catch {
       // Non-blocking
+    }
+  };
+
+  const runResearchAgent = useCallback(
+    async (
+      prompt: string,
+      options?: {
+        dossierId?: string | null;
+        leadContext?: ResearchLeadContext;
+        forceRefresh?: boolean;
+      }
+    ) => {
+      const cleanPrompt = prompt.trim();
+      if (!cleanPrompt) return;
+
+      researchAbortRef.current?.abort();
+      const controller = new AbortController();
+      researchAbortRef.current = controller;
+
+      const optimisticUserMsg: ResearchChatMessage = {
+        id: `user-${Date.now()}`,
+        role: "user",
+        content: cleanPrompt,
+        createdAt: new Date().toISOString(),
+      };
+
+      setResearchMessages((prev) => [...prev, optimisticUserMsg]);
+      setResearchSteps([]);
+      setResearchError(null);
+      setResearchStreaming(true);
+
+      let completedDossierId: string | null = options?.dossierId ?? null;
+
+      try {
+        const response = await fetch("/api/research/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: cleanPrompt,
+            ...(options?.dossierId ? { dossierId: options.dossierId } : {}),
+            ...(options?.leadContext ? { leadContext: options.leadContext } : {}),
+            ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+          }),
+        });
+
+        if (!response.ok || !response.body) {
+          const errData = (await response.json().catch(() => ({}))) as {
+            error?: string;
+            code?: string;
+          };
+          setResearchError({
+            message:
+              errData.error || "Unable to complete contact research right now.",
+            code: errData.code,
+          });
+          setResearchStreaming(false);
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        const handleEvent = (line: string) => {
+          if (!line.trim()) return;
+          let event: ResearchAgentStreamEvent;
+          try {
+            event = JSON.parse(line) as ResearchAgentStreamEvent;
+          } catch {
+            return;
+          }
+
+          if (event.type === "step") {
+            setResearchSteps((prev) => {
+              const idx = prev.findIndex((s) => s.id === event.step.id);
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = event.step;
+                return next;
+              }
+              return [...prev, event.step];
+            });
+          } else if (event.type === "dossier") {
+            setActiveDossier(event.dossier);
+            if (event.dossier.id) {
+              setActiveDossierId(event.dossier.id);
+              completedDossierId = event.dossier.id;
+            }
+          } else if (event.type === "message") {
+            setResearchMessages((prev) => [...prev, event.message]);
+          } else if (event.type === "done") {
+            if (event.dossierId) {
+              completedDossierId = event.dossierId;
+              setActiveDossierId(event.dossierId);
+            }
+          } else if (event.type === "error") {
+            setResearchError({
+              message: event.error,
+              code: event.code,
+            });
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) handleEvent(line);
+        }
+        if (buffer.trim()) handleEvent(buffer);
+
+        await fetchDossiers();
+        if (completedDossierId) {
+          setActiveDossierId(completedDossierId);
+        }
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        setResearchError({
+          message: "Unable to complete contact research right now.",
+        });
+      } finally {
+        setResearchStreaming(false);
+        setResearchSteps([]);
+      }
+    },
+    [fetchDossiers]
+  );
+
+  const handleFindContactFromLead = (lead: UnlockedPublicLead) => {
+    const hasAuthor =
+      Boolean(lead.author) && !lead.community.includes(lead.author ?? "");
+    const prompt = hasAuthor
+      ? `Research ${lead.author}${
+          lead.authorHeadline ? ` (${lead.authorHeadline})` : ""
+        } from ${lead.community}`
+      : `Research ${lead.community} author on ${lead.title.slice(0, 80)}`;
+
+    setActiveView("research");
+    setActiveDossier(null);
+    setActiveDossierId(null);
+    setResearchMessages([]);
+    setResearchError(null);
+    setMobileNavOpen(false);
+    void runResearchAgent(prompt, {
+      leadContext: {
+        platform: lead.platform,
+        author: lead.author ?? null,
+        authorHeadline: lead.authorHeadline ?? null,
+        community: lead.community,
+        title: lead.title,
+        url: lead.url,
+      },
+    });
+  };
+
+  const handleFindContactFromSavedLead = (lead: SavedLead) => {
+    const prompt = `Research ${lead.community} contact from "${lead.title.slice(0, 80)}"`;
+    setActiveView("research");
+    setActiveDossier(null);
+    setActiveDossierId(null);
+    setResearchMessages([]);
+    setResearchError(null);
+    setMobileNavOpen(false);
+    void runResearchAgent(prompt, {
+      leadContext: {
+        platform: lead.platform,
+        community: lead.community,
+        title: lead.title,
+        url: lead.url,
+      },
+    });
+  };
+
+  const handleDraftOutreachFromResearch = async (
+    channel: "cold_email" | "linkedin_note" | "x_dm"
+  ) => {
+    if (!activeDossierId || outreachBusy) return;
+    setOutreachBusy(true);
+    setResearchError(null);
+    try {
+      const response = await fetch("/api/research/outreach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dossierId: activeDossierId,
+          channel,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        messageText?: string;
+        error?: string;
+        code?: string;
+      };
+      if (!response.ok || !data.messageText) {
+        setResearchError({
+          message: data.error || "Unable to generate outreach draft.",
+          code: data.code,
+        });
+        return;
+      }
+      setResearchMessages((prev) => [
+        ...prev,
+        {
+          id: `outreach-${Date.now()}`,
+          role: "assistant",
+          content: data.messageText!,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setOutreachBusy(false);
+    }
+  };
+
+  const handleSaveDossierToPipeline = async (dossier: LeadDossier) => {
+    if (!isPro) {
+      void handleUpgradeCheckout();
+      return;
+    }
+
+    const anchorUrl =
+      dossier.socials.linkedin ||
+      dossier.socials.x ||
+      dossier.socials.github ||
+      dossier.socials.website ||
+      (dossier.companyDomain ? `https://${dossier.companyDomain}` : null);
+    if (!anchorUrl) return;
+
+    const platform: Platform = dossier.socials.linkedin
+      ? "linkedin"
+      : dossier.socials.x
+        ? "x"
+        : dossier.socials.github
+          ? "github"
+          : "linkedin";
+
+    setSavingDossierId(dossier.cacheKey);
+    try {
+      const response = await fetch("/api/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leadId: dossier.cacheKey,
+          platform,
+          community:
+            dossier.companyName || dossier.companyDomain || "Lead Research",
+          title: `${
+            dossier.fullName || dossier.companyDomain || "Contact"
+          }${dossier.headline ? ` — ${dossier.headline}` : ""}`.slice(0, 140),
+          snippet: dossier.bioSummary,
+          url: anchorUrl,
+          score: 9.0,
+          intentType: "Tool Request",
+          status: "new",
+          contactEmail: dossier.bestEmail?.email ?? undefined,
+          researchDossierId: dossier.id ?? undefined,
+        }),
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as { lead?: SavedLead };
+      if (data.lead) {
+        const saved = data.lead;
+        setSavedLeads((prev) => [
+          saved,
+          ...prev.filter((item) => item.id !== saved.id),
+        ]);
+      }
+    } finally {
+      setSavingDossierId(null);
     }
   };
 
@@ -1230,6 +1558,29 @@ export function DashboardShell({
         >
           <SearchIcon className="h-3.5 w-3.5 shrink-0" />
           <span>Live Search</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView("research");
+            setMobileNavOpen(false);
+          }}
+          className={`relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors ${
+            activeView === "research"
+              ? "border-white/[0.08] bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
+              : "border-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2.5">
+            <UserSearchIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>Research Agent</span>
+          </span>
+          {dossiers.length > 0 && (
+            <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+              {dossiers.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -1536,11 +1887,13 @@ export function DashboardShell({
             <span>
               {activeView === "search"
                 ? "Live Search"
-                : activeView === "monitors"
-                  ? "Monitors"
-                  : activeView === "pipeline"
-                    ? "Pipeline"
-                    : "Alerts & Billing"}
+                : activeView === "research"
+                  ? "Research Agent"
+                  : activeView === "monitors"
+                    ? "Monitors"
+                    : activeView === "pipeline"
+                      ? "Pipeline"
+                      : "Alerts & Billing"}
             </span>
           </button>
         </header>
@@ -1629,9 +1982,51 @@ export function DashboardShell({
               }}
               onMonitorTarget={() => void handleMonitorCurrentScan()}
               onSelectLeadForReply={(lead) => handleOpenReplyStudio(lead)}
+              onFindContact={handleFindContactFromLead}
               onSaveLead={(lead) => void handleSaveLead(lead)}
               onDismissLead={(lead) => void handleDismissLead(lead)}
               onUndoDismiss={() => void handleUndoDismiss()}
+              onUpgradeCheckout={() => void handleUpgradeCheckout()}
+            />
+          )}
+
+          {activeView === "research" && (
+            <DashboardResearchView
+              isPro={isPro}
+              dossiers={dossiers}
+              activeDossier={activeDossier}
+              activeDossierId={activeDossierId}
+              messages={researchMessages}
+              activeSteps={researchSteps}
+              isStreaming={researchStreaming}
+              outreachBusy={outreachBusy}
+              streamError={researchError}
+              savedUrls={savedUrls}
+              savingDossierId={savingDossierId}
+              onSubmitPrompt={(prompt, options) => {
+                void runResearchAgent(prompt, {
+                  dossierId: options?.forceRefresh ? null : activeDossierId,
+                  forceRefresh: options?.forceRefresh,
+                });
+              }}
+              onSelectDossier={(record) => {
+                setActiveDossierId(record.id);
+                setActiveDossier(record.dossier);
+                setResearchMessages(record.messages);
+                setResearchSteps([]);
+                setResearchError(null);
+              }}
+              onNewResearch={() => {
+                researchAbortRef.current?.abort();
+                setResearchStreaming(false);
+                setActiveDossierId(null);
+                setActiveDossier(null);
+                setResearchMessages([]);
+                setResearchSteps([]);
+                setResearchError(null);
+              }}
+              onDraftOutreach={handleDraftOutreachFromResearch}
+              onSaveToPipeline={handleSaveDossierToPipeline}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}
@@ -1668,6 +2063,7 @@ export function DashboardShell({
                   : null;
                 handleOpenReplyStudio(lead, override);
               }}
+              onFindContact={handleFindContactFromLead}
               onSaveLead={(lead) => void handleSaveLead(lead)}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
@@ -1682,6 +2078,7 @@ export function DashboardShell({
               onUpdateNotes={handleUpdatePipelineNotes}
               onDeleteLead={handleDeletePipelineLead}
               onDraftReply={(lead) => handleOpenReplyStudio(lead)}
+              onFindContact={handleFindContactFromSavedLead}
               onNavigateToSearch={() => setActiveView("search")}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />

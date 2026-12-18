@@ -5,10 +5,12 @@ import {
 } from "@/components/dashboard/DashboardShell";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { claimScanForUser, listRecentScansForUser } from "@/lib/radar/store";
+import { listDossiersForUser } from "@/lib/research/store";
 
 export const dynamic = "force-dynamic";
 
 function resolveInitialView(rawView: string | undefined): DashboardViewTab {
+  if (rawView === "research") return "research";
   if (rawView === "monitors") return "monitors";
   if (rawView === "pipeline") return "pipeline";
   if (rawView === "billing") return "billing";
@@ -48,7 +50,10 @@ export default async function DashboardPage({
     await claimScanForUser(scanId, ctx.user.id);
   }
 
-  const recentScans = await listRecentScansForUser(ctx.user.id, 15);
+  const [recentScans, recentDossiers] = await Promise.all([
+    listRecentScansForUser(ctx.user.id, 15),
+    listDossiersForUser(ctx.user.id, 25),
+  ]);
 
   return (
     <DashboardShell
@@ -60,6 +65,7 @@ export default async function DashboardPage({
       initialEmailDigestEnabled={ctx.emailDigestEnabled}
       initialBrandVoice={ctx.brandVoice}
       initialRecentScans={recentScans}
+      initialRecentDossiers={recentDossiers}
       initialView={initialView}
       initialScanId={scanId}
       initialUpgraded={initialUpgraded}

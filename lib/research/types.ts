@@ -1,0 +1,117 @@
+import type { Platform } from "../radar/types.ts";
+
+export type EmailVerificationStatus =
+  | "verified"
+  | "public"
+  | "catch_all"
+  | "pattern"
+  | "invalid";
+
+export type BestEmailSummaryStatus =
+  | "verified"
+  | "public"
+  | "catch_all"
+  | "pattern"
+  | "not_found";
+
+export interface ResearchLeadContext {
+  platform?: Platform;
+  author?: string | null;
+  authorHeadline?: string | null;
+  community?: string | null;
+  title?: string | null;
+  url?: string | null;
+  companyHint?: string | null;
+}
+
+export interface ResearchInput {
+  prompt: string;
+  leadContext?: ResearchLeadContext;
+  forceRefresh?: boolean;
+}
+
+export interface DiscoveredEmail {
+  email: string;
+  status: EmailVerificationStatus;
+  source: string;
+  sourceUrl?: string | null;
+  isGeneric: boolean;
+}
+
+export interface ResearchSourceCitation {
+  title: string;
+  url: string;
+  kind: "linkedin" | "x" | "github" | "website" | "web" | "rdap";
+}
+
+export interface LeadSocials {
+  linkedin?: string | null;
+  x?: string | null;
+  github?: string | null;
+  website?: string | null;
+  reddit?: string | null;
+  bluesky?: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+}
+
+export interface LeadDossier {
+  id?: string;
+  cacheKey: string;
+  fullName: string | null;
+  headline: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  location: string | null;
+  bioSummary: string;
+  avatarUrl?: string | null;
+  emails: DiscoveredEmail[];
+  bestEmail: DiscoveredEmail | null;
+  phone?: string | null;
+  whatsappUrl?: string | null;
+  socials: LeadSocials;
+  recentSignals: Array<{ text: string; url?: string | null; source: string }>;
+  outreachHooks: string[];
+  sources: ResearchSourceCitation[];
+  updatedAt: string;
+}
+
+export interface ResearchTraceStep {
+  id: string;
+  label: string;
+  status: "running" | "done" | "skipped";
+  detail?: string;
+}
+
+export interface ResearchChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  steps?: ResearchTraceStep[];
+  createdAt: string;
+}
+
+export interface DossierHistoryRecord {
+  id: string;
+  cacheKey: string;
+  inputQuery: string;
+  fullName: string | null;
+  headline: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  location: string | null;
+  summary: string | null;
+  bestEmail: string | null;
+  bestEmailStatus: BestEmailSummaryStatus;
+  dossier: LeadDossier;
+  messages: ResearchChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ResearchAgentStreamEvent =
+  | { type: "step"; step: ResearchTraceStep }
+  | { type: "dossier"; dossier: LeadDossier }
+  | { type: "message"; message: ResearchChatMessage }
+  | { type: "done"; dossierId: string | null; cached: boolean }
+  | { type: "error"; error: string; code?: string };

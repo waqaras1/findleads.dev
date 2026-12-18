@@ -7,6 +7,7 @@ import {
 import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
+  detectResearchInputPreview,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
   sanitizeLeadHeadline,
@@ -32,6 +33,7 @@ import {
 import {
   type AnchorIdentity,
   isCandidateSourceConsistentWithAnchor,
+  isPersonalHandleForPerson,
   matchesExactLinkedInSlug,
 } from "./disambiguate.ts";
 import {
@@ -637,4 +639,81 @@ test("isCandidateSourceConsistentWithAnchor rejects Philadelphia graphic designe
     ),
     "Partner @ a16z"
   );
+});
+
+test("detectResearchInputPreview detects LinkedIn in prose, X handles, GitHub, websites, and emails", () => {
+  assert.deepEqual(
+    detectResearchInputPreview("tell me about https://www.linkedin.com/in/jordanmazer/"),
+    {
+      kind: "linkedin",
+      label: "in/jordanmazer",
+      domain: "linkedin.com",
+      handle: "jordanmazer",
+    }
+  );
+  assert.deepEqual(detectResearchInputPreview("@levelsio"), {
+    kind: "x",
+    label: "@levelsio",
+    domain: "x.com",
+    handle: "levelsio",
+  });
+  assert.deepEqual(detectResearchInputPreview("https://github.com/rauchg"), {
+    kind: "github",
+    label: "github/rauchg",
+    domain: "github.com",
+    handle: "rauchg",
+  });
+  assert.deepEqual(detectResearchInputPreview("linear.app"), {
+    kind: "website",
+    label: "linear.app",
+    domain: "linear.app",
+    handle: null,
+  });
+  assert.deepEqual(detectResearchInputPreview("peer@cal.com"), {
+    kind: "email",
+    label: "cal.com",
+    domain: "cal.com",
+    handle: null,
+  });
+});
+
+test("isPersonalHandleForPerson separates personal handles from employer brand accounts", () => {
+  const aliases = ["a16z", "andreessen horowitz", "speedrun"];
+  assert.equal(
+    isPersonalHandleForPerson("https://x.com/a16z", "Jordan Mazer", aliases),
+    false
+  );
+  assert.equal(
+    isPersonalHandleForPerson(
+      "https://www.facebook.com/andreessenhorowitz",
+      "Jordan Mazer",
+      aliases
+    ),
+    false
+  );
+  assert.equal(
+    isPersonalHandleForPerson("https://x.com/jordanmazer", "Jordan Mazer", aliases),
+    true
+  );
+  assert.equal(
+    isPersonalHandleForPerson("https://x.com/jmazer", "Jordan Mazer", aliases),
+    true
+  );
+});
+
+test("buildDeterministicBriefMarkdown never truncates with dangling stopwords like 'innovators, and.'", () => {
+  const brief = buildDeterministicBriefMarkdown({
+    fullName: "Jordan Mazer",
+    headline: "Partner @ a16z",
+    companyName: "Andreessen Horowitz",
+    companyDomain: "a16z.com",
+    bestEmail: null,
+    emailCount: 0,
+    socials: { linkedin: "https://www.linkedin.com/in/jordanmazer" },
+    websiteSnapshot:
+      "Title: Andreessen Horowitz\nDescription: Andreessen Horowitz (a16z) is a venture capital firm in Silicon Valley, California, investing in bold founders, innovators, and builders across software and AI.",
+  });
+
+  assert.equal(/\b(?:and|or|the|with|in|of|for)\.\s*$/im.test(brief.split("\n")[0] ?? ""), false);
+  assert.equal(brief.includes("innovators, and."), false);
 });

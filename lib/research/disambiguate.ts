@@ -276,3 +276,89 @@ export function isCandidateSourceConsistentWithAnchor(
 
   return true;
 }
+
+const GENERIC_SOCIAL_SEGMENTS = new Set([
+  "in",
+  "company",
+  "posts",
+  "profile",
+  "user",
+  "u",
+  "share",
+  "intent",
+  "home",
+  "search",
+  "explore",
+  "watch",
+]);
+
+function extractSocialHandleToken(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length === 0) return null;
+
+    if (host.includes("linkedin.com")) {
+      if (parts[0]?.toLowerCase() === "in" && parts[1]) {
+        return parts[1].toLowerCase();
+      }
+      if (parts[0]?.toLowerCase() === "company" && parts[1]) {
+        return parts[1].toLowerCase();
+      }
+      return null;
+    }
+    if (host.includes("bsky.app") && parts[0]?.toLowerCase() === "profile" && parts[1]) {
+      return parts[1].toLowerCase().replace(/\.bsky\.social$/, "");
+    }
+    if (host.includes("reddit.com") && (parts[0]?.toLowerCase() === "u" || parts[0]?.toLowerCase() === "user") && parts[1]) {
+      return parts[1].toLowerCase();
+    }
+    const seg = parts[0]?.toLowerCase() ?? "";
+    if (!seg || GENERIC_SOCIAL_SEGMENTS.has(seg)) return null;
+    return seg.replace(/^@/, "");
+  } catch {
+    return null;
+  }
+}
+
+export function isPersonalHandleForPerson(
+  url: string,
+  fullName: string | null,
+  companyAliases: string[]
+): boolean {
+  const handle = extractSocialHandleToken(url);
+  if (!handle) return false;
+  const compactHandle = handle.replace(/[^a-z0-9]/g, "");
+  if (!compactHandle) return false;
+
+  // Reject handles that directly match an employer company alias/name
+  for (const alias of companyAliases) {
+    const compactAlias = alias.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!compactAlias || compactAlias.length < 2) continue;
+    if (compactHandle === compactAlias) {
+      return false;
+    }
+  }
+
+  // If we know the person's full name, require overlap with first or last name (or first-initial + last name)
+  if (fullName && fullName.trim().length >= 2) {
+    const nameParts = fullName
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((part) => part.length >= 2);
+    if (nameParts.length >= 1) {
+      const first = nameParts[0];
+      const last = nameParts.length >= 2 ? nameParts[nameParts.length - 1] : "";
+      const hasFirst = compactHandle.includes(first);
+      const hasLast = last.length >= 3 && compactHandle.includes(last);
+      const hasInitialLast =
+        first.length >= 1 &&
+        last.length >= 3 &&
+        compactHandle.includes(`${first[0]}${last}`);
+      return hasFirst || hasLast || hasInitialLast;
+    }
+  }
+
+  return true;
+}

@@ -22,9 +22,11 @@ import {
   MailIcon,
   RedditIcon,
   RefreshIcon,
+  SpotifyIcon,
   TrashIcon,
   UserSearchIcon,
   XIcon,
+  YouTubeIcon,
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import type {
@@ -38,9 +40,54 @@ import type {
 } from "@/lib/research/types";
 import {
   buildStructuredOutreachDraft,
+  detectResearchInputPreview,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
+  type ResearchInputPreview,
 } from "@/lib/research/utils";
+
+function OmniboxLeadingIcon({ preview }: { preview: ResearchInputPreview }) {
+  return (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] transition-all duration-200">
+      {preview.kind === "linkedin" ? (
+        <LinkedInIcon className="h-3.5 w-3.5" />
+      ) : preview.kind === "x" ? (
+        <XIcon tone="light" className="h-3.5 w-3.5" />
+      ) : preview.kind === "github" ? (
+        <GitHubIcon className="h-3.5 w-3.5 text-zinc-100" />
+      ) : preview.kind === "reddit" ? (
+        <RedditIcon className="h-3.5 w-3.5" />
+      ) : preview.kind === "bluesky" ? (
+        <BlueskyIcon className="h-3.5 w-3.5" />
+      ) : (preview.kind === "website" || preview.kind === "email") &&
+        preview.domain ? (
+        <SiteFavicon urlOrDomain={preview.domain} className="h-4 w-4" />
+      ) : (
+        <UserSearchIcon className="h-3.5 w-3.5 text-zinc-400" />
+      )}
+    </span>
+  );
+}
+
+function MediaSourceIcon({ source, url }: { source: string; url?: string | null }) {
+  const lower = `${source} ${url ?? ""}`.toLowerCase();
+  if (lower.includes("youtube.com") || lower.includes("youtu.be") || lower === "youtube") {
+    return <YouTubeIcon className="h-4 w-4 shrink-0" />;
+  }
+  if (lower.includes("spotify.com") || lower === "spotify") {
+    return <SpotifyIcon className="h-4 w-4 shrink-0" />;
+  }
+  if (lower.includes("linkedin.com") || lower.includes("linkedin")) {
+    return <LinkedInIcon className="h-3.5 w-3.5 shrink-0" />;
+  }
+  if (lower.includes("x.com") || lower.includes("twitter.com")) {
+    return <XIcon tone="light" className="h-3.5 w-3.5 shrink-0" />;
+  }
+  if (url) {
+    return <SiteFavicon urlOrDomain={extractDomainFromUrl(url)} className="h-3.5 w-3.5" />;
+  }
+  return <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />;
+}
 
 interface DashboardResearchViewProps {
   isPro: boolean;
@@ -355,6 +402,14 @@ export function DashboardResearchView({
   const traceExpanded = expandedTraceKey === currentScopeKey;
   const showOtherEmails = expandedEmailsKey === currentScopeKey;
   const isModeA = !activeDossier && !isStreaming && messages.length === 0;
+  const launchpadPreview = useMemo(
+    () => detectResearchInputPreview(launchpadInput),
+    [launchpadInput]
+  );
+  const composerPreview = useMemo(
+    () => detectResearchInputPreview(composerInput),
+    [composerInput]
+  );
 
   useEffect(() => {
     if (isStreaming) {
@@ -647,8 +702,8 @@ export function DashboardResearchView({
             className="mt-6 w-full max-w-[720px]"
           >
             <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.10] bg-[#0E0E11] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)] transition-colors focus-within:border-[#10B981]/50 sm:flex-row sm:items-center sm:rounded-full">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-1.5 sm:py-0">
-                <UserSearchIcon className="h-4 w-4 shrink-0 text-zinc-400" />
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5 pr-2 py-1 sm:py-0">
+                <OmniboxLeadingIcon preview={launchpadPreview} />
                 <input
                   type="text"
                   value={launchpadInput}
@@ -657,6 +712,11 @@ export function DashboardResearchView({
                   aria-label="Research target prompt"
                   className="w-full min-w-0 bg-transparent text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none"
                 />
+                {launchpadPreview.label && (
+                  <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300 sm:inline-flex">
+                    <span>{launchpadPreview.label}</span>
+                  </span>
+                )}
               </div>
               <button
                 type="submit"
@@ -1281,7 +1341,7 @@ export function DashboardResearchView({
         {/* LEFT PANE: STRICT CHRONOLOGICAL CONSOLE + MARKDOWN BRIEFS        */}
         {/* =============================================================== */}
         <section className="flex min-h-[420px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0E0E11] min-[900px]:col-span-6 min-[900px]:min-h-0">
-          {/* Slim Console Header (NO duplicate timer!) */}
+          {/* Slim Console Header (calm, zero duplicate badge) */}
           <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#111114]/70 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <span
@@ -1295,15 +1355,9 @@ export function DashboardResearchView({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {!isStreaming && activeDossier?.bestEmail ? (
-                <EmailVerificationReadout
-                  status={activeDossier.bestEmail.status}
-                />
-              ) : (
-                <span className="text-[11px] text-zinc-500">
-                  {isStreaming ? "Live" : "Ready"}
-                </span>
-              )}
+              <span className="text-[11px] text-zinc-500">
+                {isStreaming ? "Live" : "Ready"}
+              </span>
             </div>
           </div>
 
@@ -1453,6 +1507,54 @@ export function DashboardResearchView({
                 >
                   <ResearchMarkdown content={msg.content} />
 
+                  {activeDossier &&
+                    idx === firstAssistantMsgIdx &&
+                    activeDossier.recentSignals.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                          Verified Media & Activity
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {activeDossier.recentSignals
+                            .slice(0, 4)
+                            .map((signal, sigIdx) => (
+                              <button
+                                key={`${sigIdx}-${signal.url ?? signal.text.slice(0, 16)}`}
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => {
+                                  setComposerInput(
+                                    `Draft a cold email referencing "${signal.text}"`
+                                  );
+                                  composerInputRef.current?.focus();
+                                }}
+                                className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#0B0B0E] p-2.5 text-left transition-all hover:border-white/[0.18] hover:bg-[#141418] disabled:cursor-not-allowed"
+                              >
+                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.07] bg-[#141418]">
+                                  <MediaSourceIcon
+                                    source={signal.source}
+                                    url={signal.url}
+                                  />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="line-clamp-2 text-[11.5px] font-medium leading-snug text-zinc-200 group-hover:text-white">
+                                    {signal.text}
+                                  </p>
+                                  <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px] text-zinc-500">
+                                    <span className="truncate font-mono">
+                                      {signal.source}
+                                    </span>
+                                    <span className="shrink-0 font-medium text-zinc-400 opacity-0 transition-opacity group-hover:text-[#10B981] group-hover:opacity-100">
+                                      Use in email
+                                    </span>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+
                   {activeDossier && idx === firstAssistantMsgIdx && (
                     <div className="border-l-2 border-[#10B981] bg-[#0B0B0E] px-3 py-2 text-[12px] leading-relaxed text-zinc-300">
                       <span className="font-semibold text-zinc-100">
@@ -1472,29 +1574,27 @@ export function DashboardResearchView({
                       >
                         <span>LinkedIn Note</span>
                       </button>
-                      <button
-                        type="button"
-                        disabled={outreachBusy || isStreaming}
-                        onClick={() => void onDraftOutreach("x_dm")}
-                        className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#141418] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <span>X DM</span>
-                      </button>
+                      {activeDossier.socials.x && (
+                        <button
+                          type="button"
+                          disabled={outreachBusy || isStreaming}
+                          onClick={() => void onDraftOutreach("x_dm")}
+                          className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#141418] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <span>X DM</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={isStreaming}
                         onClick={() =>
                           onSubmitPrompt(
-                            `Audit ${
-                              activeDossier.companyDomain ||
-                              activeDossier.socials.website ||
-                              activeTargetLabel
-                            } positioning and suggest a sharper outbound wedge.`
+                            `Prepare a crisp pre-call brief for ${activeTargetLabel}: 3 talking points, likely priorities, and 3 sharp discovery questions grounded in this dossier.`
                           )
                         }
                         className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#141418] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <span>Audit Site</span>
+                        <span>Pre-Call Brief</span>
                       </button>
                       <button
                         type="button"
@@ -1532,7 +1632,8 @@ export function DashboardResearchView({
             onSubmit={handleComposerSubmit}
             className="shrink-0 border-t border-white/[0.07] bg-[#0B0B0E] p-3"
           >
-            <div className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#141418] px-3 py-1.5 transition-colors focus-within:border-[#10B981]/50">
+            <div className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#141418] pl-2 pr-2 py-1.5 transition-colors focus-within:border-[#10B981]/50">
+              <OmniboxLeadingIcon preview={composerPreview} />
               <input
                 ref={composerInputRef}
                 type="text"
@@ -1547,6 +1648,11 @@ export function DashboardResearchView({
                 aria-label="Follow-up or new research prompt"
                 className="min-w-0 flex-1 bg-transparent py-1 text-[13px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
               />
+              {!isStreaming && composerPreview.label && (
+                <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300 sm:inline-flex">
+                  {composerPreview.label}
+                </span>
+              )}
               {isStreaming ? (
                 <button
                   type="submit"
@@ -1666,18 +1772,20 @@ export function DashboardResearchView({
               {/* ZONE 1: FIXED IDENTITY HEADER */}
               <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/[0.07] bg-[#111114]/60 px-4 py-3.5">
                 <div className="flex min-w-0 items-center gap-3">
-                  {activeDossier.companyDomain ? (
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.09] bg-[#141418]">
-                      <SiteFavicon
-                        urlOrDomain={activeDossier.companyDomain}
-                        className="h-5 w-5"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.09] bg-[#141418] font-mono text-[13px] font-semibold text-zinc-200">
+                  {/* Dual Person Monogram + Docked Corner Company Favicon */}
+                  <div className="relative h-11 w-11 shrink-0">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1C1C22] to-[#121216] font-mono text-[13.5px] font-semibold tracking-tight text-white">
                       {getInitials(getDossierDisplayName(activeDossier))}
                     </div>
-                  )}
+                    {activeDossier.companyDomain && (
+                      <div className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-white/[0.10] bg-[#0E0E11] ring-2 ring-[#0E0E11]">
+                        <SiteFavicon
+                          urlOrDomain={activeDossier.companyDomain}
+                          className="h-3 w-3"
+                        />
+                      </div>
+                    )}
+                  </div>
 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1857,11 +1965,11 @@ export function DashboardResearchView({
                   )}
                 </div>
 
-                {/* Verified Profiles Grid */}
+                {/* Personal Profiles Grid */}
                 {profileLinks.length > 0 && (
                   <div className="space-y-2">
                     <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
-                      Verified Profiles
+                      Personal Profiles
                     </p>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {profileLinks.map((profile) => (
@@ -1908,6 +2016,94 @@ export function DashboardResearchView({
                   </div>
                 )}
 
+                {/* Compact Company Row (Separated cleanly from Personal Profiles) */}
+                {(activeDossier.companyDomain ||
+                  activeDossier.companySocials?.x ||
+                  activeDossier.companySocials?.instagram ||
+                  activeDossier.companySocials?.facebook ||
+                  activeDossier.companySocials?.linkedin) && (
+                  <div className="space-y-1.5">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                      Company
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0B0E] px-3.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {activeDossier.companyDomain ? (
+                          <SiteFavicon
+                            urlOrDomain={activeDossier.companyDomain}
+                            className="h-4 w-4"
+                          />
+                        ) : (
+                          <GlobeIcon className="h-4 w-4 shrink-0 text-zinc-400" />
+                        )}
+                        <div className="min-w-0 truncate text-[12.5px]">
+                          <span className="font-medium text-zinc-200">
+                            {activeDossier.companyName ||
+                              activeDossier.companyDomain}
+                          </span>
+                          {activeDossier.companyName &&
+                            activeDossier.companyDomain && (
+                              <span className="ml-1.5 font-mono text-[11px] text-zinc-500">
+                                · {activeDossier.companyDomain}
+                              </span>
+                            )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {activeDossier.companySocials?.linkedin && (
+                          <a
+                            href={activeDossier.companySocials.linkedin}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Company LinkedIn"
+                            aria-label="Company LinkedIn"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                          >
+                            <LinkedInIcon className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        {activeDossier.companySocials?.x && (
+                          <a
+                            href={activeDossier.companySocials.x}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Company X"
+                            aria-label="Company X"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                          >
+                            <XIcon tone="light" className="h-3 w-3" />
+                          </a>
+                        )}
+                        {activeDossier.companySocials?.instagram && (
+                          <a
+                            href={activeDossier.companySocials.instagram}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Company Instagram"
+                            aria-label="Company Instagram"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                          >
+                            <InstagramIcon className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        {activeDossier.companySocials?.facebook && (
+                          <a
+                            href={activeDossier.companySocials.facebook}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Company Facebook"
+                            aria-label="Company Facebook"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                          >
+                            <FacebookIcon className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Tailored Outreach Angles (Interactive) */}
                 {activeDossier.outreachHooks.length > 0 && (
                   <div className="space-y-2">
@@ -1931,12 +2127,15 @@ export function DashboardResearchView({
                             );
                             composerInputRef.current?.focus();
                           }}
-                          className="group flex w-full cursor-pointer items-start justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#111114] px-3.5 py-2.5 text-left transition-colors hover:border-[#10B981]/40 hover:bg-[#141418] disabled:cursor-not-allowed"
+                          className="group flex w-full cursor-pointer flex-col gap-1.5 rounded-xl border border-white/[0.08] bg-[#111114] px-3.5 py-2.5 text-left transition-colors hover:border-white/[0.18] hover:bg-white/[0.04] disabled:cursor-not-allowed"
                         >
                           <span className="text-[12.5px] leading-relaxed text-zinc-300 group-hover:text-zinc-100">
                             {hook}
                           </span>
-                          <ArrowUpRightIcon className="mt-1 h-3.5 w-3.5 shrink-0 text-zinc-500 transition-colors group-hover:text-[#10B981]" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 transition-colors group-hover:text-[#10B981]">
+                            <span>Draft with this angle</span>
+                            <ArrowRightIcon className="h-3 w-3" />
+                          </span>
                         </button>
                       ))}
                     </div>

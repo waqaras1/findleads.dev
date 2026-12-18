@@ -165,26 +165,46 @@ export function buildDeterministicBriefMarkdown(params: {
     ? `**${subject}** is a **${roleLabel}** operating at **${orgLabel}**.`
     : `**${subject}** is a **${roleLabel}**.`;
 
-  const trimAtWordBoundary = (text: string, maxLen: number): string => {
+  const trimAtCleanBoundary = (text: string, maxLen: number): string => {
     const clean = text.replace(/\s+/g, " ").trim();
-    if (clean.length <= maxLen) return clean;
+    const sentenceEndMatches = [...clean.matchAll(/[.!?](?:\s|$)/g)];
+    let bestSentenceEnd = -1;
+    for (const m of sentenceEndMatches) {
+      const endPos = (m.index ?? 0) + 1;
+      if (endPos >= 40 && endPos <= maxLen) {
+        bestSentenceEnd = endPos;
+      }
+    }
+    if (bestSentenceEnd > 0) {
+      return clean.slice(0, bestSentenceEnd).trim();
+    }
+    if (clean.length <= maxLen) {
+      return clean.replace(/\s+(?:and|or|the|with|in|of|for|to|a|an|at|by)[.,;:\s]*$/i, "").trim();
+    }
     const sliced = clean.slice(0, maxLen);
     const lastSpace = sliced.lastIndexOf(" ");
-    return (lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced)
+    let trimmed = (lastSpace > maxLen * 0.55 ? sliced.slice(0, lastSpace) : sliced)
       .replace(/[,;:\s-]+$/, "")
       .trim();
+    while (/\s+(?:and|or|the|with|in|of|for|to|a|an|at|by)$/i.test(trimmed)) {
+      trimmed = trimmed
+        .replace(/\s+(?:and|or|the|with|in|of|for|to|a|an|at|by)$/i, "")
+        .replace(/[,;:\s-]+$/, "")
+        .trim();
+    }
+    return trimmed;
   };
 
   let groundingSentence = "";
   if (descLine && descLine.length >= 24) {
-    const cleanDesc = trimAtWordBoundary(descLine, 140);
-    groundingSentence = ` ${cleanDesc}${cleanDesc.endsWith(".") ? "" : "."}`;
+    const cleanDesc = trimAtCleanBoundary(descLine, 150);
+    groundingSentence = ` ${cleanDesc}${/[.!?]$/.test(cleanDesc) ? "" : "."}`;
   } else if (siteTitle && siteTitle.length >= 16) {
-    const cleanTitle = trimAtWordBoundary(siteTitle, 100);
+    const cleanTitle = trimAtCleanBoundary(siteTitle, 100);
     groundingSentence = ` Their site positions around ${cleanTitle}.`;
   } else if (params.githubRepos && params.githubRepos.length > 0) {
     const repo = params.githubRepos[0];
-    groundingSentence = ` Active public code includes \`${repo.name}\`${repo.description ? ` (${trimAtWordBoundary(repo.description, 75)})` : ""}.`;
+    groundingSentence = ` Active public code includes \`${repo.name}\`${repo.description ? ` (${trimAtCleanBoundary(repo.description, 75)})` : ""}.`;
   }
 
   const alternateCount = Math.max(0, params.emailCount - 1);
@@ -233,4 +253,130 @@ export function buildDeterministicBriefMarkdown(params: {
     presenceLine,
     positioningLine,
   ].join("\n");
+}
+
+export interface ResearchInputPreview {
+  kind:
+    | "linkedin"
+    | "x"
+    | "github"
+    | "reddit"
+    | "bluesky"
+    | "website"
+    | "email"
+    | "person"
+    | "empty";
+  label: string | null;
+  domain: string | null;
+  handle: string | null;
+}
+
+export function detectResearchInputPreview(raw: string): ResearchInputPreview {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { kind: "empty", label: null, domain: null, handle: null };
+  }
+
+  const liMatch = trimmed.match(/linkedin\.com\/in\/([a-zA-Z0-9\-_%]+)/i);
+  if (liMatch?.[1]) {
+    const handle = liMatch[1].replace(/\/+$/, "");
+    return {
+      kind: "linkedin",
+      label: `in/${handle}`,
+      domain: "linkedin.com",
+      handle,
+    };
+  }
+
+  const xUrlMatch = trimmed.match(
+    /(?:x|twitter)\.com\/([a-zA-Z0-9_]{1,30})(?:\/|\?|$|\s)/i
+  );
+  if (
+    xUrlMatch?.[1] &&
+    !/^(i|intent|share|search|home|explore)$/i.test(xUrlMatch[1])
+  ) {
+    return {
+      kind: "x",
+      label: `@${xUrlMatch[1]}`,
+      domain: "x.com",
+      handle: xUrlMatch[1],
+    };
+  }
+
+  const ghMatch = trimmed.match(
+    /github\.com\/([a-zA-Z0-9-]{1,39})(?:\/|\?|$|\s)/i
+  );
+  if (
+    ghMatch?.[1] &&
+    !/^(features|pricing|issues|pulls|orgs|topics|explore)$/i.test(ghMatch[1])
+  ) {
+    return {
+      kind: "github",
+      label: `github/${ghMatch[1]}`,
+      domain: "github.com",
+      handle: ghMatch[1],
+    };
+  }
+
+  const bskyMatch = trimmed.match(/bsky\.app\/profile\/([a-zA-Z0-9.-]+)/i);
+  if (bskyMatch?.[1]) {
+    return {
+      kind: "bluesky",
+      label: bskyMatch[1],
+      domain: "bsky.app",
+      handle: bskyMatch[1],
+    };
+  }
+
+  const redditMatch =
+    trimmed.match(/reddit\.com\/(?:u|user)\/([a-zA-Z0-9_-]{2,32})/i) ??
+    trimmed.match(/(?:^|\s)u\/([a-zA-Z0-9_-]{2,32})\b/i);
+  if (redditMatch?.[1]) {
+    return {
+      kind: "reddit",
+      label: `u/${redditMatch[1]}`,
+      domain: "reddit.com",
+      handle: redditMatch[1],
+    };
+  }
+
+  const emailMatch = trimmed.match(/\b[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})\b/i);
+  if (emailMatch?.[1]) {
+    const emailDomain = emailMatch[1].toLowerCase().replace(/^www\./, "");
+    return {
+      kind: "email",
+      label: emailDomain,
+      domain: emailDomain,
+      handle: null,
+    };
+  }
+
+  const atMatch = trimmed.match(/(?:^|\s)@([a-zA-Z0-9_]{2,30})\b/);
+  if (atMatch?.[1]) {
+    return {
+      kind: "x",
+      label: `@${atMatch[1]}`,
+      domain: "x.com",
+      handle: atMatch[1],
+    };
+  }
+
+  const urlMatch = trimmed.match(
+    /(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?:\/|\?|$|\s)/i
+  );
+  if (urlMatch?.[1]) {
+    const host = urlMatch[1].toLowerCase().replace(/^www\./, "");
+    if (
+      !/^(linkedin|x|twitter|github|reddit|bsky)\.(com|app)$/i.test(host)
+    ) {
+      return {
+        kind: "website",
+        label: host,
+        domain: host,
+        handle: null,
+      };
+    }
+  }
+
+  return { kind: "person", label: null, domain: null, handle: null };
 }

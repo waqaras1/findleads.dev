@@ -7,6 +7,7 @@ import {
   extractLinkedInSlug,
   extractRoleKeyword,
   isCandidateSourceConsistentWithAnchor,
+  isPersonalHandleForPerson,
 } from "./disambiguate.ts";
 import { buildWhatsAppUrl, lookupDomainRdap } from "./domain-intel.ts";
 import {
@@ -29,6 +30,7 @@ import {
   searchPersonSerperXRay,
 } from "./tools.ts";
 import type {
+  CompanySocials,
   DiscoveredEmail,
   LeadDossier,
   LeadSocials,
@@ -51,7 +53,7 @@ import {
   selectHighSignalInternalPages,
 } from "./web-enrichment.ts";
 
-const RESEARCH_DEADLINE_MS = 18_000;
+const RESEARCH_DEADLINE_MS = 13_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([
@@ -78,26 +80,26 @@ export function buildDossierCacheKey(
 ): string {
   if (hints.linkedinUrl) {
     const slug = hints.linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "").toLowerCase();
-    if (slug) return `v2:li:${slug}`;
+    if (slug) return `v3:li:${slug}`;
   }
   if (hints.xHandle) {
-    return `v2:x:${hints.xHandle.toLowerCase()}`;
+    return `v3:x:${hints.xHandle.toLowerCase()}`;
   }
   if (hints.githubUsername) {
-    return `v2:gh:${hints.githubUsername.toLowerCase()}`;
+    return `v3:gh:${hints.githubUsername.toLowerCase()}`;
   }
   if (hints.explicitEmail) {
-    return `v2:em:${hints.explicitEmail.toLowerCase()}`;
+    return `v3:em:${hints.explicitEmail.toLowerCase()}`;
   }
   if (hints.nameHint && (hints.companyHint || hints.domain)) {
     const comp = (hints.domain || hints.companyHint || "").toLowerCase().trim();
-    return `v2:person:${hints.nameHint.toLowerCase()}|${comp}`;
+    return `v3:person:${hints.nameHint.toLowerCase()}|${comp}`;
   }
   if (hints.domain) {
-    return `v2:domain:${hints.domain.toLowerCase()}`;
+    return `v3:domain:${hints.domain.toLowerCase()}`;
   }
   if (hints.redditHandle) {
-    return `v2:rd:${hints.redditHandle.toLowerCase()}`;
+    return `v3:rd:${hints.redditHandle.toLowerCase()}`;
   }
   const fallbackSeed = (leadAuthor || hints.rawPrompt).toLowerCase().trim();
   const digest = crypto
@@ -105,7 +107,7 @@ export function buildDossierCacheKey(
     .update(fallbackSeed)
     .digest("hex")
     .slice(0, 16);
-  return `v2:q:${digest}`;
+  return `v3:q:${digest}`;
 }
 
 function addCitation(
@@ -336,6 +338,15 @@ export async function runLeadResearchWaterfall(params: {
   let avatarUrl: string | null = null;
   let phone: string | null = null;
 
+  const companySocials: CompanySocials = {};
+  const assignCompanySocial = (
+    key: keyof CompanySocials,
+    url: string | null | undefined
+  ) => {
+    if (!url || companySocials[key]) return;
+    companySocials[key] = url;
+  };
+
   let socials: LeadSocials = {
     ...(hints.linkedinUrl ? { linkedin: hints.linkedinUrl } : {}),
     ...(hints.xHandle ? { x: `https://x.com/${hints.xHandle}` } : {}),
@@ -451,7 +462,7 @@ export async function runLeadResearchWaterfall(params: {
       hints.linkedinUrl
         ? (() => {
             externalDiscoveryCalls += 1;
-            return withTimeout(fetchLinkedInProfile(hints.linkedinUrl), 8_200, null);
+            return withTimeout(fetchLinkedInProfile(hints.linkedinUrl), 5_500, null);
           })()
         : Promise.resolve(null),
       hints.xHandle
@@ -751,17 +762,49 @@ export async function runLeadResearchWaterfall(params: {
       if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
         const xMatch = hit.link.match(/(?:x|twitter)\.com\/([a-zA-Z0-9_]{2,30})/i);
         if (xMatch?.[1] && !/^(i|intent|share|search|home|status)$/i.test(xMatch[1])) {
-          socials = mergeLeadSocials(socials, {
-            x: `https://x.com/${xMatch[1]}`,
-          });
+          const xUrl = `https://x.com/${xMatch[1]}`;
+          if (isPersonalHandleForPerson(xUrl, fullName, anchor.companyAliases)) {
+            socials = mergeLeadSocials(socials, { x: xUrl });
+          } else {
+            assignCompanySocial("x", xUrl);
+          }
         }
       } else if (hit.link.includes("github.com/")) {
         const ghMatch = hit.link.match(/github\.com\/([a-zA-Z0-9-]{1,39})/i);
         if (ghMatch?.[1] && !/^(features|pricing|issues|pulls|orgs|topics)$/i.test(ghMatch[1])) {
-          socials = mergeLeadSocials(socials, {
-            github: `https://github.com/${ghMatch[1]}`,
-          });
+          const ghUrl = `https://github.com/${ghMatch[1]}`;
+          if (isPersonalHandleForPerson(ghUrl, fullName, anchor.companyAliases)) {
+            socials = mergeLeadSocials(socials, { github: ghUrl });
+          }
         }
+      }
+
+      // Collect media / talks / podcasts / author pages into recentSignals
+      const lowerLink = hit.link.toLowerCase();
+      const isRichMediaOrPost =
+        lowerLink.includes("youtube.com/") ||
+        lowerLink.includes("youtu.be/") ||
+        lowerLink.includes("open.spotify.com/") ||
+        lowerLink.includes("podcasts.apple.com/") ||
+        lowerLink.includes("linkedin.com/posts/") ||
+        lowerLink.includes("/author/");
+      if (
+        isRichMediaOrPost &&
+        !recentSignals.some((s) => s.url === hit.link) &&
+        recentSignals.length < 4
+      ) {
+        const mediaSource = lowerLink.includes("youtube.com") || lowerLink.includes("youtu.be")
+          ? "YouTube"
+          : lowerLink.includes("spotify.com")
+            ? "Spotify"
+            : lowerLink.includes("linkedin.com")
+              ? "LinkedIn"
+              : companyDomain || "Article";
+        recentSignals.push({
+          text: stripEmojis(hit.title).slice(0, 140),
+          url: hit.link,
+          source: mediaSource,
+        });
       }
 
       if (!companyDomain && !anchor.linkedinSlug) {
@@ -862,16 +905,16 @@ export async function runLeadResearchWaterfall(params: {
     const [homepageRes, rdapRes] = await Promise.all([
       withTimeout(
         safeFetchPublicUrl(primarySiteUrl, {
-          timeoutMs: 4_500,
+          timeoutMs: 3_800,
           headers: {
             "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
             Accept: "text/html",
           },
         }).catch(() => null),
-        5_000,
+        4_000,
         null
       ),
-      withTimeout(lookupDomainRdap(primarySiteUrl), 5_000, null),
+      withTimeout(lookupDomainRdap(primarySiteUrl), 4_000, null),
     ]);
 
   if (
@@ -894,7 +937,24 @@ export async function runLeadResearchWaterfall(params: {
         homepageRes.bodyText,
         homepageRes.url
       );
-      socials = mergeLeadSocials(socials, pageSocials);
+      // Separate employer/company footer socials from personal socials strictly!
+      for (const [key, val] of Object.entries(pageSocials)) {
+        if (!val) continue;
+        if (isPersonalHandleForPerson(val, fullName, anchor.companyAliases)) {
+          socials = mergeLeadSocials(socials, { [key]: val });
+        } else if (
+          key === "linkedin" ||
+          key === "x" ||
+          key === "instagram" ||
+          key === "facebook" ||
+          key === "website"
+        ) {
+          assignCompanySocial(key, val);
+        }
+      }
+      if (companyDomain) {
+        assignCompanySocial("website", `https://${companyDomain}`);
+      }
 
       phone = phone || extractPublicPhone(homepageRes.bodyText);
 
@@ -1062,6 +1122,7 @@ export async function runLeadResearchWaterfall(params: {
     phone,
     whatsappUrl: buildWhatsAppUrl(phone),
     socials,
+    ...(Object.keys(companySocials).length > 0 ? { companySocials } : {}),
     recentSignals: recentSignals.slice(0, 4),
     outreachHooks: buildGroundedDeterministicHooks({
       fullName,
@@ -1083,59 +1144,59 @@ export async function runLeadResearchWaterfall(params: {
     outreachHooks?: string[];
   } | null = null;
 
-  if (Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000) {
-    const systemPrompt = [
-      "You are an executive B2B lead researcher summarizing verified dossier findings.",
-      "CRITICAL RULE: NEVER invent or guess any email address, phone number, job title, or URL that is not in the provided verified JSON.",
-      "bioSummary: Write a crisp 2-sentence plain-text overview (<= 260 chars, zero emojis, zero markdown).",
-      "briefMarkdown: Write a crisp, scannable Markdown executive brief (strictly <= 140 words, zero emojis, 100% grounded in verified facts) using this exact structure:",
-      "**{Full Name}** is a **{Role/Headline}** operating at **{Domain/Company}**. {1 concrete sentence grounded in their actual site/GitHub/profile.}",
-      "",
-      "**Key Findings**",
-      "- **Primary contact:** `{bestEmail}` ({status}) — {optional alternate emails count or secondary channel}",
-      "- **Active presence:** {resolved platforms & notable repo/positioning detail}",
-      "- **Positioning angle:** {1 crisp factual observation from their site or public work}",
-      "outreachHooks: Return 2 to 3 concrete, specific hooks (<= 150 chars each) grounded directly in their actual website/project, GitHub repositories, headline, or thread context.",
-      "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
-      'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
-    ].join("\n");
+  // Stage 4 synthesis ALWAYS gets its own dedicated un-starved 9s timeout!
+  const systemPrompt = [
+    "You are an executive B2B lead researcher summarizing verified dossier findings.",
+    "CRITICAL RULE: NEVER invent or guess any email address, phone number, job title, or URL that is not in the provided verified JSON.",
+    "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate like 'X is a venture capital firm investing in bold founders...'.",
+    "bioSummary: Write a crisp 2-sentence plain-text overview about this person (<= 260 chars, zero emojis, zero markdown).",
+    "briefMarkdown: Write a crisp, scannable Markdown executive brief (strictly <= 140 words, zero emojis, 100% grounded in verified facts) using this exact structure:",
+    "**{Full Name}** is a **{Role/Headline}** operating at **{Domain/Company}**. {1 concrete sentence about what THIS person specifically focuses on, writes about, or speaks about.}",
+    "",
+    "**Key Findings**",
+    "- **Primary contact:** `{bestEmail}` ({status}) — {optional alternate emails count or secondary channel}",
+    "- **Active presence:** {ONLY personal verified platforms & notable talks/posts/repos}",
+    "- **Positioning angle:** {1 crisp factual observation tied directly to their specific posts, talks, or repos}",
+    "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",
+    "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
+    'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
+  ].join("\n");
 
-    const userPrompt = JSON.stringify({
-      fullName: baseDossier.fullName,
-      headline: baseDossier.headline,
-      companyName: baseDossier.companyName,
-      companyDomain: baseDossier.companyDomain,
-      location: baseDossier.location,
-      emailCount: baseDossier.emails.length,
-      bestEmail: baseDossier.bestEmail
-        ? {
-            email: baseDossier.bestEmail.email,
-            status: baseDossier.bestEmail.status,
-          }
-        : null,
-      socials: Object.keys(baseDossier.socials).filter(
-        (key) => Boolean(baseDossier.socials[key as keyof LeadSocials])
-      ),
-      recentSignals: baseDossier.recentSignals,
-      websiteSnapshot,
-      githubContext,
-      leadThread: input.leadContext?.title ?? null,
-    });
+  const userPrompt = JSON.stringify({
+    fullName: baseDossier.fullName,
+    headline: baseDossier.headline,
+    companyName: baseDossier.companyName,
+    companyDomain: baseDossier.companyDomain,
+    location: baseDossier.location,
+    emailCount: baseDossier.emails.length,
+    bestEmail: baseDossier.bestEmail
+      ? {
+          email: baseDossier.bestEmail.email,
+          status: baseDossier.bestEmail.status,
+        }
+      : null,
+    personalSocials: Object.keys(baseDossier.socials).filter(
+      (key) => Boolean(baseDossier.socials[key as keyof LeadSocials])
+    ),
+    recentSignals: baseDossier.recentSignals,
+    websiteSnapshot,
+    githubContext,
+    leadThread: input.leadContext?.title ?? null,
+  });
 
-    const llmRes = await callStructuredJson<{
-      bioSummary?: string;
-      briefMarkdown?: string;
-      outreachHooks?: string[];
-    }>(
-      systemPrompt,
-      userPrompt,
-      Math.min(6_500, Math.max(2_500, RESEARCH_DEADLINE_MS - (Date.now() - startedAt))),
-      trace && { ...trace, name: "synthesize_lead_dossier" },
-      { tier: "reply" }
-    );
-    if (llmRes?.data) {
-      llmSynthesis = llmRes.data;
-    }
+  const llmRes = await callStructuredJson<{
+    bioSummary?: string;
+    briefMarkdown?: string;
+    outreachHooks?: string[];
+  }>(
+    systemPrompt,
+    userPrompt,
+    9_000,
+    trace && { ...trace, name: "synthesize_lead_dossier" },
+    { tier: "reply" }
+  );
+  if (llmRes?.data) {
+    llmSynthesis = llmRes.data;
   }
 
   const finalDossier = sanitizeSynthesizedDossier({

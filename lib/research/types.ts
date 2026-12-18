@@ -55,6 +55,14 @@ export interface LeadSocials {
   instagram?: string | null;
 }
 
+export interface CompanySocials {
+  linkedin?: string | null;
+  x?: string | null;
+  instagram?: string | null;
+  facebook?: string | null;
+  website?: string | null;
+}
+
 export interface LeadDossier {
   id?: string;
   cacheKey: string;
@@ -70,6 +78,7 @@ export interface LeadDossier {
   phone?: string | null;
   whatsappUrl?: string | null;
   socials: LeadSocials;
+  companySocials?: CompanySocials;
   recentSignals: Array<{ text: string; url?: string | null; source: string }>;
   outreachHooks: string[];
   sources: ResearchSourceCitation[];

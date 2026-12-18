@@ -855,6 +855,44 @@ export function ChevronDownIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function YouTubeIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M21.58 7.19a2.51 2.51 0 0 0-1.77-1.77C18.25 5 12 5 12 5s-6.25 0-7.81.42a2.51 2.51 0 0 0-1.77 1.77C2 8.75 2 12 2 12s0 3.25.42 4.81a2.51 2.51 0 0 0 1.77 1.77C5.75 19 12 19 12 19s6.25 0 7.81-.42a2.51 2.51 0 0 0 1.77-1.77C22 15.25 22 12 22 12s0-3.25-.42-4.81Z"
+        fill="#FF0000"
+      />
+      <path d="m10 15 5.19-3L10 9v6Z" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
+export function SpotifyIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="10" fill="#1DB954" />
+      <path
+        d="M7.8 9.9c2.9-.86 6.13-.68 8.75.56M8.3 12.8c2.38-.68 4.98-.52 7.08.5M8.9 15.55c1.82-.48 3.79-.34 5.38.43"
+        stroke="#09090B"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

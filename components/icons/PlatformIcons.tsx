@@ -606,6 +606,52 @@ export function SearchTrendIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function SlackIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M5.8 14.8a2 2 0 1 1-2-2h2v2Zm1 0a2 2 0 0 1 4 0v5a2 2 0 1 1-4 0v-5Z"
+        fill="#E01E5A"
+      />
+      <path
+        d="M9.2 5.8a2 2 0 1 1 2-2v2h-2Zm0 1a2 2 0 0 1 0 4h-5a2 2 0 1 1 0-4h5Z"
+        fill="#36C5F0"
+      />
+      <path
+        d="M18.2 9.2a2 2 0 1 1 2 2h-2v-2Zm-1 0a2 2 0 0 1-4 0v-5a2 2 0 1 1 4 0v5Z"
+        fill="#2EB67D"
+      />
+      <path
+        d="M14.8 18.2a2 2 0 1 1-2 2v-2h2Zm0-1a2 2 0 0 1 0-4h5a2 2 0 1 1 0 4h-5Z"
+        fill="#ECB22E"
+      />
+    </svg>
+  );
+}
+
+export function DiscordIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M19.3 5.8A15.4 15.4 0 0 0 15.4 4.6l-.5 1a14 14 0 0 0-5.8 0l-.5-1A15.4 15.4 0 0 0 4.7 5.8C2.2 9.5 1.5 13.1 1.9 16.7a15.7 15.7 0 0 0 4.8 2.4l1-1.6a10 10 0 0 1-1.6-.8l.4-.3a11.2 11.2 0 0 0 9.6 0l.4.3a10 10 0 0 1-1.6.8l1 1.6a15.7 15.7 0 0 0 4.8-2.4c.5-4.2-.8-7.8-2.4-10.9ZM8.9 14.5c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Zm6.2 0c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Z"
+        fill="#5865F2"
+      />
+    </svg>
+  );
+}
+
 export function ShareIcon({ className, ...props }: IconProps) {
   return (
     <svg

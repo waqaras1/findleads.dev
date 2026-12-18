@@ -286,3 +286,18 @@ create policy "monitor_hits_delete_own"
   for delete
   to authenticated
   using (auth.uid() = user_id);
+
+-- 7. Explicit role privileges (required on projects with restricted default schema grants)
+grant usage on schema public to anon, authenticated, service_role;
+
+grant select, insert, update, delete on table public.profiles to service_role;
+grant select, update on table public.profiles to authenticated;
+revoke update (plan, stripe_customer_id, stripe_subscription_id) on public.profiles from authenticated, anon;
+
+grant select, insert, update, delete on table public.scans to service_role;
+revoke all on table public.scans from authenticated, anon;
+
+grant select, insert, update, delete on table public.saved_leads to service_role, authenticated;
+grant select, insert, update, delete on table public.dismissed_leads to service_role, authenticated;
+grant select, insert, update, delete on table public.monitors to service_role, authenticated;
+grant select, insert, update, delete on table public.monitor_hits to service_role, authenticated;

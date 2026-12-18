@@ -44,6 +44,7 @@ interface LeadDossierRow {
   best_email: string | null;
   best_email_status: BestEmailSummaryStatus;
   dossier_json: {
+    schemaVersion?: number;
     dossier?: LeadDossier;
     messages?: ResearchChatMessage[];
   };
@@ -187,7 +188,9 @@ export async function findFreshDossierByCacheKey(
         .maybeSingle();
 
       if (!error && data) {
-        const mapped = mapDossierRow(data as unknown as LeadDossierRow);
+        const row = data as unknown as LeadDossierRow;
+        if (row.dossier_json?.schemaVersion !== 2) return null;
+        const mapped = mapDossierRow(row);
         putInMemoryStore(userId, mapped);
         return mapped;
       }
@@ -283,6 +286,7 @@ export async function upsertDossierForUser(
         best_email: bestEmail,
         best_email_status: bestStatus,
         dossier_json: {
+          schemaVersion: 2,
           dossier,
           messages: trimmedMessages,
         },

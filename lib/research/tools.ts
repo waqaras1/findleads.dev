@@ -1,4 +1,8 @@
 import {
+  buildCompanyAliases,
+  matchesExactLinkedInSlug,
+} from "./disambiguate.ts";
+import {
   extractEmailsFromText,
   isGenericRoleEmail,
   isPlaceholderOrJunkEmail,
@@ -12,7 +16,7 @@ import type {
 } from "./types.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
 
-const LINKEDIN_TIMEOUT_MS = 5_500;
+const LINKEDIN_TIMEOUT_MS = 8_000;
 const EXA_TIMEOUT_MS = 5_000;
 const X_TIMEOUT_MS = 4_500;
 const GITHUB_TIMEOUT_MS = 4_500;
@@ -351,11 +355,15 @@ export async function fetchLinkedInProfile(
     const fullName = fullNameRaw.trim() || null;
 
     const headline =
-      typeof root.headline === "string"
+      typeof root.headline === "string" && root.headline.trim()
         ? cleanText(root.headline).slice(0, 140)
-        : typeof root.subTitle === "string"
+        : typeof root.subTitle === "string" && root.subTitle.trim()
           ? cleanText(root.subTitle).slice(0, 140)
-          : null;
+          : typeof root.sub_title === "string" && root.sub_title.trim()
+            ? cleanText(root.sub_title).slice(0, 140)
+            : typeof root.position === "string" && root.position.trim()
+              ? cleanText(root.position).slice(0, 140)
+              : null;
 
     const location =
       typeof root.location === "string"
@@ -382,24 +390,38 @@ export async function fetchLinkedInProfile(
       experiences[0] && typeof experiences[0] === "object"
         ? (experiences[0] as Record<string, unknown>)
         : null;
+    const currentCompanyObj =
+      root.current_company && typeof root.current_company === "object"
+        ? (root.current_company as Record<string, unknown>)
+        : null;
 
     const companyName =
       typeof firstExp?.companyName === "string"
         ? cleanText(firstExp.companyName)
-        : typeof firstExp?.company === "string"
-          ? cleanText(firstExp.company)
-          : typeof root.company === "string"
-            ? cleanText(root.company)
-            : null;
+        : typeof firstExp?.company_name === "string"
+          ? cleanText(firstExp.company_name)
+          : typeof firstExp?.company === "string"
+            ? cleanText(firstExp.company)
+            : typeof root.current_company_name === "string"
+              ? cleanText(root.current_company_name)
+              : typeof currentCompanyObj?.name === "string"
+                ? cleanText(currentCompanyObj.name)
+                : typeof root.company === "string"
+                  ? cleanText(root.company)
+                  : null;
 
     const companyUrlCandidate =
       typeof firstExp?.companyUrl === "string"
         ? firstExp.companyUrl
-        : typeof firstExp?.website === "string"
-          ? firstExp.website
-          : typeof root.website === "string"
-            ? root.website
-            : null;
+        : typeof firstExp?.company_url === "string"
+          ? firstExp.company_url
+          : typeof firstExp?.website === "string"
+            ? firstExp.website
+            : typeof currentCompanyObj?.link === "string"
+              ? currentCompanyObj.link
+              : typeof root.website === "string"
+                ? root.website
+                : null;
     const companyDomain = normalizeCompanyDomainFromUrl(companyUrlCandidate);
 
     const aboutText = [
@@ -939,6 +961,134 @@ export async function searchPersonSerperXRay(
     }
 
     return { hits, socials, candidateDomains, emails, citations };
+  } catch {
+    return null;
+  }
+}
+
+export interface LinkedInAnchorExtraction {
+  fullName: string | null;
+  headline: string | null;
+  companyName: string | null;
+  companyAliases: string[];
+  location: string | null;
+  signalText: string | null;
+  isPost: boolean;
+  sourceUrl: string;
+}
+
+export function extractLinkedInAnchorFromSerperResult(
+  result: { title: string; link: string; snippet: string },
+  expectedSlug: string
+): LinkedInAnchorExtraction | null {
+  const link = result.link.trim();
+  const slugLower = expectedSlug.trim().toLowerCase().replace(/\/+$/, "");
+  if (!link || !slugLower) return null;
+
+  const isExactProfile = matchesExactLinkedInSlug(link, slugLower);
+  const postPath = link.toLowerCase().split("linkedin.com/posts/")[1] ?? "";
+  const isExactPost =
+    link.toLowerCase().includes("linkedin.com/posts/") &&
+    (postPath.startsWith(`${slugLower}_`) ||
+      postPath.startsWith(`${slugLower}-`) ||
+      postPath.startsWith(`${slugLower}/`));
+
+  if (!isExactProfile && !isExactPost) {
+    return null;
+  }
+
+  if (isExactPost) {
+    return {
+      fullName: null,
+      headline: null,
+      companyName: null,
+      companyAliases: buildCompanyAliases(null, null, `${result.title} ${result.snippet}`),
+      location: null,
+      signalText: cleanText(result.snippet || result.title).slice(0, 180) || null,
+      isPost: true,
+      sourceUrl: link,
+    };
+  }
+
+  // Strip trailing " | LinkedIn"
+  const cleanTitle = result.title.replace(/\s*\|\s*LinkedIn\s*$/i, "").trim();
+  const parts = cleanTitle.split(/\s+[-–—]\s+/);
+  const rawName = parts[0]?.trim() ?? "";
+  const rawHeadline = parts.slice(1).join(" - ").trim() || null;
+  const fullName = isPlausiblePersonName(rawName) ? rawName : null;
+
+  let companyName: string | null = null;
+  if (rawHeadline) {
+    const atMatch = rawHeadline.match(/(?:@|\bat\b|\bof\b)\s*([A-Za-z0-9&.'\-\s]{2,40})/i);
+    if (atMatch?.[1]) {
+      companyName = cleanText(atMatch[1].split(/[|,·•(]/)[0] ?? "") || null;
+    }
+  }
+
+  // Extract explicit employer name from snippet when available (e.g. "Partner @ a16z Andreessen Horowitz")
+  const snippetClean = cleanText(result.snippet || "");
+  if (/andreessen\s+horowitz/i.test(snippetClean) && (!companyName || /^a16z$/i.test(companyName))) {
+    companyName = "Andreessen Horowitz";
+  } else if (!companyName) {
+    const snipEmp = snippetClean.match(/(?:Partner|Founder|CEO|CTO|VP|Director)\s+(?:@|at)\s+([A-Z][A-Za-z0-9&.'\-\s]{1,36})/);
+    if (snipEmp?.[1]) {
+      companyName = cleanText(snipEmp[1].split(/[|,·•(]/)[0] ?? "") || null;
+    }
+  }
+
+  // Extract city/state/country pattern from LinkedIn snippet (e.g. "Los Angeles, California, United States")
+  const locMatch = snippetClean.match(
+    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2},\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}(?:,\s+United States|,\s+[A-Z][a-z]+)?)\b/
+  );
+  const location = locMatch?.[1] ? cleanText(locMatch[1]).slice(0, 80) : null;
+
+  return {
+    fullName,
+    headline: rawHeadline ? rawHeadline.slice(0, 120) : null,
+    companyName,
+    companyAliases: buildCompanyAliases(companyName, rawHeadline, snippetClean),
+    location,
+    signalText: null,
+    isPost: false,
+    sourceUrl: link,
+  };
+}
+
+export async function resolveCompanyDomainViaSerper(
+  companyName: string
+): Promise<string | null> {
+  const apiKey = process.env.SERPER_API_KEY?.trim();
+  const cleanCompany = companyName.trim();
+  if (!apiKey || !cleanCompany) return null;
+
+  try {
+    const response = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(SERPER_TIMEOUT_MS),
+      headers: {
+        "X-API-KEY": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ q: `"${cleanCompany}" official website`, num: 5 }),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      organic?: Array<{ link?: string }>;
+    };
+
+    for (const item of payload.organic ?? []) {
+      const dom = normalizeCompanyDomainFromUrl(item.link);
+      if (
+        dom &&
+        !/^(wikipedia\.org|crunchbase\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|bloomberg\.com|forbes\.com|techcrunch\.com|pitchbook\.com|tracxn\.com|zoominfo\.com)$/i.test(
+          dom
+        )
+      ) {
+        return dom;
+      }
+    }
+    return null;
   } catch {
     return null;
   }

@@ -30,7 +30,13 @@ import {
   validatePublicUrlSyntax,
 } from "./safe-fetch.ts";
 import {
+  type AnchorIdentity,
+  isCandidateSourceConsistentWithAnchor,
+  matchesExactLinkedInSlug,
+} from "./disambiguate.ts";
+import {
   buildExaPeopleRequestBody,
+  extractLinkedInAnchorFromSerperResult,
   parseEntityHints,
 } from "./tools.ts";
 import type { LeadDossier } from "./types.ts";
@@ -508,4 +514,127 @@ test("buildDeterministicBriefMarkdown produces structured Markdown Key Findings 
   assert.match(brief, /- \*\*Primary contact:\*\* `jordanmgraphics@gmail\.com` \(public\)/);
   assert.match(brief, /- \*\*Active presence:\*\*/);
   assert.match(brief, /- \*\*Positioning angle:\*\*/);
+});
+
+test("extractLinkedInAnchorFromSerperResult locks exact slug and rejects homonym slugs", () => {
+  const exact = extractLinkedInAnchorFromSerperResult(
+    {
+      title: "Jordan Mazer - Partner @ a16z | LinkedIn",
+      link: "https://www.linkedin.com/in/jordanmazer",
+      snippet:
+        "Jordan Mazer is an influencer Partner @ a16z Andreessen Horowitz Los Angeles, California, United States 186K followers",
+    },
+    "jordanmazer"
+  );
+  assert.ok(exact);
+  assert.equal(exact.fullName, "Jordan Mazer");
+  assert.equal(exact.headline, "Partner @ a16z");
+  assert.equal(exact.companyName, "Andreessen Horowitz");
+  assert.ok(exact.companyAliases.includes("a16z"));
+  assert.ok(exact.companyAliases.includes("andreessen horowitz"));
+  assert.match(exact.location ?? "", /Los Angeles/);
+
+  const wrongSlug = extractLinkedInAnchorFromSerperResult(
+    {
+      title: "Jordan Mazer - Graphic Designer | LinkedIn",
+      link: "https://www.linkedin.com/in/jordanmazer-design",
+      snippet: "Philadelphia-based graphic designer and branding specialist.",
+    },
+    "jordanmazer"
+  );
+  assert.equal(wrongSlug, null);
+  assert.equal(
+    matchesExactLinkedInSlug("https://www.linkedin.com/in/jordanmazer-design", "jordanmazer"),
+    false
+  );
+  assert.equal(
+    matchesExactLinkedInSlug("https://www.linkedin.com/in/jordanmazer/", "jordanmazer"),
+    true
+  );
+});
+
+test("isCandidateSourceConsistentWithAnchor rejects Philadelphia graphic designer homonyms and accepts a16z sources", () => {
+  const anchor: AnchorIdentity = {
+    linkedinUrl: "https://www.linkedin.com/in/jordanmazer",
+    linkedinSlug: "jordanmazer",
+    xHandle: null,
+    githubUsername: null,
+    fullName: "Jordan Mazer",
+    headline: "Partner @ a16z",
+    companyName: "Andreessen Horowitz",
+    companyAliases: ["a16z", "andreessen horowitz", "speedrun"],
+    companyDomain: "a16z.com",
+    location: "Los Angeles, California, United States",
+    isLocked: true,
+  };
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://jordanmazer.com",
+        title: "Jordan Mazer: Graphic Designer | Web Designer | Branding Designer",
+        snippet:
+          "Portfolio of Jordan Mazer, a Philadelphia-based graphic designer specializing in branding and packaging design.",
+      },
+      anchor
+    ),
+    false
+  );
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://www.instagram.com/jordanmazerart/",
+        title: "Jordan Mazer Art (@jordanmazerart)",
+        snippet: "Graphic designer and illustrator in Philadelphia.",
+      },
+      anchor
+    ),
+    false
+  );
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://www.linkedin.com/in/jordanmazer-design",
+        title: "Jordan Mazer - Graphic Designer",
+      },
+      anchor
+    ),
+    false
+  );
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://a16z.com/author/jordan-mazer/",
+        title: "Jordan Mazer, Author at Andreessen Horowitz",
+        snippet: "Partner at a16z focusing on games and speedrun.",
+      },
+      anchor
+    ),
+    true
+  );
+
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://x.com/jordanmazer",
+        title: "Jordan Mazer (@jordanmazer) / X",
+        snippet: "Partner @a16z Andreessen Horowitz. Los Angeles.",
+      },
+      anchor
+    ),
+    true
+  );
+
+  assert.equal(
+    sanitizeLeadHeadline(
+      anchor.headline,
+      "tell me about https://www.linkedin.com/in/jordanmazer/",
+      "Jordan Mazer: Graphic Designer | Web Designer | Branding Designer",
+      anchor.fullName
+    ),
+    "Partner @ a16z"
+  );
 });

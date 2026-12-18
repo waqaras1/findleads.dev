@@ -8,6 +8,7 @@ import {
   CheckIcon,
   HackerNewsIcon,
   LinkedInIcon,
+  PlatformIcon,
   RedditIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
@@ -16,6 +17,7 @@ import {
   InlinePlatformSquircle,
   type SquircleItem,
 } from "@/components/hero/InlinePlatformSquircle";
+import { ALL_PLATFORMS } from "@/lib/radar/types";
 
 const PLACEHOLDER_DOMAINS = [
   "linear.app",
@@ -264,13 +266,28 @@ export function HeroSection({
             aria-hidden="true"
           />
           <span
-            className="inline-flex shrink-0 items-center gap-1.5"
-            aria-label="Reddit, X, LinkedIn, and Hacker News"
+            className="hidden shrink-0 items-center gap-1.5 sm:inline-flex"
+            aria-label="Reddit, X, LinkedIn, Hacker News, Bluesky, GitHub, Indie Hackers, and Stack Overflow"
           >
-            <RedditIcon className="h-3.5 w-3.5" />
-            <XIcon tone="light" className="h-3.5 w-3.5" />
-            <LinkedInIcon className="h-3.5 w-3.5" />
-            <HackerNewsIcon className="h-3.5 w-3.5" />
+            {ALL_PLATFORMS.map((platform) => (
+              <PlatformIcon
+                key={platform}
+                platform={platform}
+                className="h-3.5 w-3.5"
+              />
+            ))}
+          </span>
+          <span
+            className="inline-flex shrink-0 items-center gap-1 sm:hidden"
+            aria-label="8 founder and tech communities"
+          >
+            <RedditIcon className="h-3 w-3" />
+            <XIcon tone="light" className="h-3 w-3" />
+            <LinkedInIcon className="h-3 w-3" />
+            <HackerNewsIcon className="h-3 w-3" />
+            <span className="ml-0.5 font-mono text-[10px] text-zinc-400">
+              +4
+            </span>
           </span>
         </div>
 
@@ -304,8 +321,8 @@ export function HeroSection({
           style={{ animationDelay: "130ms" }}
           className="fl-rise-in mx-auto mt-3.5 max-w-[540px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
         >
-          Paste any product URL to surface live buyer threads across Reddit, X,
-          LinkedIn, and HN — with natural replies drafted in 20 seconds.
+          Paste any product URL to surface live buyer threads across 8 founder
+          and tech communities — with natural replies drafted in seconds.
         </p>
 
         <form

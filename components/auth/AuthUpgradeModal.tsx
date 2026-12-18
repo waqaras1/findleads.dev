@@ -7,13 +7,15 @@ import {
   CheckIcon,
   FindLeadsMark,
   LockIcon,
+  PlatformIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
+import { ALL_PLATFORMS } from "@/lib/radar/types";
 
 const PRO_UNLOCK_BENEFITS = [
-  "All live buyer threads unredacted across Reddit, X, LinkedIn, and HN",
+  "All live buyer threads unredacted across 8 communities",
   "Unlimited multi-platform buying-intent scans",
-  "All 3 Reply Studio tones (Helpful Peer, Founder Story, Soft Mention)",
+  "All 3 Reply Studio tones (Helpful Peer, Founder Note, Balanced Options)",
   "Saved Lead Pipeline (New -> Replied -> Won) + high-intent alerts",
 ] as const;
 
@@ -122,7 +124,7 @@ export function AuthUpgradeModal({
             <FindLeadsMark className="h-5 w-5 shrink-0" />
             <h2
               id="auth-upgrade-modal-title"
-              className="text-sm font-semibold text-white"
+              className="fl-silver-text text-sm font-semibold"
             >
               {showCheckoutStep
                 ? isPro
@@ -189,7 +191,7 @@ export function AuthUpgradeModal({
                   onClose();
                   onOpenDashboard?.();
                 }}
-                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
+                className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full px-4 py-2.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
               >
                 <span>Open Dashboard</span>
               </button>
@@ -207,7 +209,20 @@ export function AuthUpgradeModal({
                   </span>
                 </div>
 
-                <ul className="mt-3.5 space-y-2 text-xs text-zinc-300">
+                <div className="mt-3 flex items-center gap-1.5 border-t border-white/[0.06] pt-3">
+                  {ALL_PLATFORMS.map((platform) => (
+                    <PlatformIcon
+                      key={platform}
+                      platform={platform}
+                      className="h-3.5 w-3.5"
+                    />
+                  ))}
+                  <span className="ml-1 text-[11px] text-zinc-500">
+                    8 communities
+                  </span>
+                </div>
+
+                <ul className="mt-3 space-y-2 text-xs text-zinc-300">
                   {PRO_UNLOCK_BENEFITS.map((item) => (
                     <li key={item} className="flex items-start gap-2">
                       <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#10B981]" />
@@ -232,7 +247,7 @@ export function AuthUpgradeModal({
                 type="button"
                 disabled={checkoutLoading}
                 onClick={handleCheckout}
-                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-5 py-3 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-60"
+                className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-3 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span>
                   {checkoutLoading

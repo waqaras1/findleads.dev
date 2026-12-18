@@ -93,6 +93,7 @@ export function ReplyStudioDrawer({
     useState<ReplyTone | null>(null);
   const [steeringLocked, setSteeringLocked] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copiedMode, setCopiedMode] = useState<"copy" | "copy_open">("copy");
   const [hasCopiedLeadId, setHasCopiedLeadId] = useState<string | null>(null);
 
   const handleClose = () => {
@@ -203,8 +204,8 @@ export function ReplyStudioDrawer({
     onApplyCustomAngle(angleInputValue.trim().slice(0, 160));
   };
 
-  const handleCopy = async () => {
-    if (!composerText.trim()) return;
+  const writeReplyToClipboard = async (): Promise<boolean> => {
+    if (!composerText.trim()) return false;
     try {
       await navigator.clipboard.writeText(composerText);
     } catch {
@@ -221,7 +222,19 @@ export function ReplyStudioDrawer({
         document.body.removeChild(textarea);
       }
     }
+    return true;
+  };
+
+  const handleCopy = async (action: "copy" | "copy_open" = "copy") => {
+    const ok = await writeReplyToClipboard();
+    if (!ok) return;
+
+    if (action === "copy_open" && lead.url) {
+      window.open(lead.url, "_blank", "noopener,noreferrer");
+    }
+
     setCopiedKey(draftStateKey);
+    setCopiedMode(action);
     setHasCopiedLeadId(lead.id);
     trackEvent("reply_copied", {
       platform: lead.platform,
@@ -737,36 +750,66 @@ export function ReplyStudioDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            {mode === "live" && lead.url && (
-              <a
-                href={lead.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-              >
-                <span>Open Thread</span>
-                <ExternalLinkIcon className="h-3.5 w-3.5" />
-              </a>
-            )}
+            {mode === "live" && lead.url ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isLoading || quotaBlocked || !composerText.trim()}
+                  onClick={() => handleCopy("copy")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isCopied && copiedMode === "copy" ? (
+                    <>
+                      <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <CopyIcon className="h-3.5 w-3.5" />
+                      <span>Copy only</span>
+                    </>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              disabled={isLoading || quotaBlocked || !composerText.trim()}
-              onClick={handleCopy}
-              className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-2 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-[transform,color] duration-300 hover:-translate-y-[1px] hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isCopied ? (
-                <>
-                  <CheckIcon className="h-3.5 w-3.5" />
-                  <span>Copied — paste in thread</span>
-                </>
-              ) : (
-                <>
-                  <CopyIcon className="h-3.5 w-3.5" />
-                  <span>Copy Reply</span>
-                </>
-              )}
-            </button>
+                <button
+                  type="button"
+                  disabled={isLoading || quotaBlocked || !composerText.trim()}
+                  onClick={() => handleCopy("copy_open")}
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isCopied && copiedMode === "copy_open" ? (
+                    <>
+                      <CheckIcon className="h-3.5 w-3.5" />
+                      <span>Copied &amp; opened</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Copy &amp; Open Thread</span>
+                      <ExternalLinkIcon className="h-3.5 w-3.5" />
+                    </>
+                  )}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isLoading || quotaBlocked || !composerText.trim()}
+                onClick={() => handleCopy("copy")}
+                className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isCopied ? (
+                  <>
+                    <CheckIcon className="h-3.5 w-3.5" />
+                    <span>Copied — paste in thread</span>
+                  </>
+                ) : (
+                  <>
+                    <CopyIcon className="h-3.5 w-3.5" />
+                    <span>Copy Reply</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </footer>
       </section>

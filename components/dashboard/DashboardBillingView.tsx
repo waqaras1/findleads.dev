@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  ArrowRightIcon,
   CheckIcon,
   LockIcon,
   PlatformIcon,
@@ -67,6 +68,32 @@ export function DashboardBillingView({
     message: string;
   } | null>(null);
   const [testingWebhook, setTestingWebhook] = useState(false);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalError, setPortalError] = useState<string | null>(null);
+
+  const handleOpenBillingPortal = async () => {
+    if (!isPro || portalLoading) return;
+    setPortalError(null);
+    setPortalLoading(true);
+    try {
+      const response = await fetch("/api/stripe/portal", {
+        method: "POST",
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        url?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.url) {
+        setPortalError(data.error ?? "Unable to open billing portal.");
+        setPortalLoading(false);
+        return;
+      }
+      window.location.assign(data.url);
+    } catch {
+      setPortalError("Network error connecting to billing portal.");
+      setPortalLoading(false);
+    }
+  };
 
   const effectiveWebhookValue = webhookTouched
     ? webhookInput
@@ -198,7 +225,7 @@ export function DashboardBillingView({
     <div className="mx-auto w-full max-w-[1040px] px-5 py-6 sm:px-7">
       <div className="max-w-2xl space-y-6">
         <div>
-          <h1 className="bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-xl font-semibold tracking-[-0.025em] text-transparent sm:text-2xl">
+          <h1 className="fl-silver-text text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
             Alerts &amp; Billing
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
@@ -242,13 +269,32 @@ export function DashboardBillingView({
             ))}
           </ul>
 
-          {!isPro && (
+          {isPro ? (
+            <div className="mt-6 space-y-2.5 border-t border-white/[0.06] pt-5">
+              <button
+                type="button"
+                disabled={portalLoading}
+                onClick={handleOpenBillingPortal}
+                className="group/portal fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.04] px-4 py-2 text-xs font-semibold text-zinc-200 transition-[border-color,color] duration-300 hover:border-white/70 hover:text-[#09090B] disabled:opacity-60"
+              >
+                <span>
+                  {portalLoading ? "Opening portal..." : "Manage billing"}
+                </span>
+                <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-300 group-hover/portal:translate-x-0.5" />
+              </button>
+              {portalError && (
+                <p role="alert" className="text-xs text-amber-300">
+                  {portalError}
+                </p>
+              )}
+            </div>
+          ) : (
             <div className="mt-6 space-y-2.5 border-t border-white/[0.06] pt-5">
               <button
                 type="button"
                 disabled={checkoutLoading}
                 onClick={onUpgradeCheckout}
-                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-5 py-2.5 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C] disabled:opacity-60"
+                className="fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] transition-colors hover:text-[#04120C] disabled:opacity-60"
               >
                 <span>
                   {checkoutLoading

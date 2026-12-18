@@ -13,10 +13,27 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const appTitle = "FindLeads.dev — Multi-Platform Buying-Intent Radar";
+const appDescription =
+  "Surface live buyer threads across 8 founder and tech communities and draft natural replies in seconds.";
+
 export const metadata: Metadata = {
-  title: "FindLeads.dev — Multi-Platform Buying-Intent Radar",
-  description:
-    "Surface live buyers across Reddit, X, LinkedIn, and Hacker News and draft rule-safe replies in under 30 seconds.",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
+  ),
+  title: appTitle,
+  description: appDescription,
+  openGraph: {
+    title: appTitle,
+    description: appDescription,
+    type: "website",
+    siteName: "FindLeads.dev",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: appTitle,
+    description: appDescription,
+  },
 };
 
 export default function RootLayout({

@@ -7,7 +7,6 @@ import {
   BookmarkIcon,
   ExternalLinkIcon,
   HackerNewsIcon,
-  LinkedInIcon,
   LockIcon,
   MessageSquareIcon,
   PlatformIcon,
@@ -362,12 +361,15 @@ export function PeekingRadarFrame({
               />
               <span
                 className="hidden shrink-0 items-center gap-1.5 sm:inline-flex"
-                aria-label="Reddit, X, LinkedIn, and Hacker News"
+                aria-label="Reddit, X, LinkedIn, Hacker News, Bluesky, GitHub, Indie Hackers, and Stack Overflow"
               >
-                <RedditIcon className="h-3.5 w-3.5" />
-                <XIcon tone="light" className="h-3.5 w-3.5" />
-                <LinkedInIcon className="h-3.5 w-3.5" />
-                <HackerNewsIcon className="h-3.5 w-3.5" />
+                {ALL_PLATFORMS.map((platform) => (
+                  <PlatformIcon
+                    key={platform}
+                    platform={platform}
+                    className="h-3.5 w-3.5"
+                  />
+                ))}
               </span>
               <span className="hidden text-zinc-600 md:inline">·</span>
               <span className="hidden truncate md:inline">{headerSummary}</span>

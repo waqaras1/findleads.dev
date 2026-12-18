@@ -9,6 +9,7 @@ import { claimScanForUser, listRecentScansForUser } from "@/lib/radar/store";
 export const dynamic = "force-dynamic";
 
 function resolveInitialView(rawView: string | undefined): DashboardViewTab {
+  if (rawView === "monitors") return "monitors";
   if (rawView === "pipeline") return "pipeline";
   if (rawView === "billing") return "billing";
   return "search";
@@ -50,6 +51,8 @@ export default async function DashboardPage({
       initialAlertFrequency={ctx.alertFrequency}
       initialAlertPlatforms={ctx.alertPlatforms}
       initialAlertWebhookUrl={ctx.alertWebhookUrl}
+      initialEmailDigestEnabled={ctx.emailDigestEnabled}
+      initialBrandVoice={ctx.brandVoice}
       initialRecentScans={recentScans}
       initialView={initialView}
       initialScanId={scanId}

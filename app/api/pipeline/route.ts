@@ -29,6 +29,7 @@ interface SavedLeadRow {
   status: PipelineStatus;
   last_reply_draft: string | null;
   notes?: string | null;
+  mentioned_product?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -48,6 +49,7 @@ export function mapSavedLeadRow(row: SavedLeadRow): SavedLead {
     status: row.status,
     lastReplyDraft: row.last_reply_draft,
     notes: row.notes ?? null,
+    mentionedProduct: row.mentioned_product !== false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -196,12 +198,31 @@ export async function POST(request: Request) {
   if (notesValue !== undefined) {
     upsertPayload.notes = notesValue;
   }
+  if (typeof body.mentionedProduct === "boolean") {
+    upsertPayload.mentioned_product = body.mentionedProduct;
+  }
 
-  const { data, error } = await client
+  let { data, error } = await client
     .from("saved_leads")
     .upsert(upsertPayload, { onConflict: "user_id,url" })
     .select("*")
     .single();
+
+  if (
+    error &&
+    typeof upsertPayload.mentioned_product === "boolean" &&
+    error.message.includes("mentioned_product")
+  ) {
+    const fallbackPayload = { ...upsertPayload };
+    delete fallbackPayload.mentioned_product;
+    const retryRes = await client
+      .from("saved_leads")
+      .upsert(fallbackPayload, { onConflict: "user_id,url" })
+      .select("*")
+      .single();
+    data = retryRes.data;
+    error = retryRes.error;
+  }
 
   if (error || !data) {
     return NextResponse.json(

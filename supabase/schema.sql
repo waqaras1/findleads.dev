@@ -12,11 +12,15 @@ create table if not exists public.profiles (
   alert_frequency text not null default 'daily' check (alert_frequency in ('instant', 'daily', 'off')),
   alert_platforms text[] not null default array['reddit', 'x', 'linkedin', 'hn'],
   alert_webhook_url text,
+  brand_voice jsonb not null default '{}'::jsonb,
+  email_digest_enabled boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.profiles add column if not exists alert_webhook_url text;
+alter table public.profiles add column if not exists brand_voice jsonb not null default '{}'::jsonb;
+alter table public.profiles add column if not exists email_digest_enabled boolean not null default true;
 
 alter table public.profiles enable row level security;
 
@@ -91,12 +95,14 @@ create table if not exists public.saved_leads (
   status text not null default 'new' check (status in ('new', 'replied', 'won')),
   last_reply_draft text,
   notes text,
+  mentioned_product boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id, url)
 );
 
 alter table public.saved_leads add column if not exists notes text;
+alter table public.saved_leads add column if not exists mentioned_product boolean not null default true;
 
 create index if not exists saved_leads_user_updated_idx
   on public.saved_leads (user_id, updated_at desc);
@@ -164,6 +170,119 @@ create policy "dismissed_leads_insert_own"
 drop policy if exists "dismissed_leads_delete_own" on public.dismissed_leads;
 create policy "dismissed_leads_delete_own"
   on public.dismissed_leads
+  for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 5. Autonomous Background Monitors
+create table if not exists public.monitors (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  mode text not null default 'url' check (mode in ('url', 'competitor')),
+  target text not null,
+  host text not null,
+  product_name text not null,
+  platforms jsonb not null default '["reddit","x","linkedin","hn","bluesky","github","indiehackers","stackoverflow"]'::jsonb,
+  custom_competitors jsonb not null default '[]'::jsonb,
+  exclude_keywords jsonb not null default '[]'::jsonb,
+  time_window text not null default '7d' check (time_window in ('7d', '30d', 'evergreen')),
+  min_score numeric(3, 1) not null default 7.5,
+  active boolean not null default true,
+  last_run_at timestamptz,
+  last_scan_id uuid,
+  seen_urls jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists monitors_user_created_idx
+  on public.monitors (user_id, created_at desc);
+
+alter table public.monitors enable row level security;
+
+drop policy if exists "monitors_select_own" on public.monitors;
+create policy "monitors_select_own"
+  on public.monitors
+  for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "monitors_insert_own" on public.monitors;
+create policy "monitors_insert_own"
+  on public.monitors
+  for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "monitors_update_own" on public.monitors;
+create policy "monitors_update_own"
+  on public.monitors
+  for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "monitors_delete_own" on public.monitors;
+create policy "monitors_delete_own"
+  on public.monitors
+  for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 6. Monitor Hits Inbox
+create table if not exists public.monitor_hits (
+  id uuid primary key default gen_random_uuid(),
+  monitor_id uuid not null references public.monitors(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  scan_id uuid,
+  platform text not null check (platform in ('reddit', 'x', 'linkedin', 'hn', 'bluesky', 'github', 'indiehackers', 'stackoverflow')),
+  community text not null,
+  title text not null,
+  snippet text not null,
+  url text not null,
+  normalized_url text not null,
+  score numeric(3, 1) not null,
+  intent_type text not null,
+  buyer_stage text,
+  ranks_on_google boolean not null default false,
+  geo_candidate boolean not null default false,
+  supporting_quote text,
+  reply_angle text,
+  is_read boolean not null default false,
+  discovered_at timestamptz not null default now(),
+  unique (monitor_id, normalized_url)
+);
+
+create index if not exists monitor_hits_user_discovered_idx
+  on public.monitor_hits (user_id, discovered_at desc);
+
+alter table public.monitor_hits enable row level security;
+
+drop policy if exists "monitor_hits_select_own" on public.monitor_hits;
+create policy "monitor_hits_select_own"
+  on public.monitor_hits
+  for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "monitor_hits_insert_own" on public.monitor_hits;
+create policy "monitor_hits_insert_own"
+  on public.monitor_hits
+  for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "monitor_hits_update_own" on public.monitor_hits;
+create policy "monitor_hits_update_own"
+  on public.monitor_hits
+  for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "monitor_hits_delete_own" on public.monitor_hits;
+create policy "monitor_hits_delete_own"
+  on public.monitor_hits
   for delete
   to authenticated
   using (auth.uid() = user_id);

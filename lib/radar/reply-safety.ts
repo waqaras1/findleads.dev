@@ -72,11 +72,17 @@ export function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
-function checkNoCliches(text: string): ReplySafetyCheck {
+function checkNoCliches(
+  text: string,
+  avoidPhrases: readonly string[] = []
+): ReplySafetyCheck {
   const lower = text.toLowerCase();
   const matchedPhrase = AI_CLICHE_PHRASES.find((phrase) =>
     lower.includes(phrase)
   );
+  const matchedAvoid = avoidPhrases
+    .map((item) => item.trim())
+    .find((item) => item.length >= 2 && lower.includes(item.toLowerCase()));
   const exclamationCount = (text.match(/!/g) ?? []).length;
 
   if (matchedPhrase) {
@@ -85,6 +91,15 @@ function checkNoCliches(text: string): ReplySafetyCheck {
       label: "No AI clichés",
       passed: false,
       detail: `Remove hype phrase "${matchedPhrase}" so moderators do not flag it.`,
+    };
+  }
+
+  if (matchedAvoid) {
+    return {
+      id: "no_cliches",
+      label: "No AI clichés",
+      passed: false,
+      detail: `Remove avoided phrase "${matchedAvoid}" from your saved voice.`,
     };
   }
 
@@ -114,9 +129,44 @@ export function defaultIncludeLinkForPlatform(platform: Platform): boolean {
   );
 }
 
-function checkLinkSafe(text: string, includeLink?: boolean): ReplySafetyCheck {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function checkLinkSafe(
+  text: string,
+  options?: {
+    includeLink?: boolean;
+    valueOnly?: boolean;
+    productName?: string;
+  }
+): ReplySafetyCheck {
   const trimmed = text.trim();
-  if (includeLink === false && /https?:\/\/\S+/i.test(trimmed)) {
+  if (options?.valueOnly) {
+    if (/https?:\/\/\S+/i.test(trimmed)) {
+      return {
+        id: "link_safe",
+        label: "Link-safe",
+        passed: false,
+        detail: "Remove URLs when drafting in value-only mode.",
+      };
+    }
+
+    const cleanName = options.productName?.trim() ?? "";
+    if (cleanName.length >= 2) {
+      const mentionRe = new RegExp(`\\b${escapeRegExp(cleanName)}\\b`, "i");
+      if (mentionRe.test(trimmed)) {
+        return {
+          id: "link_safe",
+          label: "Link-safe",
+          passed: false,
+          detail: `Remove product mention ("${cleanName}") in value-only mode.`,
+        };
+      }
+    }
+  }
+
+  if (options?.includeLink === false && /https?:\/\/\S+/i.test(trimmed)) {
     return {
       id: "link_safe",
       label: "Link-safe",
@@ -261,21 +311,28 @@ export function evaluateReplySafety(
   text: string,
   platform: Platform,
   productName: string,
-  options?: { includeLink?: boolean }
+  options?: {
+    includeLink?: boolean;
+    valueOnly?: boolean;
+    avoidPhrases?: readonly string[];
+  }
 ): {
   passed: boolean;
   checks: ReplySafetyCheck[];
   wordCount: number;
   charCount: number;
 } {
-  void productName;
   const trimmed = text.trim();
   const wordCount = countWords(trimmed);
   const charCount = trimmed.length;
 
   const checks: ReplySafetyCheck[] = [
-    checkNoCliches(trimmed),
-    checkLinkSafe(trimmed, options?.includeLink),
+    checkNoCliches(trimmed, options?.avoidPhrases),
+    checkLinkSafe(trimmed, {
+      includeLink: options?.includeLink,
+      valueOnly: options?.valueOnly,
+      productName,
+    }),
     checkLengthFit(platform, wordCount, charCount),
     checkValueFirst(trimmed),
   ];

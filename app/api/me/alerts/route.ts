@@ -22,6 +22,7 @@ export async function PATCH(request: Request) {
     alertFrequency?: unknown;
     alertPlatforms?: unknown;
     alertWebhookUrl?: unknown;
+    emailDigestEnabled?: unknown;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -106,6 +107,11 @@ export async function PATCH(request: Request) {
     }
   }
 
+  const nextEmailDigestEnabled =
+    typeof body.emailDigestEnabled === "boolean"
+      ? body.emailDigestEnabled
+      : ctx.emailDigestEnabled;
+
   const client = createServiceRoleClient() ?? (await createServerSupabaseClient());
   if (!client) {
     return NextResponse.json(
@@ -114,15 +120,28 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const { error } = await client
+  const baseUpdates: Record<string, unknown> = {
+    alert_frequency: nextFrequency,
+    alert_platforms: nextPlatforms,
+    alert_webhook_url: nextWebhookUrl,
+    email_digest_enabled: nextEmailDigestEnabled,
+    updated_at: new Date().toISOString(),
+  };
+
+  let { error } = await client
     .from("profiles")
-    .update({
-      alert_frequency: nextFrequency,
-      alert_platforms: nextPlatforms,
-      alert_webhook_url: nextWebhookUrl,
-      updated_at: new Date().toISOString(),
-    })
+    .update(baseUpdates)
     .eq("id", ctx.user.id);
+
+  if (error && error.message.includes("email_digest_enabled")) {
+    const fallbackUpdates = { ...baseUpdates };
+    delete fallbackUpdates.email_digest_enabled;
+    const retryRes = await client
+      .from("profiles")
+      .update(fallbackUpdates)
+      .eq("id", ctx.user.id);
+    error = retryRes.error;
+  }
 
   if (error) {
     return NextResponse.json(
@@ -136,6 +155,7 @@ export async function PATCH(request: Request) {
       alertFrequency: nextFrequency,
       alertPlatforms: nextPlatforms,
       alertWebhookUrl: nextWebhookUrl,
+      emailDigestEnabled: nextEmailDigestEnabled,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

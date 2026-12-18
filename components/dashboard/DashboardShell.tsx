@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DashboardBillingView } from "@/components/dashboard/DashboardBillingView";
+import {
+  type CreateMonitorPayload,
+  DashboardMonitorsView,
+} from "@/components/dashboard/DashboardMonitorsView";
 import { DashboardPipelineView } from "@/components/dashboard/DashboardPipelineView";
 import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
 import {
@@ -16,6 +20,7 @@ import {
   BookmarkIcon,
   FindLeadsMark,
   MenuIcon,
+  RadarMonitorIcon,
   SearchIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
@@ -31,6 +36,10 @@ import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
 import type {
+  BrandVoiceProfile,
+  MonitorHitRecord,
+  MonitorRecord,
+  MonitorRunSummary,
   Platform,
   PipelineStatus,
   ProductProfile,
@@ -43,7 +52,7 @@ import type {
 } from "@/lib/radar/types";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
-export type DashboardViewTab = "search" | "pipeline" | "billing";
+export type DashboardViewTab = "search" | "monitors" | "pipeline" | "billing";
 
 interface MePayload {
   authenticated: boolean;
@@ -53,6 +62,8 @@ interface MePayload {
   alertFrequency: AlertFrequency;
   alertPlatforms: Platform[];
   alertWebhookUrl?: string | null;
+  emailDigestEnabled?: boolean;
+  brandVoice?: BrandVoiceProfile | null;
 }
 
 interface DashboardShellProps {
@@ -61,6 +72,8 @@ interface DashboardShellProps {
   initialAlertFrequency: AlertFrequency;
   initialAlertPlatforms: Platform[];
   initialAlertWebhookUrl: string | null;
+  initialEmailDigestEnabled: boolean;
+  initialBrandVoice: BrandVoiceProfile | null;
   initialRecentScans: RecentScanSummary[];
   initialView: DashboardViewTab;
   initialScanId: string | null;
@@ -80,6 +93,8 @@ export function DashboardShell({
   initialAlertFrequency,
   initialAlertPlatforms,
   initialAlertWebhookUrl,
+  initialEmailDigestEnabled,
+  initialBrandVoice,
   initialRecentScans,
   initialView,
   initialScanId,
@@ -92,7 +107,17 @@ export function DashboardShell({
   const [alertWebhookUrl, setAlertWebhookUrl] = useState<string | null>(
     initialAlertWebhookUrl
   );
+  const [emailDigestEnabled, setEmailDigestEnabled] = useState(
+    initialEmailDigestEnabled
+  );
+  const [brandVoice, setBrandVoice] = useState<BrandVoiceProfile | null>(
+    initialBrandVoice
+  );
   const [recentScans, setRecentScans] = useState(initialRecentScans);
+
+  const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
+  const [monitorHits, setMonitorHits] = useState<MonitorHitRecord[]>([]);
+  const [monitoringBusy, setMonitoringBusy] = useState(false);
 
   const [activeView, setActiveView] = useState<DashboardViewTab>(initialView);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -123,9 +148,12 @@ export function DashboardShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeReplyLead, setActiveReplyLead] =
     useState<UnlockedPublicLead | null>(null);
+  const [replyProfileOverride, setReplyProfileOverride] =
+    useState<ReplyProfileSummary | null>(null);
   const [activeReplyTone, setActiveReplyTone] =
     useState<ReplyTone>("helpful_peer");
   const [activeIncludeLink, setActiveIncludeLink] = useState(false);
+  const [activeValueOnly, setActiveValueOnly] = useState(false);
   const [activeCustomAngle, setActiveCustomAngle] = useState("");
   const [cachedDrafts, setCachedDrafts] = useState<
     Record<string, ReplyDraftResponse>
@@ -174,6 +202,25 @@ export function DashboardShell({
     }
   }, []);
 
+  const fetchMonitors = useCallback(async () => {
+    try {
+      const response = await fetch("/api/monitors", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        monitors?: MonitorRecord[];
+        hits?: MonitorHitRecord[];
+      };
+      if (Array.isArray(data.monitors)) {
+        setMonitors(data.monitors);
+      }
+      if (Array.isArray(data.hits)) {
+        setMonitorHits(data.hits);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
   const loadScanById = useCallback(async (scanId: string) => {
     setScanStartedAt(Date.now());
     setScanStatus("scanning");
@@ -213,16 +260,22 @@ export function DashboardShell({
       if (me.alertWebhookUrl !== undefined) {
         setAlertWebhookUrl(me.alertWebhookUrl);
       }
+      if (typeof me.emailDigestEnabled === "boolean") {
+        setEmailDigestEnabled(me.emailDigestEnabled);
+      }
+      if (me.brandVoice !== undefined) {
+        setBrandVoice(me.brandVoice);
+      }
       if (me.isPro) {
         setFreeRepliesRemaining(null);
         setQuotaBlocked(false);
-        await fetchPipeline();
+        await Promise.all([fetchPipeline(), fetchMonitors()]);
       }
       return me;
     } catch {
       return null;
     }
-  }, [fetchPipeline]);
+  }, [fetchMonitors, fetchPipeline]);
 
   useEffect(() => {
     identifyUser(initialUser.id, {
@@ -283,7 +336,7 @@ export function DashboardShell({
       if (active) {
         await fetchRecentScans();
         if (effectiveIsPro) {
-          await fetchPipeline();
+          await Promise.all([fetchPipeline(), fetchMonitors()]);
         }
       }
 
@@ -306,6 +359,7 @@ export function DashboardShell({
       active = false;
     };
   }, [
+    fetchMonitors,
     fetchPipeline,
     fetchRecentScans,
     initialIsPro,
@@ -441,8 +495,10 @@ export function DashboardShell({
     leadId: string,
     tone: ReplyTone,
     includeLink: boolean,
-    angle: string
-  ) => `${leadId}:${tone}:${includeLink ? "1" : "0"}:${angle.trim()}`;
+    angle: string,
+    valueOnly: boolean
+  ) =>
+    `${leadId}:${tone}:${includeLink ? "1" : "0"}:${valueOnly ? "1" : "0"}:${angle.trim()}`;
 
   const fetchLiveReplyDraft = async (
     lead: UnlockedPublicLead,
@@ -450,12 +506,25 @@ export function DashboardShell({
     options?: {
       forceRegenerate?: boolean;
       includeLink?: boolean;
+      valueOnly?: boolean;
       customAngle?: string;
+      profileOverride?: ReplyProfileSummary | null;
     }
   ) => {
-    const includeLink = options?.includeLink ?? activeIncludeLink;
+    const valueOnly = options?.valueOnly ?? activeValueOnly;
+    const includeLink = valueOnly
+      ? false
+      : (options?.includeLink ?? activeIncludeLink);
     const customAngle = options?.customAngle ?? activeCustomAngle;
-    const cacheKey = getDraftCacheKey(lead.id, tone, includeLink, customAngle);
+    const resolvedProfileForCall =
+      options?.profileOverride ?? replyProfileOverride ?? scanData?.profile;
+    const cacheKey = getDraftCacheKey(
+      lead.id,
+      tone,
+      includeLink,
+      customAngle,
+      valueOnly
+    );
 
     if (!options?.forceRegenerate && cachedDrafts[cacheKey]) {
       setQuotaBlocked(false);
@@ -482,6 +551,7 @@ export function DashboardShell({
           leadId: lead.id,
           tone,
           includeLink,
+          valueOnly,
           customAngle: customAngle.trim() || undefined,
           lead: {
             platform: lead.platform,
@@ -494,7 +564,7 @@ export function DashboardShell({
             matchReason: lead.matchReason,
             replyAngle: lead.replyAngle,
           },
-          profile: scanData?.profile,
+          profile: resolvedProfileForCall,
         }),
       });
 
@@ -541,18 +611,25 @@ export function DashboardShell({
     }
   };
 
-  const handleOpenReplyStudio = (lead: UnlockedPublicLead) => {
+  const handleOpenReplyStudio = (
+    lead: UnlockedPublicLead,
+    profileOverride?: ReplyProfileSummary | null
+  ) => {
     const defaultLink = defaultIncludeLinkForPlatform(lead.platform);
     setActiveReplyLead(lead);
+    setReplyProfileOverride(profileOverride ?? null);
     setActiveReplyTone("helpful_peer");
     setActiveIncludeLink(defaultLink);
+    setActiveValueOnly(false);
     setActiveCustomAngle("");
     setReplyError(null);
     setQuotaBlocked(false);
     setDrawerOpen(true);
     void fetchLiveReplyDraft(lead, "helpful_peer", {
       includeLink: defaultLink,
+      valueOnly: false,
       customAngle: "",
+      profileOverride: profileOverride ?? null,
     });
   };
 
@@ -567,6 +644,21 @@ export function DashboardShell({
     if (!activeReplyLead) return;
     void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
       includeLink: nextIncludeLink,
+      valueOnly: activeValueOnly,
+      customAngle: activeCustomAngle,
+    });
+  };
+
+  const handleToggleValueOnly = (nextValueOnly: boolean) => {
+    setActiveValueOnly(nextValueOnly);
+    const nextInclude = nextValueOnly ? false : activeIncludeLink;
+    if (nextValueOnly) {
+      setActiveIncludeLink(false);
+    }
+    if (!activeReplyLead) return;
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      includeLink: nextInclude,
+      valueOnly: nextValueOnly,
       customAngle: activeCustomAngle,
     });
   };
@@ -576,6 +668,7 @@ export function DashboardShell({
     if (!activeReplyLead) return;
     void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
       includeLink: activeIncludeLink,
+      valueOnly: activeValueOnly,
       customAngle: nextAngle,
     });
   };
@@ -585,13 +678,18 @@ export function DashboardShell({
     void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
       forceRegenerate: true,
       includeLink: activeIncludeLink,
+      valueOnly: activeValueOnly,
       customAngle: activeCustomAngle,
     });
   };
 
   const handleSaveLead = async (
     lead: UnlockedPublicLead,
-    options?: { status?: PipelineStatus; lastReplyDraft?: string }
+    options?: {
+      status?: PipelineStatus;
+      lastReplyDraft?: string;
+      mentionedProduct?: boolean;
+    }
   ) => {
     if (!isPro) {
       void handleUpgradeCheckout();
@@ -615,6 +713,9 @@ export function DashboardShell({
           intentType: lead.intentType,
           status: options?.status ?? "new",
           lastReplyDraft: options?.lastReplyDraft,
+          ...(typeof options?.mentionedProduct === "boolean"
+            ? { mentionedProduct: options.mentionedProduct }
+            : {}),
         }),
       });
 
@@ -767,7 +868,7 @@ export function DashboardShell({
   const handleSaveAlerts = async (
     frequency: AlertFrequency,
     platforms: Platform[],
-    webhookUrl?: string | null
+    options?: { webhookUrl?: string | null; emailDigestEnabled?: boolean }
   ): Promise<{ ok: boolean; error?: string }> => {
     const response = await fetch("/api/me/alerts", {
       method: "PATCH",
@@ -775,11 +876,17 @@ export function DashboardShell({
       body: JSON.stringify({
         alertFrequency: frequency,
         alertPlatforms: platforms,
-        ...(webhookUrl !== undefined ? { alertWebhookUrl: webhookUrl } : {}),
+        ...(options?.webhookUrl !== undefined
+          ? { alertWebhookUrl: options.webhookUrl }
+          : {}),
+        ...(options?.emailDigestEnabled !== undefined
+          ? { emailDigestEnabled: options.emailDigestEnabled }
+          : {}),
       }),
     });
     const data = (await response.json().catch(() => ({}))) as {
       alertWebhookUrl?: string | null;
+      emailDigestEnabled?: boolean;
       error?: string;
     };
     if (!response.ok) {
@@ -789,10 +896,167 @@ export function DashboardShell({
     setAlertPlatforms(platforms);
     if (data.alertWebhookUrl !== undefined) {
       setAlertWebhookUrl(data.alertWebhookUrl);
-    } else if (webhookUrl !== undefined) {
-      setAlertWebhookUrl(webhookUrl);
+    } else if (options?.webhookUrl !== undefined) {
+      setAlertWebhookUrl(options.webhookUrl);
+    }
+    if (typeof data.emailDigestEnabled === "boolean") {
+      setEmailDigestEnabled(data.emailDigestEnabled);
+    } else if (typeof options?.emailDigestEnabled === "boolean") {
+      setEmailDigestEnabled(options.emailDigestEnabled);
     }
     return { ok: true };
+  };
+
+  const handleSaveBrandVoice = async (
+    voice: BrandVoiceProfile
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    brandVoice?: BrandVoiceProfile | null;
+  }> => {
+    const response = await fetch("/api/me/voice", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brandVoice: voice }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      brandVoice?: BrandVoiceProfile | null;
+      error?: string;
+    };
+    if (!response.ok) {
+      return { ok: false, error: data.error };
+    }
+    setBrandVoice(data.brandVoice ?? null);
+    setCachedDrafts({});
+    return { ok: true, brandVoice: data.brandVoice ?? null };
+  };
+
+  const handleCreateMonitor = async (
+    payload: CreateMonitorPayload & {
+      customCompetitors?: string[];
+      excludeKeywords?: string[];
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isPro) {
+      void handleUpgradeCheckout();
+      return { ok: false, error: "Pro plan required." };
+    }
+
+    const response = await fetch("/api/monitors", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      monitor?: MonitorRecord;
+      error?: string;
+    };
+    if (!response.ok || !data.monitor) {
+      return { ok: false, error: data.error ?? "Unable to create monitor." };
+    }
+    const created = data.monitor;
+    setMonitors((prev) => [
+      created,
+      ...prev.filter((item) => item.id !== created.id),
+    ]);
+    return { ok: true };
+  };
+
+  const handleMonitorCurrentScan = async () => {
+    if (!scanData) return;
+    if (!isPro) {
+      void handleUpgradeCheckout();
+      return;
+    }
+
+    setMonitoringBusy(true);
+    const isCompetitor = scanData.profile.scanMode === "competitor";
+    const target = isCompetitor
+      ? (scanData.profile.competitors[0] ?? scanData.profile.productName)
+      : scanData.profile.url;
+    const res = await handleCreateMonitor({
+      mode: isCompetitor ? "competitor" : "url",
+      target,
+      productName: scanData.profile.productName,
+      timeWindow: scanData.timeWindow ?? "7d",
+      minScore: 7.5,
+      customCompetitors: scanData.profile.competitors,
+      excludeKeywords: scanData.excludeKeywords,
+    });
+    setMonitoringBusy(false);
+    if (res.ok) {
+      setBannerNotice(
+        `Monitoring ${scanData.profile.host} — recurring matches will appear in Monitors.`
+      );
+    } else if (res.error) {
+      setBannerNotice(res.error);
+    }
+  };
+
+  const handleToggleMonitorActive = async (id: string, active: boolean) => {
+    const response = await fetch(`/api/monitors/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      monitor?: MonitorRecord;
+      error?: string;
+    };
+    if (!response.ok || !data.monitor) {
+      if (data.error) setBannerNotice(data.error);
+      return;
+    }
+    const updated = data.monitor;
+    setMonitors((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item))
+    );
+  };
+
+  const handleRunMonitorNow = async (
+    id: string
+  ): Promise<{ ok: boolean; summary?: MonitorRunSummary; error?: string }> => {
+    const response = await fetch(
+      `/api/monitors/${encodeURIComponent(id)}/run`,
+      { method: "POST" }
+    );
+    const data = (await response.json().catch(() => ({}))) as {
+      summary?: MonitorRunSummary;
+      error?: string;
+    };
+    if (!response.ok || !data.summary) {
+      return { ok: false, error: data.error ?? "Monitor check failed." };
+    }
+    await fetchMonitors();
+    return { ok: true, summary: data.summary };
+  };
+
+  const handleDeleteMonitor = async (id: string) => {
+    const response = await fetch(`/api/monitors/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) return;
+    setMonitors((prev) => prev.filter((item) => item.id !== id));
+    setMonitorHits((prev) => prev.filter((item) => item.monitorId !== id));
+  };
+
+  const handleMarkHitsRead = async (hitIds?: string[]) => {
+    const idSet =
+      Array.isArray(hitIds) && hitIds.length > 0 ? new Set(hitIds) : null;
+    setMonitorHits((prev) =>
+      prev.map((hit) =>
+        !idSet || idSet.has(hit.id) ? { ...hit, isRead: true } : hit
+      )
+    );
+    try {
+      await fetch("/api/monitors/hits/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(hitIds ? { hitIds } : {}),
+      });
+    } catch {
+      // Non-blocking
+    }
   };
 
   const handleSignOut = async () => {
@@ -807,6 +1071,16 @@ export function DashboardShell({
   };
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
+  const unreadHitsCount = monitorHits.filter((hit) => !hit.isRead).length;
+  const isCurrentScanMonitored = Boolean(
+    scanData &&
+      monitors.some(
+        (m) =>
+          m.active &&
+          m.host === scanData.profile.host &&
+          m.mode === (scanData.profile.scanMode === "competitor" ? "competitor" : "url")
+      )
+  );
   const repliedOrWonCount = savedLeads.filter(
     (lead) => lead.status === "replied" || lead.status === "won"
   ).length;
@@ -817,12 +1091,13 @@ export function DashboardShell({
           activeReplyLead.id,
           activeReplyTone,
           activeIncludeLink,
-          activeCustomAngle
+          activeCustomAngle,
+          activeValueOnly
         )
       ] ?? null)
     : null;
   const replyProfile: ReplyProfileSummary =
-    scanData?.profile ?? DEFAULT_REPLY_PROFILE;
+    replyProfileOverride ?? scanData?.profile ?? DEFAULT_REPLY_PROFILE;
 
   const renderSidebarBody = (showMobileClose = false) => (
     <>
@@ -879,6 +1154,33 @@ export function DashboardShell({
         >
           <SearchIcon className="h-3.5 w-3.5 shrink-0" />
           <span>Live Search</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView("monitors");
+            setMobileNavOpen(false);
+          }}
+          className={`relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors ${
+            activeView === "monitors"
+              ? "border-white/[0.08] bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
+              : "border-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2.5">
+            <RadarMonitorIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>Monitors</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-zinc-500">
+            {unreadHitsCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+              />
+            )}
+            <span>{unreadHitsCount}</span>
+          </span>
         </button>
 
         <button
@@ -1124,6 +1426,8 @@ export function DashboardShell({
               hasWebhook={Boolean(alertWebhookUrl)}
               keyboardShortcutsPaused={Boolean(activeReplyLead)}
               dismissedBannerVisible={Boolean(lastDismissed)}
+              isMonitoredTarget={isCurrentScanMonitored}
+              monitoringBusy={monitoringBusy}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
@@ -1149,10 +1453,48 @@ export function DashboardShell({
                   });
                 }
               }}
-              onSelectLeadForReply={handleOpenReplyStudio}
+              onMonitorTarget={() => void handleMonitorCurrentScan()}
+              onSelectLeadForReply={(lead) => handleOpenReplyStudio(lead)}
               onSaveLead={(lead) => void handleSaveLead(lead)}
               onDismissLead={(lead) => void handleDismissLead(lead)}
               onUndoDismiss={() => void handleUndoDismiss()}
+              onUpgradeCheckout={() => void handleUpgradeCheckout()}
+            />
+          )}
+
+          {activeView === "monitors" && (
+            <DashboardMonitorsView
+              monitors={monitors}
+              hits={monitorHits}
+              isPro={isPro}
+              checkoutLoading={checkoutLoading}
+              savedUrls={savedUrls}
+              savingLeadId={savingLeadId}
+              onCreateMonitor={handleCreateMonitor}
+              onToggleMonitorActive={handleToggleMonitorActive}
+              onRunMonitorNow={handleRunMonitorNow}
+              onDeleteMonitor={handleDeleteMonitor}
+              onMarkHitsRead={handleMarkHitsRead}
+              onDraftReply={(lead) => {
+                const hitId = lead.id.startsWith("hit-")
+                  ? lead.id.slice(4)
+                  : "";
+                const matchedHit = monitorHits.find((h) => h.id === hitId);
+                const matchedMonitor = matchedHit
+                  ? monitors.find((m) => m.id === matchedHit.monitorId)
+                  : undefined;
+                const override: ReplyProfileSummary | null = matchedMonitor
+                  ? {
+                      productName: matchedMonitor.productName,
+                      host: matchedMonitor.host,
+                      oneLiner: `${matchedMonitor.productName} helps teams replace legacy friction.`,
+                      category: "Software",
+                      competitors: matchedMonitor.customCompetitors,
+                    }
+                  : null;
+                handleOpenReplyStudio(lead, override);
+              }}
+              onSaveLead={(lead) => void handleSaveLead(lead)}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}
@@ -1165,7 +1507,7 @@ export function DashboardShell({
               onUpdateStatus={handleUpdatePipelineStatus}
               onUpdateNotes={handleUpdatePipelineNotes}
               onDeleteLead={handleDeletePipelineLead}
-              onDraftReply={handleOpenReplyStudio}
+              onDraftReply={(lead) => handleOpenReplyStudio(lead)}
               onNavigateToSearch={() => setActiveView("search")}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
@@ -1178,8 +1520,11 @@ export function DashboardShell({
               alertFrequency={alertFrequency}
               alertPlatforms={alertPlatforms}
               alertWebhookUrl={alertWebhookUrl}
+              emailDigestEnabled={emailDigestEnabled}
+              brandVoice={brandVoice}
               checkoutLoading={checkoutLoading}
               onSaveAlerts={handleSaveAlerts}
+              onSaveBrandVoice={handleSaveBrandVoice}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}
@@ -1194,6 +1539,8 @@ export function DashboardShell({
         profile={replyProfile}
         activeTone={activeReplyTone}
         includeLink={activeIncludeLink}
+        valueOnly={activeValueOnly}
+        hasBrandVoice={Boolean(brandVoice)}
         customAngle={activeCustomAngle}
         draft={activeDraft}
         isLoading={isGeneratingDraft}
@@ -1209,14 +1556,16 @@ export function DashboardShell({
         }
         onSelectTone={handleSelectTone}
         onToggleIncludeLink={handleToggleIncludeLink}
+        onToggleValueOnly={handleToggleValueOnly}
         onApplyCustomAngle={handleApplyCustomAngle}
         onRegenerate={handleRegenerateReply}
         onRetry={handleRegenerateReply}
-        onSaveAndMarkReplied={(replyText) => {
+        onSaveAndMarkReplied={(replyText, mentionedProduct = true) => {
           if (activeReplyLead) {
             void handleSaveLead(activeReplyLead, {
               status: "replied",
               lastReplyDraft: replyText,
+              mentionedProduct,
             });
           }
         }}

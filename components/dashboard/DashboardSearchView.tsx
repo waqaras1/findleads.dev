@@ -10,6 +10,7 @@ import {
   LockIcon,
   MessageSquareIcon,
   PlatformIcon,
+  RadarMonitorIcon,
   RefreshIcon,
   SearchIcon,
   SearchTrendIcon,
@@ -101,7 +102,9 @@ interface DashboardSearchViewProps {
   hasWebhook: boolean;
   keyboardShortcutsPaused?: boolean;
   dismissedBannerVisible?: boolean;
-  onNavigateTab: (tab: "search" | "pipeline" | "billing") => void;
+  isMonitoredTarget?: boolean;
+  monitoringBusy?: boolean;
+  onNavigateTab: (tab: "search" | "monitors" | "pipeline" | "billing") => void;
   onStartScan: (params: DashboardScanTrigger) => void;
   onRescan: (options?: {
     customCompetitors?: string[];
@@ -109,6 +112,7 @@ interface DashboardSearchViewProps {
     timeWindow?: TimeWindow;
     diffAgainstPrevious?: boolean;
   }) => void;
+  onMonitorTarget?: () => void;
   onSelectLeadForReply: (lead: UnlockedPublicLead) => void;
   onSaveLead: (lead: UnlockedPublicLead) => void;
   onDismissLead?: (lead: UnlockedPublicLead) => void;
@@ -137,9 +141,12 @@ export function DashboardSearchView({
   hasWebhook,
   keyboardShortcutsPaused = false,
   dismissedBannerVisible = false,
+  isMonitoredTarget = false,
+  monitoringBusy = false,
   onNavigateTab,
   onStartScan,
   onRescan,
+  onMonitorTarget,
   onSelectLeadForReply,
   onSaveLead,
   onDismissLead,
@@ -1037,6 +1044,29 @@ export function DashboardSearchView({
                         <RefreshIcon className="h-3 w-3" />
                         <span>Refresh &amp; Find New</span>
                       </button>
+                      {onMonitorTarget && (
+                        <button
+                          type="button"
+                          disabled={monitoringBusy}
+                          onClick={onMonitorTarget}
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-55 ${
+                            isMonitoredTarget
+                              ? "border-white/25 bg-white/[0.08] text-white"
+                              : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
+                          }`}
+                        >
+                          <RadarMonitorIcon
+                            className={`h-3 w-3 ${isMonitoredTarget ? "text-[#10B981]" : ""}`}
+                          />
+                          <span>
+                            {monitoringBusy
+                              ? "Saving..."
+                              : isMonitoredTarget
+                                ? "Monitoring"
+                                : "Monitor target"}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

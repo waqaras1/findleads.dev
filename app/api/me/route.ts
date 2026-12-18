@@ -14,6 +14,8 @@ export async function GET() {
       alertFrequency: ctx.alertFrequency,
       alertPlatforms: ctx.alertPlatforms,
       alertWebhookUrl: ctx.alertWebhookUrl,
+      brandVoice: ctx.brandVoice,
+      emailDigestEnabled: ctx.emailDigestEnabled,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

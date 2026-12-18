@@ -203,6 +203,7 @@ export async function POST(request: Request) {
     leadId?: unknown;
     tone?: unknown;
     includeLink?: unknown;
+    valueOnly?: unknown;
     customAngle?: unknown;
     lead?: unknown;
     profile?: unknown;
@@ -240,7 +241,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { isPro, user } = await getCurrentUserContext();
+    const { isPro, user, brandVoice } = await getCurrentUserContext();
     const ip = getClientIp(request);
     const cookieCount = parseFreeReplyCookie(request.headers.get("cookie"));
     const usedCount = isPro ? 0 : Math.max(cookieCount, getIpUsedCount(ip));
@@ -354,8 +355,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const includeLink =
-      typeof body.includeLink === "boolean"
+    const valueOnly = body.valueOnly === true;
+    const includeLink = valueOnly
+      ? false
+      : typeof body.includeLink === "boolean"
         ? body.includeLink
         : defaultIncludeLinkForPlatform(resolvedLead.platform);
     const customAngle =
@@ -374,7 +377,9 @@ export async function POST(request: Request) {
       tone,
       threadContext: hydrated?.text ?? null,
       includeLink,
+      valueOnly,
       customAngle,
+      brandVoice: isPro ? brandVoice : null,
       trace: {
         traceId: crypto.randomUUID(),
         sessionId:
@@ -409,6 +414,7 @@ export async function POST(request: Request) {
       threadContextUsed: generated.threadContextUsed,
       threadReplyCount: hydrated ? hydrated.replyCount : null,
       includeLink: generated.includeLink,
+      valueOnly: generated.valueOnly,
       customAngleApplied: generated.customAngleApplied,
       freeRepliesRemaining: nextRemaining,
       isPro,

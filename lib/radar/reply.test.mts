@@ -310,3 +310,55 @@ test("parseGitHubIssueUrl parses issue URLs and ignores discussions or external 
   );
   assert.equal(parseGitHubIssueUrl("not a url"), null);
 });
+
+test("generateRuleSafeReply honors valueOnly mode and brandVoice avoidPhrases safety rules", async () => {
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+
+  try {
+    const valueResult = await generateRuleSafeReply({
+      profile: TEST_PROFILE,
+      tone: "helpful_peer",
+      valueOnly: true,
+      includeLink: true,
+      lead: {
+        id: "lead-value-only",
+        platform: "reddit",
+        community: "r/SaaS",
+        title: "Looking for advice speeding up weekly sprint triage",
+        snippet:
+          "Our engineering workflow takes too long when grooming backlog tickets across squads.",
+        url: "https://reddit.com/r/SaaS/comments/vo1/triage",
+        intentType: "Pain Point",
+        matchReason: "Seeking concrete workflow advice.",
+      },
+    });
+
+    assert.equal(valueResult.valueOnly, true);
+    assert.equal(valueResult.includeLink, false);
+    assert.equal(valueResult.safetyPassed, true);
+    assert.equal(valueResult.replyText.toLowerCase().includes("linear"), false);
+    assert.equal(
+      valueResult.replyText.toLowerCase().includes("linear.app"),
+      false
+    );
+    assert.equal(/https?:\/\//i.test(valueResult.replyText), false);
+
+    const avoidAudit = evaluateReplySafety(
+      "Teams switching off slow trackers usually see strong synergy once legacy sprint states are trimmed down carefully.",
+      "reddit",
+      "Linear",
+      { avoidPhrases: ["synergy"] }
+    );
+    assert.equal(avoidAudit.passed, false);
+    assert.equal(
+      avoidAudit.checks.find((c) => c.id === "no_cliches")?.passed,
+      false
+    );
+  } finally {
+    if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+    if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+  }
+});

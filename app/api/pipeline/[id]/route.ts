@@ -33,7 +33,12 @@ export async function PATCH(
     );
   }
 
-  let body: { status?: unknown; lastReplyDraft?: unknown; notes?: unknown };
+  let body: {
+    status?: unknown;
+    lastReplyDraft?: unknown;
+    notes?: unknown;
+    mentionedProduct?: unknown;
+  };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -75,6 +80,10 @@ export async function PATCH(
     }
   }
 
+  if (typeof body.mentionedProduct === "boolean") {
+    updates.mentioned_product = body.mentionedProduct;
+  }
+
   const client =
     createServiceRoleClient() ?? (await createServerSupabaseClient());
   if (!client) {
@@ -84,13 +93,31 @@ export async function PATCH(
     );
   }
 
-  const { data, error } = await client
+  let { data, error } = await client
     .from("saved_leads")
     .update(updates)
     .eq("id", id)
     .eq("user_id", userCtx.user.id)
     .select("*")
     .maybeSingle();
+
+  if (
+    error &&
+    typeof updates.mentioned_product === "boolean" &&
+    error.message.includes("mentioned_product")
+  ) {
+    const fallbackUpdates = { ...updates };
+    delete fallbackUpdates.mentioned_product;
+    const retryRes = await client
+      .from("saved_leads")
+      .update(fallbackUpdates)
+      .eq("id", id)
+      .eq("user_id", userCtx.user.id)
+      .select("*")
+      .maybeSingle();
+    data = retryRes.data;
+    error = retryRes.error;
+  }
 
   if (error) {
     return NextResponse.json(

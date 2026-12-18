@@ -43,6 +43,8 @@ interface ReplyStudioDrawerProps {
   profile: ReplyProfileSummary | null;
   activeTone: ReplyTone;
   includeLink: boolean;
+  valueOnly?: boolean;
+  hasBrandVoice?: boolean;
   customAngle: string;
   draft: ReplyDraftResponse | null;
   isLoading: boolean;
@@ -54,10 +56,11 @@ interface ReplyStudioDrawerProps {
   isSavingPipeline?: boolean;
   onSelectTone: (tone: ReplyTone) => void;
   onToggleIncludeLink: (next: boolean) => void;
+  onToggleValueOnly?: (next: boolean) => void;
   onApplyCustomAngle: (angle: string) => void;
   onRegenerate: () => void;
   onRetry: () => void;
-  onSaveAndMarkReplied?: (replyText: string) => void;
+  onSaveAndMarkReplied?: (replyText: string, mentionedProduct?: boolean) => void;
   onClose: () => void;
   onOpenUpgrade: () => void;
 }
@@ -70,6 +73,8 @@ export function ReplyStudioDrawer({
   profile,
   activeTone,
   includeLink,
+  valueOnly = false,
+  hasBrandVoice = false,
   customAngle,
   draft,
   isLoading,
@@ -81,6 +86,7 @@ export function ReplyStudioDrawer({
   isSavingPipeline = false,
   onSelectTone,
   onToggleIncludeLink,
+  onToggleValueOnly,
   onApplyCustomAngle,
   onRegenerate,
   onRetry,
@@ -127,9 +133,10 @@ export function ReplyStudioDrawer({
   if (!open || !lead) return null;
 
   const productName = profile?.productName ?? "Cal.com";
+  const effectiveIncludeLink = valueOnly ? false : includeLink;
   const normalizedAngle = customAngle.trim();
-  const draftStateKey = `${lead.id}:${activeTone}:${includeLink ? "1" : "0"}:${normalizedAngle}:${draft?.draftId ?? "none"}`;
-  const editKey = `${lead.id}:${activeTone}:${includeLink ? "1" : "0"}:${normalizedAngle}`;
+  const draftStateKey = `${lead.id}:${activeTone}:${effectiveIncludeLink ? "1" : "0"}:${valueOnly ? "1" : "0"}:${normalizedAngle}:${draft?.draftId ?? "none"}`;
+  const editKey = `${lead.id}:${activeTone}:${effectiveIncludeLink ? "1" : "0"}:${valueOnly ? "1" : "0"}:${normalizedAngle}`;
   const composerText = editedDrafts[editKey] ?? draft?.replyText ?? "";
   const angleInputValue = angleInputs[lead.id] ?? customAngle;
 
@@ -137,7 +144,7 @@ export function ReplyStudioDrawer({
     composerText,
     lead.platform,
     productName,
-    { includeLink }
+    { includeLink: effectiveIncludeLink, valueOnly }
   );
   const failedChecks = liveSafety.checks.filter((check) => !check.passed);
   const isCopied = copiedKey === draftStateKey;
@@ -176,6 +183,7 @@ export function ReplyStudioDrawer({
   };
 
   const handleToggleLinkSwitch = () => {
+    if (valueOnly) return;
     if (shouldGateSteering) {
       setSteeringLocked(true);
       setLockedTonePreview(null);
@@ -188,6 +196,22 @@ export function ReplyStudioDrawer({
     }
     setSteeringLocked(false);
     onToggleIncludeLink(!includeLink);
+  };
+
+  const handleToggleValueOnlySwitch = () => {
+    if (!onToggleValueOnly) return;
+    if (shouldGateSteering) {
+      setSteeringLocked(true);
+      setLockedTonePreview(null);
+      trackEvent("paywall_viewed", {
+        scanId,
+        leadId: lead.id,
+        surface: "drawer_steering",
+      });
+      return;
+    }
+    setSteeringLocked(false);
+    onToggleValueOnly(!valueOnly);
   };
 
   const handleAngleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -496,75 +520,120 @@ export function ReplyStudioDrawer({
               </div>
             )}
 
-            <div className="flex flex-col gap-2.5 border-y border-white/[0.06] py-3 sm:flex-row sm:items-center sm:justify-between">
-              <form
-                onSubmit={handleAngleSubmit}
-                className="flex min-w-0 flex-1 items-center gap-1.5"
-              >
-                <label htmlFor="reply-custom-angle" className="sr-only">
-                  Custom angle
-                </label>
-                <input
-                  id="reply-custom-angle"
-                  type="text"
-                  maxLength={160}
-                  value={angleInputValue}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setAngleInputs((prev) => ({
-                      ...prev,
-                      [lead.id]: value,
-                    }));
-                  }}
-                  placeholder="Optional steer — e.g. mention free tier or self-hosting"
-                  className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#09090B] px-3 py-1.5 text-[12.5px] text-zinc-200 placeholder:text-zinc-500 focus:border-white/[0.22] focus:outline-none"
-                />
-                {angleInputValue.trim() !== normalizedAngle && (
-                  <button
-                    type="submit"
-                    disabled={isLoading}
-                    className="shrink-0 cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
-                  >
-                    Apply
-                  </button>
-                )}
-              </form>
+            <div className="space-y-2.5 border-y border-white/[0.06] py-3">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <form
+                  onSubmit={handleAngleSubmit}
+                  className="flex min-w-0 flex-1 items-center gap-1.5"
+                >
+                  <label htmlFor="reply-custom-angle" className="sr-only">
+                    Custom angle
+                  </label>
+                  <input
+                    id="reply-custom-angle"
+                    type="text"
+                    maxLength={160}
+                    value={angleInputValue}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setAngleInputs((prev) => ({
+                        ...prev,
+                        [lead.id]: value,
+                      }));
+                    }}
+                    placeholder="Optional steer — e.g. mention free tier or self-hosting"
+                    className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#09090B] px-3 py-1.5 text-[12.5px] text-zinc-200 placeholder:text-zinc-500 focus:border-white/[0.22] focus:outline-none"
+                  />
+                  {angleInputValue.trim() !== normalizedAngle && (
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="shrink-0 cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                    >
+                      Apply
+                    </button>
+                  )}
+                </form>
 
-              <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
-                <div className="text-right">
-                  <span className="block text-[12px] font-medium text-zinc-300">
-                    Include domain
-                  </span>
-                  {showDefaultLinkOffHint && (
-                    <span className="block text-[10.5px] text-zinc-500">
-                      Off by default on Reddit &amp; HN
+                <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end">
+                  {onToggleValueOnly && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12px] font-medium text-zinc-300">
+                        Value only
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={valueOnly}
+                        aria-label="Draft value-only reply with zero product mention"
+                        disabled={isLoading}
+                        onClick={handleToggleValueOnlySwitch}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 ${
+                          valueOnly
+                            ? "border-emerald-500/60 bg-[#10B981]"
+                            : "border-white/[0.14] bg-white/[0.08]"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                            valueOnly
+                              ? "translate-x-4 bg-[#04120C]"
+                              : "translate-x-0.5 bg-zinc-300"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[12px] font-medium ${
+                        valueOnly ? "text-zinc-500" : "text-zinc-300"
+                      }`}
+                    >
+                      Include domain
                     </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={effectiveIncludeLink}
+                      aria-label="Include product domain in draft"
+                      disabled={isLoading || valueOnly}
+                      onClick={handleToggleLinkSwitch}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-45 ${
+                        effectiveIncludeLink
+                          ? "border-emerald-500/60 bg-[#10B981]"
+                          : "border-white/[0.14] bg-white/[0.08]"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                          effectiveIncludeLink
+                            ? "translate-x-4 bg-[#04120C]"
+                            : "translate-x-0.5 bg-zinc-300"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {(valueOnly || showDefaultLinkOffHint || (hasBrandVoice && isPro)) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                  <span>
+                    {valueOnly
+                      ? "Zero product mention — builds account trust"
+                      : showDefaultLinkOffHint
+                        ? "Domain link off by default on Reddit & HN"
+                        : ""}
+                  </span>
+                  {hasBrandVoice && isPro && (
+                    <span className="text-zinc-400">Saved voice applied</span>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={includeLink}
-                  aria-label="Include product domain in draft"
-                  disabled={isLoading}
-                  onClick={handleToggleLinkSwitch}
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 ${
-                    includeLink
-                      ? "border-emerald-500/60 bg-[#10B981]"
-                      : "border-white/[0.14] bg-white/[0.08]"
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                      includeLink
-                        ? "translate-x-4 bg-[#04120C]"
-                        : "translate-x-0.5 bg-zinc-300"
-                    }`}
-                  />
-                </button>
-              </div>
+              )}
             </div>
 
             {steeringLocked && !isPro && (
@@ -740,7 +809,7 @@ export function ReplyStudioDrawer({
                 disabled={isSavingPipeline}
                 onClick={() =>
                   isPro
-                    ? onSaveAndMarkReplied(composerText)
+                    ? onSaveAndMarkReplied(composerText, !valueOnly)
                     : onOpenUpgrade()
                 }
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-60"

@@ -12,6 +12,7 @@ import {
   SearchIcon,
   TrashIcon,
 } from "@/components/icons/PlatformIcons";
+import { calculateSafeReplyRatio } from "@/lib/radar/brand-voice";
 import { buildPipelineCsv } from "@/lib/radar/csv";
 import {
   ALL_PLATFORMS,
@@ -102,6 +103,7 @@ export function DashboardPipelineView({
     replied: leads.filter((lead) => lead.status === "replied").length,
     won: leads.filter((lead) => lead.status === "won").length,
   };
+  const replyRatio = calculateSafeReplyRatio(leads);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleLeads = leads.filter((lead) => {
@@ -180,9 +182,40 @@ export function DashboardPipelineView({
           <h1 className="fl-heading-group text-[26px] font-semibold tracking-[-0.03em] sm:text-[30px]">
             <span className="fl-silver-text">Pipeline</span>
           </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Track high-intent conversations from discovery through closed deal.
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
+            <p>
+              Track high-intent conversations from discovery through closed
+              deal.
+            </p>
+            {isPro && replyRatio.totalReplied >= 3 && (
+              <>
+                <span className="text-zinc-700" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 ${
+                    replyRatio.status === "watch"
+                      ? "text-amber-300"
+                      : "text-zinc-300"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      replyRatio.status === "watch"
+                        ? "bg-amber-400"
+                        : "bg-[#10B981]"
+                    }`}
+                  />
+                  <span>
+                    {replyRatio.status === "watch"
+                      ? `${replyRatio.valuePercent}% value-only — Mix in a value-only reply to protect account trust`
+                      : `${replyRatio.valuePercent}% value-only · Healthy ratio`}
+                  </span>
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
         {isPro && leads.length > 0 && (

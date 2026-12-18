@@ -84,8 +84,66 @@ export interface SavedLead {
   status: PipelineStatus;
   lastReplyDraft: string | null;
   notes?: string | null;
+  mentionedProduct?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BrandVoiceProfile {
+  persona: string;
+  proofPoints: string[];
+  avoidPhrases: string[];
+}
+
+export interface MonitorRecord {
+  id: string;
+  userId: string;
+  mode: "url" | "competitor";
+  target: string;
+  host: string;
+  productName: string;
+  platforms: Platform[];
+  customCompetitors: string[];
+  excludeKeywords: string[];
+  timeWindow: TimeWindow;
+  minScore: number;
+  active: boolean;
+  lastRunAt: string | null;
+  lastScanId: string | null;
+  seenUrls: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonitorHitRecord {
+  id: string;
+  monitorId: string;
+  userId: string;
+  scanId: string | null;
+  platform: Platform;
+  community: string;
+  title: string;
+  snippet: string;
+  url: string;
+  normalizedUrl: string;
+  score: number;
+  intentType: IntentType;
+  buyerStage?: BuyerStage | null;
+  ranksOnGoogle: boolean;
+  geoCandidate: boolean;
+  supportingQuote?: string | null;
+  replyAngle?: string | null;
+  isRead: boolean;
+  discoveredAt: string;
+}
+
+export interface MonitorRunSummary {
+  monitorId: string;
+  scannedTotal: number;
+  newHitsCount: number;
+  webhookDelivered: boolean;
+  emailDelivered: boolean;
+  scanId: string;
 }
 
 export interface ReplySafetyCheck {
@@ -109,6 +167,7 @@ export interface ReplyDraftResponse {
   threadContextUsed: boolean;
   threadReplyCount?: number | null;
   includeLink: boolean;
+  valueOnly?: boolean;
   customAngleApplied: string | null;
   freeRepliesRemaining: number | null;
   isPro: boolean;

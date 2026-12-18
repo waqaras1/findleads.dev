@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAuthRedirectTarget, sanitizeRedirectPath } from "../auth/redirect.ts";
+import {
+  calculateSafeReplyRatio,
+  sanitizeBrandVoice,
+} from "./brand-voice.ts";
 import { buildPipelineCsv, escapeCsvCell } from "./csv.ts";
+import { buildDigestEmailHtml } from "./email.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { parseRelativeAgeMinutes, sortPublicLeads } from "./sort.ts";
 import type { PublicLead, SavedLead } from "./types.ts";
@@ -273,4 +278,116 @@ test("sortPublicLeads sorts by intent, newest, and google while keeping unlocked
       "locked-newest-top",
     ]
   );
+});
+
+test("buildDigestEmailHtml escapes script tags safely, includes links, and emits zero emojis", () => {
+  const emojiPattern = /[\p{Extended_Pictographic}\u2600-\u27BF]/u;
+  const result = buildDigestEmailHtml({
+    productName: "Cal<script>alert(1)</script>.com",
+    appUrl: "https://findleads.dev",
+    scanId: "scan-abc-123",
+    leads: [
+      {
+        platform: "reddit",
+        community: "r/SaaS <script>x</script>",
+        score: 9.6,
+        intentType: "Competitor Switch",
+        title: "Need <script>evil()</script> alternative 🚀",
+        snippet: "Switching away from Calendly <img src=x onerror=alert(1)> 🔥",
+        url: "https://reddit.com/r/SaaS/comments/abc/test",
+        ranksOnGoogle: true,
+        geoCandidate: true,
+      },
+    ],
+  });
+
+  assert.equal(emojiPattern.test(result.html), false);
+  assert.equal(emojiPattern.test(result.text), false);
+  assert.equal(emojiPattern.test(result.subject), false);
+  assert.equal(result.html.includes("<script>"), false);
+  assert.equal(result.html.includes("&lt;script&gt;"), true);
+  assert.ok(result.html.includes("https://reddit.com/r/SaaS/comments/abc/test"));
+  assert.ok(
+    result.html.includes("https://findleads.dev/dashboard?scanId=scan-abc-123")
+  );
+});
+
+test("sanitizeBrandVoice clamps fields cleanly and calculateSafeReplyRatio detects healthy vs watch states", () => {
+  const sanitized = sanitizeBrandVoice({
+    persona: "  Grounded infra founder 🚀  ".repeat(15),
+    proofPoints: [
+      "SOC 2 certified",
+      "soc 2 certified",
+      "Free tier under 5 seats",
+      "Point 3",
+      "Point 4",
+      "Overflow Point 5",
+    ],
+    avoidPhrases: [
+      "synergy",
+      "SYNERGY",
+      "best-in-class",
+      "p3",
+      "p4",
+      "p5",
+      "p6",
+      "p7",
+      "p8",
+      "p9",
+    ],
+  });
+
+  assert.ok(sanitized.persona.length <= 220);
+  assert.equal(sanitized.proofPoints.length, 4);
+  assert.equal(sanitized.avoidPhrases.length, 8);
+  assert.equal(sanitized.persona.includes("🚀"), false);
+
+  const makeSaved = (
+    idx: number,
+    status: SavedLead["status"],
+    mentionedProduct?: boolean
+  ): SavedLead => ({
+    id: `saved-${idx}`,
+    scanId: null,
+    leadId: `lead-${idx}`,
+    platform: "reddit",
+    community: "r/SaaS",
+    title: `Thread ${idx}`,
+    snippet: null,
+    url: `https://reddit.com/r/SaaS/comments/${idx}/test`,
+    score: 9.0,
+    intentType: "Tool Request",
+    status,
+    lastReplyDraft: null,
+    mentionedProduct,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  const insufficient = calculateSafeReplyRatio([
+    makeSaved(1, "replied", true),
+    makeSaved(2, "replied", false),
+    makeSaved(3, "new", true),
+  ]);
+  assert.equal(insufficient.status, "insufficient");
+  assert.equal(insufficient.totalReplied, 2);
+
+  const healthy = calculateSafeReplyRatio([
+    makeSaved(1, "replied", false),
+    makeSaved(2, "replied", true),
+    makeSaved(3, "won", true),
+    makeSaved(4, "replied", false),
+  ]);
+  assert.equal(healthy.status, "healthy");
+  assert.equal(healthy.valuePercent, 50);
+
+  const watch = calculateSafeReplyRatio([
+    makeSaved(1, "replied", true),
+    makeSaved(2, "replied", true),
+    makeSaved(3, "replied", true),
+    makeSaved(4, "replied", true),
+    makeSaved(5, "replied", false),
+  ]);
+  assert.equal(watch.status, "watch");
+  assert.equal(watch.valuePercent, 20);
 });

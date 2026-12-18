@@ -5,6 +5,7 @@ import {
   stripEmojisAndDingbats,
 } from "./reply-safety.ts";
 import type {
+  BrandVoiceProfile,
   BuyerStage,
   IntentType,
   Platform,
@@ -32,7 +33,9 @@ export interface GenerateReplyInput {
   tone: ReplyTone;
   threadContext?: string | null;
   includeLink?: boolean;
+  valueOnly?: boolean;
   customAngle?: string | null;
+  brandVoice?: BrandVoiceProfile | null;
   trace?: Omit<LlmTraceContext, "name">;
 }
 
@@ -45,6 +48,7 @@ export interface GeneratedReplyResult {
   provider: "gemini" | "openai" | "template";
   threadContextUsed: boolean;
   includeLink: boolean;
+  valueOnly: boolean;
   customAngleApplied: string | null;
 }
 
@@ -158,10 +162,14 @@ function sanitizeCustomAngle(raw: string | null | undefined): string | null {
 
 function buildTemplateReply(
   input: GenerateReplyInput,
-  resolved: { includeLink: boolean; customAngleApplied: string | null }
+  resolved: {
+    includeLink: boolean;
+    valueOnly: boolean;
+    customAngleApplied: string | null;
+  }
 ): string {
   const { profile, lead, tone } = input;
-  const { includeLink, customAngleApplied } = resolved;
+  const { includeLink, valueOnly, customAngleApplied } = resolved;
   const productName = profile.productName;
   const domainMention = includeLink ? ` (${profile.host})` : "";
   const angleSentence = customAngleApplied
@@ -174,6 +182,24 @@ function buildTemplateReply(
     .trim()
     .replace(/\.$/, "")
     .replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+
+  if (valueOnly) {
+    if (lead.platform === "x" || lead.platform === "bluesky") {
+      const cap = lead.platform === "bluesky" ? 285 : 260;
+      const shortAngle = customAngleApplied
+        ? ` Key check: ${customAngleApplied.replace(/\.+$/, "")}.`
+        : "";
+      return clampToChars(
+        `Before switching ${lowerCategory} tools around "${topic}", audit which two manual steps cost the most time each week—trimming legacy rules first solves half the latency regardless of vendor.${shortAngle}`,
+        cap
+      );
+    }
+
+    return [
+      `Having helped a few teams work through a similar ${lead.community} bottleneck on "${topic}", the fastest win is isolating the two highest-friction weekly workflows before comparing new tools.`,
+      `Document who owns approvals, cut unused custom fields or legacy edge rules first, and benchmark candidate ${lowerCategory} setups with real daily data rather than feature checklists.${angleSentence}`,
+    ].join("\n\n");
+  }
 
   if (lead.platform === "x" || lead.platform === "bluesky") {
     const cap = lead.platform === "bluesky" ? 285 : 260;
@@ -261,24 +287,44 @@ function buildTemplateReply(
 export async function generateRuleSafeReply(
   input: GenerateReplyInput
 ): Promise<GeneratedReplyResult> {
-  const { profile, lead, tone, threadContext } = input;
+  const { profile, lead, tone, threadContext, brandVoice } = input;
   const hasThreadContext = Boolean(threadContext && threadContext.trim());
-  const includeLink =
-    typeof input.includeLink === "boolean"
+  const valueOnly = Boolean(input.valueOnly);
+  const includeLink = valueOnly
+    ? false
+    : typeof input.includeLink === "boolean"
       ? input.includeLink
       : defaultIncludeLinkForPlatform(lead.platform);
   const customAngleApplied = sanitizeCustomAngle(input.customAngle);
 
+  const avoidPhrases = brandVoice?.avoidPhrases ?? [];
+  const brandVoiceLines = brandVoice
+    ? [
+        brandVoice.persona ? `Founder voice persona: ${brandVoice.persona}` : "",
+        !valueOnly && brandVoice.proofPoints.length > 0
+          ? `Concrete proof points you may cite accurately if relevant: ${brandVoice.proofPoints.join(" | ")}`
+          : "",
+        avoidPhrases.length > 0
+          ? `STRICTLY FORBID these user-banned phrases: ${avoidPhrases.join(", ")}`
+          : "",
+      ].filter(Boolean)
+    : [];
+
   const systemPrompt = [
     "You are an experienced founder and practitioner writing an authentic, rule-safe reply to a live buyer thread.",
     PLATFORM_PROMPTS[lead.platform],
-    getToneInstruction(tone, profile.productName),
+    valueOnly
+      ? `CRITICAL VALUE-ONLY MODE: Strictly FORBID mentioning "${profile.productName}", "${profile.host}", or ANY product URL/brand pitch. Write a 100% pure-value peer answer sharing actionable operational expertise to build community trust.`
+      : getToneInstruction(tone, profile.productName),
     hasThreadContext
       ? "If existing replies are provided, do NOT repeat advice already covered—add a distinct angle or acknowledge what others noted."
       : "",
-    includeLink
-      ? `You may mention the clean bare domain (${profile.host}) naturally near the end—never in the opening sentence and never with utm_ parameters.`
-      : `Strictly forbid any URLs, http://, https://, or domain links—mention ${profile.productName} only by name.`,
+    !valueOnly
+      ? includeLink
+        ? `You may mention the clean bare domain (${profile.host}) naturally near the end—never in the opening sentence and never with utm_ parameters.`
+        : `Strictly forbid any URLs, http://, https://, or domain links—mention ${profile.productName} only by name.`
+      : "",
+    ...brandVoiceLines,
     customAngleApplied
       ? `Founder steering note (weave naturally without sounding salesy): ${customAngleApplied}`
       : "",
@@ -293,18 +339,23 @@ export async function generateRuleSafeReply(
     .join("\n");
 
   const userPrompt = JSON.stringify({
-    product: {
-      name: profile.productName,
-      host: profile.host,
-      oneLiner: profile.oneLiner,
-      category: profile.category,
-      competitors: profile.competitors,
-      ...(profile.targetIcp ? { targetIcp: profile.targetIcp } : {}),
-      ...(profile.pricingSignal ? { pricingSignal: profile.pricingSignal } : {}),
-      ...(profile.differentiators?.length
-        ? { differentiators: profile.differentiators }
-        : {}),
-    },
+    product: valueOnly
+      ? {
+          category: profile.category,
+          competitors: profile.competitors,
+        }
+      : {
+          name: profile.productName,
+          host: profile.host,
+          oneLiner: profile.oneLiner,
+          category: profile.category,
+          competitors: profile.competitors,
+          ...(profile.targetIcp ? { targetIcp: profile.targetIcp } : {}),
+          ...(profile.pricingSignal ? { pricingSignal: profile.pricingSignal } : {}),
+          ...(profile.differentiators?.length
+            ? { differentiators: profile.differentiators }
+            : {}),
+        },
     thread: {
       platform: lead.platform,
       community: lead.community,
@@ -318,6 +369,7 @@ export async function generateRuleSafeReply(
     },
     tone,
     includeLink,
+    valueOnly,
     ...(customAngleApplied ? { customAngle: customAngleApplied } : {}),
   });
 
@@ -342,7 +394,7 @@ export async function generateRuleSafeReply(
 
   if (!replyText) {
     replyText = cleanGeneratedText(
-      buildTemplateReply(input, { includeLink, customAngleApplied }),
+      buildTemplateReply(input, { includeLink, valueOnly, customAngleApplied }),
       lead.platform
     );
     provider = "template";
@@ -350,17 +402,19 @@ export async function generateRuleSafeReply(
 
   let audit = evaluateReplySafety(replyText, lead.platform, profile.productName, {
     includeLink,
+    valueOnly,
+    avoidPhrases,
   });
   if (!audit.passed && provider !== "template") {
     const fallbackText = cleanGeneratedText(
-      buildTemplateReply(input, { includeLink, customAngleApplied }),
+      buildTemplateReply(input, { includeLink, valueOnly, customAngleApplied }),
       lead.platform
     );
     const fallbackAudit = evaluateReplySafety(
       fallbackText,
       lead.platform,
       profile.productName,
-      { includeLink }
+      { includeLink, valueOnly, avoidPhrases }
     );
     if (fallbackAudit.passed) {
       replyText = fallbackText;
@@ -378,6 +432,7 @@ export async function generateRuleSafeReply(
     provider,
     threadContextUsed: hasThreadContext,
     includeLink,
+    valueOnly,
     customAngleApplied,
   };
 }

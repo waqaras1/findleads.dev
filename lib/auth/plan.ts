@@ -1,4 +1,12 @@
-import { isPlatform, type Platform } from "@/lib/radar/types";
+import {
+  isEmptyBrandVoice,
+  sanitizeBrandVoice,
+} from "@/lib/radar/brand-voice";
+import {
+  type BrandVoiceProfile,
+  isPlatform,
+  type Platform,
+} from "@/lib/radar/types";
 import {
   createServerSupabaseClient,
   createServiceRoleClient,
@@ -17,6 +25,8 @@ export interface UserContext {
   alertFrequency: AlertFrequency;
   alertPlatforms: Platform[];
   alertWebhookUrl: string | null;
+  brandVoice: BrandVoiceProfile | null;
+  emailDigestEnabled: boolean;
 }
 
 const DEFAULT_ALERT_PLATFORMS: Platform[] = [
@@ -47,6 +57,8 @@ export async function getCurrentUserContext(): Promise<UserContext> {
     alertFrequency: "daily",
     alertPlatforms: [...DEFAULT_ALERT_PLATFORMS],
     alertWebhookUrl: null,
+    brandVoice: null,
+    emailDigestEnabled: true,
   };
 
   try {
@@ -65,20 +77,35 @@ export async function getCurrentUserContext(): Promise<UserContext> {
 
     const { data: initialProfileRow, error: profileError } = await reader
       .from("profiles")
-      .select("plan, alert_frequency, alert_platforms, alert_webhook_url")
+      .select(
+        "plan, alert_frequency, alert_platforms, alert_webhook_url, brand_voice, email_digest_enabled"
+      )
       .eq("id", user.id)
       .maybeSingle();
 
-    let profileRow = initialProfileRow;
+    let profileRow: {
+      plan?: unknown;
+      alert_frequency?: unknown;
+      alert_platforms?: unknown;
+      alert_webhook_url?: unknown;
+      brand_voice?: unknown;
+      email_digest_enabled?: unknown;
+    } | null = initialProfileRow;
+
     if (profileError) {
-      // Backwards-compatible fallback before alert_webhook_url column is migrated
+      // Backwards-compatible fallback before brand_voice / email_digest_enabled / alert_webhook_url columns exist
       const fallbackRes = await reader
         .from("profiles")
         .select("plan, alert_frequency, alert_platforms")
         .eq("id", user.id)
         .maybeSingle();
       profileRow = fallbackRes.data
-        ? { ...fallbackRes.data, alert_webhook_url: null }
+        ? {
+            ...fallbackRes.data,
+            alert_webhook_url: null,
+            brand_voice: null,
+            email_digest_enabled: true,
+          }
         : null;
     }
 
@@ -96,6 +123,9 @@ export async function getCurrentUserContext(): Promise<UserContext> {
     }
 
     const plan: UserPlan = profileRow?.plan === "pro" ? "pro" : "free";
+    const parsedVoice = profileRow?.brand_voice
+      ? sanitizeBrandVoice(profileRow.brand_voice)
+      : null;
 
     return {
       user: {
@@ -111,6 +141,9 @@ export async function getCurrentUserContext(): Promise<UserContext> {
         profileRow.alert_webhook_url.trim()
           ? profileRow.alert_webhook_url.trim()
           : null,
+      brandVoice:
+        parsedVoice && !isEmptyBrandVoice(parsedVoice) ? parsedVoice : null,
+      emailDigestEnabled: profileRow?.email_digest_enabled !== false,
     };
   } catch {
     return defaultContext;

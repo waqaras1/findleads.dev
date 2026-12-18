@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DashboardBillingView } from "@/components/dashboard/DashboardBillingView";
 import { DashboardPipelineView } from "@/components/dashboard/DashboardPipelineView";
+import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
 import {
   type DashboardScanTrigger,
   DashboardSearchView,
@@ -695,6 +696,10 @@ export function DashboardShell({
   };
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
+  const repliedOrWonCount = savedLeads.filter(
+    (lead) => lead.status === "replied" || lead.status === "won"
+  ).length;
+  const userInitial = (user.email.trim().charAt(0) || "U").toUpperCase();
   const activeDraft = activeReplyLead
     ? (cachedDrafts[
         getDraftCacheKey(
@@ -708,7 +713,7 @@ export function DashboardShell({
   const replyProfile: ReplyProfileSummary =
     scanData?.profile ?? DEFAULT_REPLY_PROFILE;
 
-  const renderSidebarBody = () => (
+  const renderSidebarBody = (showMobileClose = false) => (
     <>
       <div className="flex h-14 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
@@ -722,30 +727,43 @@ export function DashboardShell({
           </span>
         </Link>
 
-        {isPro ? (
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-200">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
-            />
-            <span>Pro</span>
-          </span>
-        ) : (
-          <span className="text-[11px] font-medium text-zinc-500">Free</span>
-        )}
+        <div className="flex items-center gap-2">
+          {isPro ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-200">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+              />
+              <span>Pro</span>
+            </span>
+          ) : (
+            <span className="text-[11px] font-medium text-zinc-500">Free</span>
+          )}
+
+          {showMobileClose && (
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close workspace navigation"
+              className="rounded-md p-1 text-zinc-400 hover:text-white lg:hidden"
+            >
+              <XCloseIcon className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <nav aria-label="Workspace navigation" className="space-y-0.5 px-2.5 py-3">
+      <nav aria-label="Workspace navigation" className="space-y-1 px-3 py-3.5">
         <button
           type="button"
           onClick={() => {
             setActiveView("search");
             setMobileNavOpen(false);
           }}
-          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+          className={`relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors ${
             activeView === "search"
-              ? "bg-white/[0.07] text-white"
-              : "text-zinc-400 hover:bg-white/[0.03] hover:text-white"
+              ? "border-white/[0.08] bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
+              : "border-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
           }`}
         >
           <SearchIcon className="h-3.5 w-3.5 shrink-0" />
@@ -758,10 +776,10 @@ export function DashboardShell({
             setActiveView("pipeline");
             setMobileNavOpen(false);
           }}
-          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+          className={`relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors ${
             activeView === "pipeline"
-              ? "bg-white/[0.07] text-white"
-              : "text-zinc-400 hover:bg-white/[0.03] hover:text-white"
+              ? "border-white/[0.08] bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
+              : "border-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
           }`}
         >
           <span className="inline-flex items-center gap-2.5">
@@ -779,24 +797,34 @@ export function DashboardShell({
             setActiveView("billing");
             setMobileNavOpen(false);
           }}
-          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+          className={`relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors ${
             activeView === "billing"
-              ? "bg-white/[0.07] text-white"
-              : "text-zinc-400 hover:bg-white/[0.03] hover:text-white"
+              ? "border-white/[0.08] bg-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
+              : "border-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
           }`}
         >
-          <BellIcon className="h-3.5 w-3.5 shrink-0" />
-          <span>Alerts &amp; Billing</span>
+          <span className="inline-flex items-center gap-2.5">
+            <BellIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>Alerts &amp; Billing</span>
+          </span>
+          {Boolean(alertWebhookUrl) && (
+            <span
+              aria-label="Webhook active"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#10B981]"
+            />
+          )}
         </button>
       </nav>
 
-      <div className="mt-2 flex-1 overflow-y-auto border-t border-white/[0.06] px-2.5 pt-3">
-        <p className="mb-1.5 px-2 text-[10.5px] font-medium uppercase tracking-[0.12em] text-zinc-500">
+      <div className="mt-1 flex-1 overflow-y-auto border-t border-white/[0.06] px-3 pt-4">
+        <p className="mb-2 px-2 text-[10.5px] font-medium uppercase tracking-[0.12em] text-zinc-500">
           Recent Searches
         </p>
 
         {recentScans.length === 0 ? (
-          <p className="px-2 py-2 text-xs text-zinc-600">No searches yet</p>
+          <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] p-3.5 text-[12px] leading-relaxed text-zinc-500">
+            Scanned domains and competitors appear here for 1-click refresh.
+          </div>
         ) : (
           <div className="space-y-0.5 pb-3">
             {recentScans.map((scan) => {
@@ -811,9 +839,9 @@ export function DashboardShell({
                     setMobileNavOpen(false);
                     void loadScanById(scan.scanId);
                   }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  className={`relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                     isSelectedScan
-                      ? "bg-white/[0.07] text-white"
+                      ? "bg-white/[0.06] text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2px] before:rounded-full before:bg-[#10B981]"
                       : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
                   }`}
                 >
@@ -838,26 +866,52 @@ export function DashboardShell({
         )}
       </div>
 
-      <div className="space-y-2.5 border-t border-white/[0.06] p-3">
+      <div className="space-y-3 border-t border-white/[0.06] p-3">
         {!isPro && (
-          <button
-            type="button"
-            disabled={checkoutLoading}
-            onClick={() => void handleUpgradeCheckout()}
-            className="w-full cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-60"
-          >
-            {checkoutLoading ? "Redirecting..." : "Upgrade to Pro · $29/mo"}
-          </button>
+          <div className="relative overflow-hidden rounded-xl border border-white/[0.11] bg-gradient-to-b from-[#151519] to-[#0E0E11] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent"
+            />
+            <p className="text-xs font-semibold text-white">
+              Unlock full radar
+            </p>
+            <p className="mt-1 text-[11.5px] leading-[1.45] text-zinc-400">
+              Every hidden thread, unlimited replies &amp; alerts.
+            </p>
+            <button
+              type="button"
+              disabled={checkoutLoading}
+              onClick={() => void handleUpgradeCheckout()}
+              className="fl-sweep [--sweep-bg:#FAFAFA] mt-3 inline-flex w-full cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-3.5 py-2 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C] disabled:opacity-60"
+            >
+              <span>
+                {checkoutLoading ? "Redirecting..." : "Upgrade · $29/mo"}
+              </span>
+            </button>
+          </div>
         )}
 
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[12px] text-zinc-400">
-            {user.email}
-          </span>
+        <div className="flex items-center justify-between gap-2.5 px-1 pt-0.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-[#141418] text-[11px] font-semibold text-zinc-200"
+            >
+              {userInitial}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-[12px] text-zinc-300">{user.email}</p>
+              <p className="text-[11px] text-zinc-500">
+                {isPro ? "Pro plan" : "Free plan"}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="shrink-0 cursor-pointer text-[12px] font-medium text-zinc-400 transition-colors hover:text-white"
+            className="shrink-0 cursor-pointer text-[11.5px] font-medium text-zinc-500 transition-colors hover:text-white"
           >
             Sign out
           </button>
@@ -868,7 +922,7 @@ export function DashboardShell({
 
   return (
     <div className="flex min-h-screen bg-[#09090B] text-[#FAFAFA]">
-      <aside className="hidden w-[236px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0C0C0F] lg:flex">
+      <aside className="hidden w-[252px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0B0B0E] lg:flex">
         {renderSidebarBody()}
       </aside>
 
@@ -879,22 +933,22 @@ export function DashboardShell({
             onClick={() => setMobileNavOpen(false)}
             className="fixed inset-0 bg-black/70 backdrop-blur-xs"
           />
-          <aside className="relative z-10 flex h-full w-[260px] flex-col border-r border-white/[0.08] bg-[#0C0C0F]">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(false)}
-              aria-label="Close workspace navigation"
-              className="absolute top-3.5 right-3 rounded-md p-1 text-zinc-400 hover:text-white lg:hidden"
-            >
-              <XCloseIcon className="h-4 w-4" />
-            </button>
-            {renderSidebarBody()}
+          <aside className="relative z-10 flex h-full w-[264px] flex-col border-r border-white/[0.08] bg-[#0B0B0E]">
+            {renderSidebarBody(true)}
           </aside>
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between border-b border-white/[0.07] bg-[#0C0C0F] px-4 lg:hidden">
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-x-clip">
+        <DashboardRadarArt
+          variant={
+            activeView === "search" && scanStatus === "idle"
+              ? "launchpad"
+              : "ambient"
+          }
+        />
+
+        <header className="relative z-10 flex h-14 items-center justify-between border-b border-white/[0.07] bg-[#0B0B0E]/90 px-4 backdrop-blur-xl lg:hidden">
           <Link href="/" className="inline-flex items-center gap-2">
             <FindLeadsMark className="h-5 w-5 shrink-0" />
             <span className="text-sm font-semibold tracking-[-0.02em] text-white">
@@ -936,7 +990,7 @@ export function DashboardShell({
           </div>
         )}
 
-        <main className="flex-1">
+        <main className="relative z-10 flex-1">
           {activeView === "search" && (
             <DashboardSearchView
               urlInput={urlInput}
@@ -953,6 +1007,11 @@ export function DashboardShell({
               savingLeadId={savingLeadId}
               selectedReplyLeadId={activeReplyLead?.id ?? null}
               checkoutLoading={checkoutLoading}
+              savedCount={savedLeads.length}
+              repliedCount={repliedOrWonCount}
+              alertFrequency={alertFrequency}
+              hasWebhook={Boolean(alertWebhookUrl)}
+              onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
                 if (scanData?.profile) {
@@ -989,6 +1048,7 @@ export function DashboardShell({
               onUpdateNotes={handleUpdatePipelineNotes}
               onDeleteLead={handleDeletePipelineLead}
               onDraftReply={handleOpenReplyStudio}
+              onNavigateToSearch={() => setActiveView("search")}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}

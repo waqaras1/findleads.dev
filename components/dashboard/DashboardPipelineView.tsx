@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  ArrowRightIcon,
   ExternalLinkIcon,
   LockIcon,
   MessageSquareIcon,
@@ -25,6 +26,24 @@ const STAGE_OPTIONS: readonly { id: PipelineStatus; label: string }[] = [
   { id: "won", label: "Won" },
 ];
 
+const WORKFLOW_PREVIEW = [
+  {
+    step: "01",
+    stage: "New",
+    summary: "Bookmark high-intent buyer threads directly from Live Search.",
+  },
+  {
+    step: "02",
+    stage: "Replied",
+    summary: "Store drafted replies and notes right alongside each thread.",
+  },
+  {
+    step: "03",
+    stage: "Won",
+    summary: "Track every conversation through closed customer revenue.",
+  },
+] as const;
+
 interface DashboardPipelineViewProps {
   leads: SavedLead[];
   isPro: boolean;
@@ -33,6 +52,7 @@ interface DashboardPipelineViewProps {
   onUpdateNotes: (id: string, notes: string | null) => Promise<boolean>;
   onDeleteLead: (id: string) => Promise<void>;
   onDraftReply: (lead: UnlockedPublicLead) => void;
+  onNavigateToSearch: () => void;
   onUpgradeCheckout: () => void;
 }
 
@@ -44,6 +64,7 @@ export function DashboardPipelineView({
   onUpdateNotes,
   onDeleteLead,
   onDraftReply,
+  onNavigateToSearch,
   onUpgradeCheckout,
 }: DashboardPipelineViewProps) {
   const [statusFilter, setStatusFilter] = useState<"all" | PipelineStatus>(
@@ -139,38 +160,39 @@ export function DashboardPipelineView({
 
   return (
     <div className="flex flex-col">
-      <div className="border-b border-white/[0.07] px-4 pt-5 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-[-0.02em] text-white">
-              Pipeline
-            </h1>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Track high-intent conversations from discovery through closed deal.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-zinc-400">
-              <span>New {counts.new}</span>
-              <span>Replied {counts.replied}</span>
-              <span>Won {counts.won}</span>
+      <div className="border-b border-white/[0.07] px-5 pt-6 sm:px-7">
+        <div className="mx-auto max-w-[1040px]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-xl font-semibold tracking-[-0.025em] text-transparent sm:text-2xl">
+                Pipeline
+              </h1>
+              <p className="mt-1 text-xs text-zinc-400">
+                Track high-intent conversations from discovery through closed deal.
+              </p>
             </div>
 
-            {isPro && (
-              <button
-                type="button"
-                disabled={leads.length === 0}
-                onClick={handleExportCsv}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <span>Export CSV</span>
-              </button>
-            )}
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-zinc-400">
+                <span>New {counts.new}</span>
+                <span>Replied {counts.replied}</span>
+                <span>Won {counts.won}</span>
+              </div>
 
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              {isPro && (
+                <button
+                  type="button"
+                  disabled={leads.length === 0}
+                  onClick={handleExportCsv}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span>Export CSV</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div
             role="tablist"
             aria-label="Filter pipeline by status"
@@ -256,51 +278,97 @@ export function DashboardPipelineView({
             </div>
           )}
         </div>
+        </div>
       </div>
 
-      <div className="px-4 py-6 sm:px-6">
-        {!isPro ? (
-          <div className="max-w-xl rounded-xl border border-white/[0.08] bg-[#0E0E11] p-7">
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
-              <LockIcon className="h-3.5 w-3.5" />
-              <span>Pro feature</span>
-            </p>
-            <h2 className="mt-2.5 text-base font-semibold text-white">
-              Save threads and track deals from New to Won
-            </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Upgrade to Pro to bookmark high-intent conversations from any
-              search, store notes and drafted replies, export CSVs, and move
-              leads across New, Replied, and Won stages.
-            </p>
-            <button
-              type="button"
-              disabled={checkoutLoading}
-              onClick={onUpgradeCheckout}
-              className="fl-sweep [--sweep-bg:#FAFAFA] mt-5 inline-flex cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-5 py-2.5 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C] disabled:opacity-60"
-            >
-              <span>
-                {checkoutLoading
-                  ? "Redirecting..."
-                  : "Upgrade to Pro — $29/mo"}
-              </span>
-            </button>
+      <div className="mx-auto w-full max-w-[1040px] px-5 py-6 sm:px-7">
+        {!isPro || leads.length === 0 ? (
+          <div className="relative rounded-[22px] border border-white/[0.08] bg-white/[0.025] p-1.5 backdrop-blur-sm sm:p-2">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent"
+            />
+            <div className="overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#0E0E11] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+              <div className="border-b border-white/[0.06] px-6 py-6">
+                {!isPro && (
+                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+                    <LockIcon className="h-3.5 w-3.5" />
+                    <span>Pro feature</span>
+                  </p>
+                )}
+                <h2 className="mt-2 text-base font-semibold text-white">
+                  {!isPro
+                    ? "Save threads and track deals from New to Won"
+                    : "Your buyer pipeline is ready"}
+                </h2>
+                <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-400">
+                  {!isPro
+                    ? "Upgrade to Pro to bookmark high-intent conversations from any search, store notes and drafted replies, export CSVs, and move leads across stages."
+                    : "Save promising buyer threads from Live Search or mark copied drafts as Replied in Reply Studio to track them here."}
+                </p>
+
+                <div className="mt-5">
+                  {!isPro ? (
+                    <button
+                      type="button"
+                      disabled={checkoutLoading}
+                      onClick={onUpgradeCheckout}
+                      className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-5 py-2.5 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C] disabled:opacity-60"
+                    >
+                      <span>
+                        {checkoutLoading
+                          ? "Redirecting..."
+                          : "Upgrade to Pro — $29/mo"}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onNavigateToSearch}
+                      className="group/go fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-5 py-2.5 text-xs font-semibold text-[#04120C] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_-4px_rgba(16,185,129,0.40)] transition-colors hover:text-[#04120C]"
+                    >
+                      <span>Run a Live Search</span>
+                      <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-200 group-hover/go:translate-x-0.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 divide-y divide-white/[0.06] bg-[#0B0B0E] md:grid-cols-3 md:divide-x md:divide-y-0">
+                {WORKFLOW_PREVIEW.map((item) => (
+                  <div key={item.step} className="p-5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] text-zinc-500">
+                        {item.step}
+                      </span>
+                      <span className="text-xs font-semibold text-white">
+                        {item.stage}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                      {item.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         ) : visibleLeads.length === 0 ? (
-          <div className="rounded-xl border border-white/[0.08] bg-[#0E0E11] px-6 py-12 text-center">
+          <div className="rounded-2xl border border-white/[0.09] bg-[#0E0E11] px-6 py-12 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
             <p className="text-sm font-medium text-white">
-              {leads.length === 0
-                ? "No saved threads yet"
-                : "No threads match these filters"}
+              No threads match these filters
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              {leads.length === 0
-                ? "Save promising threads from Live Search or mark copied drafts as Replied in Reply Studio."
-                : "Clear your search query or select another stage or platform filter."}
+              Clear your search query or select another stage or platform filter.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0E0E11]">
+          <div className="relative rounded-[22px] border border-white/[0.08] bg-white/[0.025] p-1.5 backdrop-blur-sm sm:p-2">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/40 to-transparent"
+            />
+            <div className="divide-y divide-white/[0.06] overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#0E0E11] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
             {visibleLeads.map((lead) => {
               const isBusy = busyId === lead.id;
               const isEditingNote = editingNoteId === lead.id;
@@ -505,6 +573,7 @@ export function DashboardPipelineView({
                 </article>
               );
             })}
+            </div>
           </div>
         )}
       </div>

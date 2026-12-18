@@ -195,19 +195,23 @@ export function DashboardBillingView({
   };
 
   return (
-    <div className="px-4 py-6 sm:px-6">
+    <div className="mx-auto w-full max-w-[1040px] px-5 py-6 sm:px-7">
       <div className="max-w-2xl space-y-6">
         <div>
-          <h1 className="text-lg font-semibold tracking-[-0.02em] text-white">
+          <h1 className="bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-xl font-semibold tracking-[-0.025em] text-transparent sm:text-2xl">
             Alerts &amp; Billing
           </h1>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <p className="mt-1 text-xs text-zinc-400">
             Manage your subscription and buyer alert preferences for{" "}
             <span className="font-mono text-zinc-300">{userEmail}</span>.
           </p>
         </div>
 
-        <section className="rounded-xl border border-white/[0.08] bg-[#0E0E11] p-6">
+        <section className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0E0E11] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/40 to-transparent"
+          />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-medium text-zinc-400">Current plan</p>
@@ -259,7 +263,11 @@ export function DashboardBillingView({
           )}
         </section>
 
-        <section className="rounded-xl border border-white/[0.08] bg-[#0E0E11] p-6">
+        <section className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0E0E11] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent"
+          />
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-white">
@@ -325,7 +333,7 @@ export function DashboardBillingView({
                       onClick={() => handlePlatformToggle(platform.id)}
                       className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                         isEnabled
-                          ? "border-white/25 bg-white/[0.08] text-white"
+                          ? "border-white/[0.24] bg-white/[0.06] text-white"
                           : "border-white/[0.08] bg-transparent text-zinc-500 hover:text-zinc-300"
                       }`}
                     >

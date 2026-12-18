@@ -8,6 +8,8 @@ import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   detectResearchInputPreview,
+  extractExecutiveBriefOnly,
+  formatEmailStatusLabel,
   formatSafeDossierTitle,
   hasVerifiedSubstance,
   isFreeEmailDomain,
@@ -824,4 +826,35 @@ test("formatSafeDossierTitle and hasVerifiedSubstance block cache-key leaks and 
     ),
     true
   );
+});
+
+test("sanitizeLeadHeadline rejects company homepage slogans and preserves LinkedIn role", () => {
+  assert.equal(
+    sanitizeLeadHeadline(
+      "8x Social · Real people. Real reach.",
+      "Despina Tsitsibeou, 8x Social",
+      "8x Social · Real people. Real reach.",
+      "Despina Tsitsibeou",
+      "8x Social",
+      "8x Social · Real people. Real reach."
+    ),
+    null
+  );
+
+  const liExtract = extractLinkedInAnchorFromSerperResult(
+    {
+      title: "Despina Tsitsibeou - Head of Campaigns @ 8x social | LinkedIn",
+      link: "https://nl.linkedin.com/in/despina-tsitsibeou-102938",
+      snippet: "Head of Campaigns @ 8x social. Utrecht, Netherlands.",
+    },
+    "despina-tsitsibeou-102938"
+  );
+  assert.equal(liExtract?.headline, "Head of Campaigns @ 8x social");
+  assert.equal(formatEmailStatusLabel("pattern"), "Likely Match");
+  assert.equal(formatEmailStatusLabel("public"), "Public Email");
+
+  const proseOnly = extractExecutiveBriefOnly(
+    "**Despina Tsitsibeou** leads campaigns at **8x Social**.\n\n**Key Findings**\n- **Primary contact:** `despina@8x.social` (pattern)\n- **Active presence:** LinkedIn"
+  );
+  assert.equal(proseOnly, "**Despina Tsitsibeou** leads campaigns at **8x Social**.");
 });

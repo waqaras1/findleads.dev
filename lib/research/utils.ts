@@ -99,16 +99,33 @@ export function sanitizeLeadHeadline(
   raw?: string | null,
   originalPrompt?: string | null,
   siteTitle?: string | null,
-  fullName?: string | null
+  fullName?: string | null,
+  companyName?: string | null,
+  companyHomepageTitle?: string | null
 ): string | null {
   const promptNorm = originalPrompt ? normalizeCompare(originalPrompt) : "";
+  const companyNorm = companyName ? normalizeCompare(companyName) : "";
+  const companyTitleNorm = companyHomepageTitle
+    ? normalizeCompare(companyHomepageTitle)
+    : "";
+  const escapedCompany =
+    companyName && companyName.trim().length >= 2
+      ? companyName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      : "";
+  const startsWithCompanyRe = escapedCompany
+    ? new RegExp(`^${escapedCompany}\\s*[·|–—:\\-]`, "i")
+    : null;
 
   const isRejected = (value: string): boolean => {
     const clean = value.replace(/\s+/g, " ").trim();
     if (clean.length < 3) return true;
     if (URL_IN_HEADLINE_RE.test(clean)) return true;
     if (PROMPT_PREFIX_RE.test(clean)) return true;
-    if (promptNorm && normalizeCompare(clean) === promptNorm) return true;
+    const cleanNorm = normalizeCompare(clean);
+    if (promptNorm && cleanNorm === promptNorm) return true;
+    if (companyNorm && cleanNorm === companyNorm) return true;
+    if (companyTitleNorm && cleanNorm === companyTitleNorm) return true;
+    if (startsWithCompanyRe && startsWithCompanyRe.test(clean)) return true;
     return false;
   };
 
@@ -116,13 +133,17 @@ export function sanitizeLeadHeadline(
     return raw.replace(/\s+/g, " ").trim().slice(0, 96);
   }
 
-  if (siteTitle) {
-    let parsed = siteTitle.replace(/\s+/g, " ").trim();
-    if (fullName && fullName.trim().length >= 2) {
+  // Only parse a personal site <title> if it explicitly contains the person's name
+  if (siteTitle && fullName && fullName.trim().length >= 2) {
+    const cleanSiteTitle = siteTitle.replace(/\s+/g, " ").trim();
+    const containsPerson = normalizeCompare(cleanSiteTitle).includes(
+      normalizeCompare(fullName)
+    );
+    if (containsPerson) {
       const escapedName = fullName
         .trim()
         .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      parsed = parsed.replace(
+      let parsed = cleanSiteTitle.replace(
         new RegExp(`^${escapedName}\\s*[:|–—\\s-]+`, "i"),
         ""
       );
@@ -130,14 +151,50 @@ export function sanitizeLeadHeadline(
         new RegExp(`\\s*[:|–—-]+\\s*${escapedName}$`, "i"),
         ""
       );
-    }
-    parsed = parsed.replace(/^[:|–—\s-]+|[:|–—\s-]+$/g, "").trim();
-    if (parsed && !isRejected(parsed)) {
-      return parsed.slice(0, 96);
+      parsed = parsed.replace(/^[:|–—\s-]+|[:|–—\s-]+$/g, "").trim();
+      if (parsed && !isRejected(parsed)) {
+        return parsed.slice(0, 96);
+      }
     }
   }
 
   return null;
+}
+
+export function formatEmailStatusLabel(
+  status: DiscoveredEmail["status"] | "not_found"
+): string {
+  switch (status) {
+    case "verified":
+      return "Verified";
+    case "public":
+      return "Public Email";
+    case "catch_all":
+      return "Catch-All";
+    case "pattern":
+      return "Likely Match";
+    default:
+      return "Unconfirmed";
+  }
+}
+
+export function extractExecutiveBriefOnly(markdown: string): string {
+  const blocks = markdown.replace(/\r\n/g, "\n").trim().split(/\n{2,}/);
+  const proseBlocks: string[] = [];
+  for (const block of blocks) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    if (/^\*\*key findings\*\*/i.test(trimmed)) break;
+    if (trimmed.split("\n").every((line) => /^[-*]\s+/.test(line.trim()))) {
+      continue;
+    }
+    proseBlocks.push(
+      trimmed
+        .replace(/\(\s*pattern\s*\)/gi, "(likely match)")
+        .replace(/\(\s*catch[_ ]all\s*\)/gi, "(catch-all)")
+    );
+  }
+  return proseBlocks.join("\n\n").trim() || markdown.trim();
 }
 
 export function buildDeterministicBriefMarkdown(params: {

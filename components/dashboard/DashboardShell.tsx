@@ -166,6 +166,7 @@ export function DashboardShell({
   const [researchTargetLabel, setResearchTargetLabel] = useState<string | null>(
     null
   );
+  const [researchComposerInput, setResearchComposerInput] = useState("");
   const [outreachBusy, setOutreachBusy] = useState(false);
   const [researchError, setResearchError] = useState<{
     message: string;
@@ -1203,6 +1204,7 @@ export function DashboardShell({
       const cleanPrompt = prompt.trim();
       if (!cleanPrompt) return;
 
+      setResearchComposerInput("");
       const uiPromptInfo = classifyPromptForUi(cleanPrompt);
       if (!uiPromptInfo.isGreeting) {
         setResearchTargetLabel(uiPromptInfo.label);
@@ -1338,6 +1340,7 @@ export function DashboardShell({
       : `Research ${lead.community} author on ${lead.title.slice(0, 80)}`;
 
     setActiveView("research");
+    setResearchComposerInput("");
     setActiveDossier(null);
     setActiveDossierId(null);
     setResearchMessages([]);
@@ -1358,6 +1361,7 @@ export function DashboardShell({
   const handleFindContactFromSavedLead = (lead: SavedLead) => {
     const prompt = `Research ${lead.community} contact from "${lead.title.slice(0, 80)}"`;
     setActiveView("research");
+    setResearchComposerInput("");
     setActiveDossier(null);
     setActiveDossierId(null);
     setResearchMessages([]);
@@ -1374,7 +1378,8 @@ export function DashboardShell({
   };
 
   const handleDraftOutreachFromResearch = async (
-    channel: "cold_email" | "linkedin_note" | "x_dm"
+    channel: "cold_email" | "linkedin_note" | "x_dm",
+    customAngle?: string
   ) => {
     if (!activeDossierId || outreachBusy) return;
     setOutreachBusy(true);
@@ -1386,6 +1391,7 @@ export function DashboardShell({
         body: JSON.stringify({
           dossierId: activeDossierId,
           channel,
+          ...(customAngle ? { customAngle } : {}),
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -1406,6 +1412,7 @@ export function DashboardShell({
         {
           id: `outreach-${Date.now()}`,
           role: "assistant",
+          kind: "draft",
           content: data.messageText!,
           ...(data.draft ? { draft: data.draft } : {}),
           createdAt: new Date().toISOString(),
@@ -2029,6 +2036,8 @@ export function DashboardShell({
               activeDossier={activeDossier}
               activeDossierId={activeDossierId}
               activeTargetLabelOverride={researchTargetLabel}
+              composerValue={researchComposerInput}
+              onComposerValueChange={setResearchComposerInput}
               messages={researchMessages}
               activeSteps={researchSteps}
               isStreaming={researchStreaming}
@@ -2048,11 +2057,14 @@ export function DashboardShell({
                 setResearchMessages(record.messages);
                 setResearchSteps([]);
                 setResearchError(null);
+                setResearchComposerInput("");
+                setResearchTargetLabel(null);
               }}
               onNewResearch={() => {
                 researchAbortRef.current?.abort();
                 setResearchStreaming(false);
                 setResearchTargetLabel(null);
+                setResearchComposerInput("");
                 setActiveDossierId(null);
                 setActiveDossier(null);
                 setResearchMessages([]);

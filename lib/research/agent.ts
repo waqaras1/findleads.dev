@@ -81,26 +81,26 @@ export function buildDossierCacheKey(
 ): string {
   if (hints.linkedinUrl) {
     const slug = hints.linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "").toLowerCase();
-    if (slug) return `v3:li:${slug}`;
+    if (slug) return `v5:li:${slug}`;
   }
   if (hints.xHandle) {
-    return `v3:x:${hints.xHandle.toLowerCase()}`;
+    return `v5:x:${hints.xHandle.toLowerCase()}`;
   }
   if (hints.githubUsername) {
-    return `v3:gh:${hints.githubUsername.toLowerCase()}`;
+    return `v5:gh:${hints.githubUsername.toLowerCase()}`;
   }
   if (hints.explicitEmail) {
-    return `v3:em:${hints.explicitEmail.toLowerCase()}`;
+    return `v5:em:${hints.explicitEmail.toLowerCase()}`;
   }
   if (hints.nameHint && (hints.companyHint || hints.domain)) {
     const comp = (hints.domain || hints.companyHint || "").toLowerCase().trim();
-    return `v3:person:${hints.nameHint.toLowerCase()}|${comp}`;
+    return `v5:person:${hints.nameHint.toLowerCase()}|${comp}`;
   }
   if (hints.domain) {
-    return `v3:domain:${hints.domain.toLowerCase()}`;
+    return `v5:domain:${hints.domain.toLowerCase()}`;
   }
   if (hints.redditHandle) {
-    return `v3:rd:${hints.redditHandle.toLowerCase()}`;
+    return `v5:rd:${hints.redditHandle.toLowerCase()}`;
   }
   const fallbackSeed = (leadAuthor || hints.rawPrompt).toLowerCase().trim();
   const digest = crypto
@@ -108,7 +108,7 @@ export function buildDossierCacheKey(
     .update(fallbackSeed)
     .digest("hex")
     .slice(0, 16);
-  return `v3:q:${digest}`;
+  return `v5:q:${digest}`;
 }
 
 function addCitation(
@@ -780,13 +780,28 @@ export async function runLeadResearchWaterfall(params: {
         continue;
       }
 
-      if (hit.link.includes("linkedin.com/in/") && !socials.linkedin) {
+      if (hit.link.includes("linkedin.com/in/")) {
         const discoveredSlug = extractLinkedInSlug(hit.link);
-        if (discoveredSlug) {
+        if (discoveredSlug && !socials.linkedin) {
           socials.linkedin = `https://www.linkedin.com/in/${discoveredSlug}`;
           if (!anchor.linkedinSlug) {
             anchor.linkedinSlug = discoveredSlug;
             anchor.linkedinUrl = socials.linkedin;
+          }
+        }
+        // Always prefer LinkedIn SERP role/headline over company homepage slogans!
+        if (discoveredSlug) {
+          const liExtract = extractLinkedInAnchorFromSerperResult(
+            hit,
+            discoveredSlug
+          );
+          if (liExtract?.headline && !anchor.headline) {
+            headline = liExtract.headline;
+            anchor.headline = liExtract.headline;
+          }
+          if (liExtract?.location && !location) {
+            location = liExtract.location;
+            anchor.location = liExtract.location;
           }
         }
       } else if (hit.link.includes("x.com/") || hit.link.includes("twitter.com/")) {
@@ -1177,13 +1192,23 @@ export async function runLeadResearchWaterfall(params: {
     status: "running",
   });
 
+  const companyHomepageTitle = extractTitleFromSiteSnapshot(websiteSnapshot);
   const cleanHeadline = anchor.headline
-    ? sanitizeLeadHeadline(anchor.headline, input.prompt, null, fullName)
+    ? sanitizeLeadHeadline(
+        anchor.headline,
+        input.prompt,
+        null,
+        fullName,
+        companyName,
+        companyHomepageTitle
+      )
     : sanitizeLeadHeadline(
         headline,
         input.prompt,
-        extractTitleFromSiteSnapshot(websiteSnapshot),
-        fullName
+        null,
+        fullName,
+        companyName,
+        companyHomepageTitle
       );
 
   // Final homonym purge on sources before returning/caching

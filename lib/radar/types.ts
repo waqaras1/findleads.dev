@@ -1,4 +1,44 @@
-export type Platform = "reddit" | "x" | "linkedin" | "hn";
+export const ALL_PLATFORMS = [
+  "reddit",
+  "x",
+  "linkedin",
+  "hn",
+  "bluesky",
+  "github",
+  "indiehackers",
+  "stackoverflow",
+] as const;
+
+export type Platform = (typeof ALL_PLATFORMS)[number];
+
+export function isPlatform(value: unknown): value is Platform {
+  return (
+    typeof value === "string" &&
+    (ALL_PLATFORMS as readonly string[]).includes(value)
+  );
+}
+
+export const PLATFORM_DISPLAY_NAMES: Record<Platform, string> = {
+  reddit: "Reddit",
+  x: "X",
+  linkedin: "LinkedIn",
+  hn: "Hacker News",
+  bluesky: "Bluesky",
+  github: "GitHub",
+  indiehackers: "Indie Hackers",
+  stackoverflow: "Stack Overflow",
+};
+
+export const PLATFORM_SHORT_NAMES: Record<Platform, string> = {
+  reddit: "Reddit",
+  x: "X",
+  linkedin: "LinkedIn",
+  hn: "HN",
+  bluesky: "Bluesky",
+  github: "GitHub",
+  indiehackers: "IH",
+  stackoverflow: "SO",
+};
 
 export type IntentType =
   | "Tool Request"
@@ -44,6 +84,7 @@ export interface ReplyDraftResponse {
   safetyChecks: ReplySafetyCheck[];
   safetyPassed: boolean;
   provider: "gemini" | "openai" | "template";
+  threadContextUsed: boolean;
   freeRepliesRemaining: number | null;
   isPro: boolean;
 }
@@ -54,6 +95,8 @@ export interface ProductProfile {
   productName: string;
   oneLiner: string;
   category: string;
+  isTechnical: boolean;
+  scanMode: "url" | "competitor";
   competitors: string[];
   painKeywords: string[];
   queries: {
@@ -61,6 +104,10 @@ export interface ProductProfile {
     x: string[];
     linkedin: string[];
     hn: string[];
+    bluesky: string[];
+    github: string[];
+    indiehackers: string[];
+    stackoverflow: string[];
   };
 }
 
@@ -79,12 +126,17 @@ export interface RawCandidatePost {
   url: string;
   postedAt: string;
   postedTimestamp: number | null;
+  serperPosition?: number | null;
+  ranksOnGoogle: boolean;
 }
 
 export interface ScoredLead extends RawCandidatePost {
   score: number;
+  fitScore: number;
+  urgencyScore: number;
   intentType: IntentType;
   matchReason: string;
+  supportingQuote: string | null;
 }
 
 export interface UnlockedPublicLead {
@@ -93,6 +145,9 @@ export interface UnlockedPublicLead {
   community: string;
   postedAt: string;
   score: number;
+  fitScore: number;
+  urgencyScore: number;
+  ranksOnGoogle: boolean;
   intentType: IntentType;
   locked: false;
   author: string | null;
@@ -100,6 +155,7 @@ export interface UnlockedPublicLead {
   snippet: string;
   url: string;
   matchReason: string;
+  supportingQuote: string | null;
 }
 
 export interface LockedPublicLead {
@@ -108,6 +164,7 @@ export interface LockedPublicLead {
   community: string;
   postedAt: string;
   score: number;
+  ranksOnGoogle: boolean;
   intentType: IntentType;
   locked: true;
   author: null;
@@ -115,10 +172,19 @@ export interface LockedPublicLead {
   snippet: null;
   url: null;
   matchReason: null;
+  supportingQuote: null;
   redactedTitleHint: string;
 }
 
 export type PublicLead = UnlockedPublicLead | LockedPublicLead;
+
+export interface ScanSourcesUsed {
+  serper: boolean;
+  hnAlgolia: boolean;
+  stackExchange: boolean;
+  jinaFallback: boolean;
+  llm: "gemini" | "openai" | "heuristic";
+}
 
 export interface ScanResponse {
   scanId: string;
@@ -126,11 +192,7 @@ export interface ScanResponse {
   durationMs: number;
   isPro: boolean;
   profile: Omit<ProductProfile, "queries">;
-  sourcesUsed: {
-    serper: boolean;
-    hnAlgolia: boolean;
-    llm: "gemini" | "openai" | "heuristic";
-  };
+  sourcesUsed: ScanSourcesUsed;
   stats: {
     totalFound: number;
     unlockedCount: number;

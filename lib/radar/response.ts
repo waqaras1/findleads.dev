@@ -1,18 +1,15 @@
 import type { CachedScanRecord } from "@/lib/radar/cache";
 import { applyServerPaywall } from "@/lib/radar/redact";
-import type { Platform, ScanResponse } from "@/lib/radar/types";
+import { ALL_PLATFORMS, type Platform, type ScanResponse } from "@/lib/radar/types";
 
 export function buildScanResponse(
   record: CachedScanRecord,
   isPro: boolean
 ): ScanResponse {
   const publicLeads = applyServerPaywall(record.scoredLeads, isPro, 3);
-  const byPlatform: Record<Platform, number> = {
-    reddit: 0,
-    x: 0,
-    linkedin: 0,
-    hn: 0,
-  };
+  const byPlatform = Object.fromEntries(
+    ALL_PLATFORMS.map((platform) => [platform, 0])
+  ) as Record<Platform, number>;
 
   let unlockedCount = 0;
   let lockedCount = 0;

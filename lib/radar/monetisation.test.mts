@@ -19,8 +19,12 @@ function makeLead(index: number): ScoredLead {
     postedAt: "1h ago",
     postedTimestamp: 1_700_000_000,
     score: Number((9.5 - index * 0.2).toFixed(1)),
+    fitScore: Number((9.5 - index * 0.2).toFixed(1)),
+    urgencyScore: Number((9.3 - index * 0.2).toFixed(1)),
+    ranksOnGoogle: index === 3,
     intentType: "Tool Request",
     matchReason: `Matches product category on lead ${index}.`,
+    supportingQuote: `Looking for a reliable alternative (#${index}).`,
   };
 }
 

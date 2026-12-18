@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { isValidPipelineStatus } from "@/lib/radar/billing";
-import type {
-  IntentType,
-  Platform,
-  PipelineStatus,
-  SavedLead,
+import {
+  type IntentType,
+  isPlatform,
+  type Platform,
+  type PipelineStatus,
+  type SavedLead,
 } from "@/lib/radar/types";
 import {
   createServerSupabaseClient,
@@ -51,12 +52,7 @@ export function mapSavedLeadRow(row: SavedLeadRow): SavedLead {
 }
 
 function isValidPlatform(value: unknown): value is Platform {
-  return (
-    value === "reddit" ||
-    value === "x" ||
-    value === "linkedin" ||
-    value === "hn"
-  );
+  return isPlatform(value);
 }
 
 export async function GET() {

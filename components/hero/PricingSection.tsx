@@ -1,10 +1,14 @@
 "use client";
 
 import {
+  BlueskyIcon,
   CheckIcon,
+  GitHubIcon,
   HackerNewsIcon,
+  IndieHackersIcon,
   LinkedInIcon,
   RedditIcon,
+  StackOverflowIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
 
@@ -106,16 +110,20 @@ export function PricingSection({
 
             <div className="mt-4 flex items-center gap-2 border-b border-white/[0.06] pb-4">
               <div
-                className="flex items-center gap-1.5"
-                aria-label="Reddit, X, LinkedIn, and Hacker News"
+                className="flex flex-wrap items-center gap-1.5"
+                aria-label="Reddit, X, LinkedIn, Hacker News, Bluesky, GitHub, Indie Hackers, and Stack Overflow"
               >
                 <RedditIcon className="h-3.5 w-3.5" />
                 <XIcon tone="light" className="h-3.5 w-3.5" />
                 <LinkedInIcon className="h-3.5 w-3.5" />
                 <HackerNewsIcon className="h-3.5 w-3.5" />
+                <BlueskyIcon className="h-3.5 w-3.5" />
+                <GitHubIcon className="h-3.5 w-3.5" />
+                <IndieHackersIcon className="h-3.5 w-3.5" />
+                <StackOverflowIcon className="h-3.5 w-3.5" />
               </div>
               <span className="text-xs text-zinc-400">
-                All 4 platforms unlocked
+                All 8 platforms unlocked
               </span>
             </div>
 

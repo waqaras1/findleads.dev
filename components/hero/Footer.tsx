@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import {
+  BlueskyIcon,
   FindLeadsMark,
+  GitHubIcon,
   HackerNewsIcon,
+  IndieHackersIcon,
   LinkedInIcon,
   RedditIcon,
+  StackOverflowIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
 
@@ -32,13 +36,17 @@ export function Footer({ onOpenAuth }: FooterProps) {
           <span className="h-3.5 w-px bg-white/[0.10]" aria-hidden="true" />
 
           <div
-            className="flex items-center gap-2"
-            aria-label="Supported platforms: Reddit, X, LinkedIn, and Hacker News"
+            className="flex flex-wrap items-center gap-2"
+            aria-label="Supported platforms: Reddit, X, LinkedIn, Hacker News, Bluesky, GitHub, Indie Hackers, and Stack Overflow"
           >
             <RedditIcon className="h-3.5 w-3.5" />
             <XIcon tone="light" className="h-3.5 w-3.5" />
             <LinkedInIcon className="h-3.5 w-3.5" />
             <HackerNewsIcon className="h-3.5 w-3.5" />
+            <BlueskyIcon className="h-3.5 w-3.5" />
+            <GitHubIcon className="h-3.5 w-3.5" />
+            <IndieHackersIcon className="h-3.5 w-3.5" />
+            <StackOverflowIcon className="h-3.5 w-3.5" />
           </div>
         </div>
 

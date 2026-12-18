@@ -3,11 +3,15 @@ import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { getCachedScanByHost } from "@/lib/radar/cache";
 import { fetchAllPlatforms } from "@/lib/radar/fetchers";
-import { extractProductProfile } from "@/lib/radar/profiler";
+import {
+  buildCompetitorProfile,
+  extractProductProfile,
+} from "@/lib/radar/profiler";
 import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
 import { claimScanForUser, saveCompletedScan } from "@/lib/radar/store";
+import type { ProductProfile } from "@/lib/radar/types";
 
 export const dynamic = "force-dynamic";
 
@@ -72,29 +76,66 @@ function checkAndRecordRateLimit(ip: string): {
 }
 
 export async function POST(request: Request) {
-  let body: { url?: unknown; bypassCache?: unknown };
+  let body: {
+    mode?: unknown;
+    url?: unknown;
+    query?: unknown;
+    productName?: unknown;
+    bypassCache?: unknown;
+  };
   try {
-    body = (await request.json()) as { url?: unknown; bypassCache?: unknown };
+    body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json(
-      { error: "Request body must be valid JSON containing a product URL." },
+      { error: "Request body must be valid JSON." },
       { status: 400, headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  if (typeof body?.url !== "string") {
+  const scanMode: "url" | "competitor" =
+    body.mode === "competitor" ? "competitor" : "url";
+
+  if (body.mode !== undefined && body.mode !== "url" && body.mode !== "competitor") {
     return NextResponse.json(
-      { error: "Missing required 'url' string field." },
+      { error: "Unsupported scan mode." },
       { status: 400, headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  const validated = validateTargetUrl(body.url);
-  if (!validated.ok) {
-    return NextResponse.json(
-      { error: validated.message },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+  let validatedUrl: { url: string; host: string } | null = null;
+  let competitorQuery: string | null = null;
+  let cacheKeyHost = "";
+
+  if (scanMode === "competitor") {
+    if (typeof body.query !== "string" || body.query.trim().length < 2) {
+      return NextResponse.json(
+        { error: "Enter a competitor or keyword (at least 2 characters)." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    competitorQuery = body.query.trim().slice(0, 80);
+    const slug = competitorQuery
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    cacheKeyHost = slug || "competitor";
+  } else {
+    if (typeof body?.url !== "string") {
+      return NextResponse.json(
+        { error: "Missing required 'url' string field." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const validated = validateTargetUrl(body.url);
+    if (!validated.ok) {
+      return NextResponse.json(
+        { error: validated.message },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    validatedUrl = { url: validated.url, host: validated.host };
+    cacheKeyHost = validated.host;
   }
 
   const ip = getClientIp(request);
@@ -122,8 +163,12 @@ export async function POST(request: Request) {
     const isPro = userCtx.isPro;
 
     if (!bypassCache) {
-      const cached = getCachedScanByHost(validated.host);
-      if (cached && (!userCtx.user || !cached.userId || cached.userId === userCtx.user.id)) {
+      const cached = getCachedScanByHost(cacheKeyHost);
+      if (
+        cached &&
+        cached.profile.scanMode === scanMode &&
+        (!userCtx.user || !cached.userId || cached.userId === userCtx.user.id)
+      ) {
         if (userCtx.user && !cached.userId) {
           await claimScanForUser(cached.scanId, userCtx.user.id);
         }
@@ -135,19 +180,35 @@ export async function POST(request: Request) {
     }
 
     const startedAt = Date.now();
-    // One scan is one AI trace; its id doubles as the session id that later
-    // reply drafts for this scan join.
     const scanId = crypto.randomUUID();
     const aiTrace = {
       traceId: scanId,
       sessionId: scanId,
       distinctId: userCtx.user?.id,
     };
-    const scraped = await scrapeProductPage(validated.url);
-    const { profile, llm: profilerLlm } = await extractProductProfile(
-      scraped,
-      aiTrace
-    );
+
+    let profile: ProductProfile;
+    let profilerLlm: "gemini" | "openai" | "heuristic" = "heuristic";
+    let usedJinaFallback = false;
+
+    if (scanMode === "competitor" && competitorQuery) {
+      profile = buildCompetitorProfile(
+        competitorQuery,
+        typeof body.productName === "string" ? body.productName : undefined
+      );
+    } else if (validatedUrl) {
+      const scraped = await scrapeProductPage(validatedUrl.url);
+      usedJinaFallback = scraped.usedJinaFallback;
+      const extracted = await extractProductProfile(scraped, aiTrace);
+      profile = extracted.profile;
+      profilerLlm = extracted.llm;
+    } else {
+      return NextResponse.json(
+        { error: "Invalid scan input." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const { candidates, sourcesUsed: fetchSources } =
       await fetchAllPlatforms(profile);
     const { leads: scoredLeads, llmUsed: scorerLlm } = await scoreCandidates(
@@ -167,12 +228,16 @@ export async function POST(request: Request) {
           productName: profile.productName,
           oneLiner: profile.oneLiner,
           category: profile.category,
+          isTechnical: profile.isTechnical,
+          scanMode: profile.scanMode,
           competitors: profile.competitors,
           painKeywords: profile.painKeywords,
         },
         sourcesUsed: {
           serper: fetchSources.serper,
           hnAlgolia: fetchSources.hnAlgolia,
+          stackExchange: fetchSources.stackExchange,
+          jinaFallback: usedJinaFallback,
           llm: scorerLlm ?? profilerLlm,
         },
         scoredLeads,

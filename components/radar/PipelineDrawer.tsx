@@ -1,38 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
 import {
   BellIcon,
   ExternalLinkIcon,
-  HackerNewsIcon,
-  LinkedInIcon,
   MessageSquareIcon,
-  RedditIcon,
+  PlatformIcon,
   TrashIcon,
   XCloseIcon,
-  XIcon,
 } from "@/components/icons/PlatformIcons";
 import type { AlertFrequency } from "@/lib/auth/plan";
-import type {
-  Platform,
-  PipelineStatus,
-  SavedLead,
-  UnlockedPublicLead,
+import {
+  ALL_PLATFORMS,
+  PLATFORM_SHORT_NAMES,
+  type Platform,
+  type PipelineStatus,
+  type SavedLead,
+  type UnlockedPublicLead,
 } from "@/lib/radar/types";
-
-function renderPlatformIcon(platform: Platform): ReactNode {
-  switch (platform) {
-    case "reddit":
-      return <RedditIcon className="h-3.5 w-3.5" />;
-    case "hn":
-      return <HackerNewsIcon className="h-3.5 w-3.5" />;
-    case "x":
-      return <XIcon tone="light" className="h-3.5 w-3.5" />;
-    case "linkedin":
-      return <LinkedInIcon className="h-3.5 w-3.5" />;
-  }
-}
 
 const STATUS_BADGE_CLASSES: Record<PipelineStatus, string> = {
   new: "border-white/[0.12] bg-white/[0.04] text-zinc-300",
@@ -46,12 +31,10 @@ const STATUS_LABELS: Record<PipelineStatus, string> = {
   won: "Won",
 };
 
-const ALERT_PLATFORM_OPTIONS: readonly { id: Platform; label: string }[] = [
-  { id: "reddit", label: "Reddit" },
-  { id: "hn", label: "HN" },
-  { id: "x", label: "X" },
-  { id: "linkedin", label: "LinkedIn" },
-];
+const ALERT_PLATFORM_OPTIONS = ALL_PLATFORMS.map((id) => ({
+  id,
+  label: PLATFORM_SHORT_NAMES[id],
+}));
 
 interface PipelineDrawerProps {
   open: boolean;
@@ -282,7 +265,7 @@ export function PipelineDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
-                        {renderPlatformIcon(lead.platform)}
+                        <PlatformIcon platform={lead.platform} />
                       </span>
                       <span className="font-mono text-[11.5px] text-zinc-400">
                         {lead.community}
@@ -378,6 +361,9 @@ export function PipelineDrawer({
                             community: lead.community,
                             postedAt: "Saved",
                             score: lead.score,
+                            fitScore: lead.score,
+                            urgencyScore: lead.score,
+                            ranksOnGoogle: false,
                             intentType: lead.intentType,
                             locked: false,
                             author: null,
@@ -386,6 +372,7 @@ export function PipelineDrawer({
                             url: lead.url,
                             matchReason:
                               "Saved lead in your buying-intent pipeline.",
+                            supportingQuote: null,
                           })
                         }
                         className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.10] bg-white/[0.04] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 hover:border-emerald-500/40 hover:text-emerald-200"

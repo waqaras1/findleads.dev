@@ -1,11 +1,12 @@
-import { callStructuredJson, type LlmTraceContext } from "@/lib/radar/llm";
-import type { ScrapedPage } from "@/lib/radar/scrape";
-import type { ProductProfile } from "@/lib/radar/types";
+import { callStructuredJson, type LlmTraceContext } from "./llm.ts";
+import type { ScrapedPage } from "./scrape.ts";
+import type { ProductProfile } from "./types.ts";
 
 interface LlmProfilePayload {
   productName?: string;
   oneLiner?: string;
   category?: string;
+  isTechnical?: boolean;
   competitors?: string[];
   painKeywords?: string[];
   queries?: {
@@ -13,6 +14,10 @@ interface LlmProfilePayload {
     x?: string[];
     linkedin?: string[];
     hn?: string[];
+    bluesky?: string[];
+    github?: string[];
+    indiehackers?: string[];
+    stackoverflow?: string[];
   };
 }
 
@@ -25,6 +30,8 @@ const KNOWN_PROFILES: Record<
     oneLiner:
       "Fast issue tracking and project planning built for modern software teams.",
     category: "Issue Tracking",
+    isTechnical: true,
+    scanMode: "url",
     competitors: ["Jira", "Asana", "Shortcut"],
     painKeywords: ["slow jira", "issue tracker", "sprint planning"],
     queries: {
@@ -40,6 +47,10 @@ const KNOWN_PROFILES: Record<
         '("looking for" OR "recommendations for") ("Jira alternative" OR "engineering project management")',
       ],
       hn: ["Jira alternative", "issue tracker"],
+      bluesky: ['"Jira alternative" OR "issue tracker"'],
+      github: ['"Jira alternative" OR "project management" "looking for"'],
+      indiehackers: ['"Jira alternative" OR "project management"'],
+      stackoverflow: ["jira issue tracker alternative api"],
     },
   },
   "cal.com": {
@@ -47,6 +58,8 @@ const KNOWN_PROFILES: Record<
     oneLiner:
       "Open-source scheduling infrastructure with team round-robin and custom workflows.",
     category: "Scheduling Infrastructure",
+    isTechnical: true,
+    scanMode: "url",
     competitors: ["Calendly", "SavvyCal", "Chili Piper"],
     painKeywords: ["calendly", "scheduling", "booking", "calendar"],
     queries: {
@@ -62,6 +75,10 @@ const KNOWN_PROFILES: Record<
         '("looking for" OR "recommendations for") ("Calendly alternative" OR "team scheduling tool")',
       ],
       hn: ["Calendly alternative", "scheduling tool"],
+      bluesky: ['"Calendly alternative" OR "scheduling tool"'],
+      github: ['"Calendly alternative" OR "scheduling" "open source"'],
+      indiehackers: ['"Calendly alternative" OR "scheduling tool"'],
+      stackoverflow: ["calendly booking webhook api scheduling"],
     },
   },
   "posthog.com": {
@@ -69,6 +86,8 @@ const KNOWN_PROFILES: Record<
     oneLiner:
       "All-in-one product analytics, session replay, feature flags, and A/B testing.",
     category: "Product Analytics",
+    isTechnical: true,
+    scanMode: "url",
     competitors: ["Mixpanel", "Amplitude", "Hotjar"],
     painKeywords: ["product analytics", "session replay", "feature flags"],
     queries: {
@@ -84,6 +103,10 @@ const KNOWN_PROFILES: Record<
         '("looking for" OR "recommendations for") ("product analytics" OR "session replay")',
       ],
       hn: ["Mixpanel alternative", "product analytics"],
+      bluesky: ['"Mixpanel alternative" OR "product analytics"'],
+      github: ['"product analytics" OR "feature flags" "alternative"'],
+      indiehackers: ['"product analytics" OR "Mixpanel alternative"'],
+      stackoverflow: ["product analytics session replay sdk"],
     },
   },
   "resend.com": {
@@ -91,8 +114,14 @@ const KNOWN_PROFILES: Record<
     oneLiner:
       "Developer-first email API for reliable transactional and product emails.",
     category: "Transactional Email",
+    isTechnical: true,
+    scanMode: "url",
     competitors: ["SendGrid", "Postmark", "Mailgun"],
-    painKeywords: ["sendgrid alternative", "transactional email", "email deliverability"],
+    painKeywords: [
+      "sendgrid alternative",
+      "transactional email",
+      "email deliverability",
+    ],
     queries: {
       reddit: [
         '("SendGrid alternative" OR "Postmark alternative") ("recommend" OR "looking for")',
@@ -106,9 +135,39 @@ const KNOWN_PROFILES: Record<
         '("looking for" OR "recommendations for") ("SendGrid alternative" OR "transactional email")',
       ],
       hn: ["SendGrid alternative", "transactional email"],
+      bluesky: ['"SendGrid alternative" OR "transactional email"'],
+      github: ['"SendGrid alternative" OR "transactional email"'],
+      indiehackers: ['"SendGrid alternative" OR "transactional email"'],
+      stackoverflow: ["transactional email api sendgrid alternative"],
     },
   },
 };
+
+const TECHNICAL_SIGNALS = [
+  /\bapi\b/i,
+  /\bsdk\b/i,
+  /\bcli\b/i,
+  /\bopen[- ]?source\b/i,
+  /\bdeveloper(s)?\b/i,
+  /\bengineering\b/i,
+  /\bpostgres\b/i,
+  /\bwebhook(s)?\b/i,
+  /\bdeployment\b/i,
+  /\binfrastructure\b/i,
+  /\bobservability\b/i,
+  /\bdevops\b/i,
+  /\bkubernetes\b/i,
+  /\btypescript\b/i,
+  /\bself[- ]?host(ed|ing)?\b/i,
+];
+
+function inferTechnicalProduct(text: string): boolean {
+  let matches = 0;
+  for (const pattern of TECHNICAL_SIGNALS) {
+    if (pattern.test(text)) matches += 1;
+  }
+  return matches >= 2;
+}
 
 function sanitizeSiteOperators(query: string): string {
   return query.replace(/\bsite:\S+/gi, "").replace(/\s+/g, " ").trim();
@@ -184,6 +243,8 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
     scraped.headings[0]?.slice(0, 120) ||
     `${productName} (${scraped.host}) software solution.`;
 
+  const combinedText = `${scraped.title} ${scraped.description} ${scraped.headings.join(" ")} ${scraped.bodyExcerpt}`;
+  const isTechnical = inferTechnicalProduct(combinedText);
   const topicPhrase = extractTopicPhrase(scraped, productName);
 
   return {
@@ -192,6 +253,8 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
     productName,
     oneLiner,
     category: topicPhrase,
+    isTechnical,
+    scanMode: "url",
     competitors: [`${productName} alternatives`],
     painKeywords: [topicPhrase, `${productName} alternative`],
     queries: {
@@ -203,10 +266,71 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
         `("${productName} alternative" OR "${topicPhrase}") ("looking for" OR "anyone recommend")`,
         `"${topicPhrase}" ("alternative to" OR "recommend")`,
       ],
-      linkedin: [
-        `("looking for" OR "recommendations for") "${topicPhrase}"`,
-      ],
+      linkedin: [`("looking for" OR "recommendations for") "${topicPhrase}"`],
       hn: [`${topicPhrase} alternative`, topicPhrase],
+      bluesky: [`"${productName} alternative" OR "${topicPhrase}"`],
+      github: [`"${topicPhrase}" ("alternative" OR "looking for")`],
+      indiehackers: [`"${topicPhrase}" ("alternative" OR "recommend")`],
+      stackoverflow: isTechnical ? [`${topicPhrase} alternative api`] : [],
+    },
+  };
+}
+
+export function buildCompetitorProfile(
+  rawQuery: string,
+  productName?: string
+): ProductProfile {
+  const cleanCompetitor = rawQuery.trim().replace(/\s+/g, " ").slice(0, 60);
+  const slug = cleanCompetitor
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  const isTechnical =
+    inferTechnicalProduct(cleanCompetitor) ||
+    /\b(jira|linear|vercel|supabase|postgres|github|gitlab|sentry|datadog|postman|auth0|clerk|stripe|twilio|sendgrid|mixpanel|posthog)\b/i.test(
+      cleanCompetitor
+    );
+
+  const label = productName?.trim() || `${cleanCompetitor} alternative`;
+
+  return {
+    url: `https://competitor/${encodeURIComponent(slug || "search")}`,
+    host: slug || "competitor",
+    productName: label,
+    oneLiner: `Buyers looking for alternatives to ${cleanCompetitor} or migrating off it.`,
+    category: `${cleanCompetitor} Alternatives`,
+    isTechnical,
+    scanMode: "competitor",
+    competitors: [cleanCompetitor],
+    painKeywords: [
+      `${cleanCompetitor} alternative`,
+      `switching from ${cleanCompetitor}`,
+      `${cleanCompetitor} too expensive`,
+    ],
+    queries: {
+      reddit: [
+        `("alternative to ${cleanCompetitor}" OR "${cleanCompetitor} alternative") ("recommend" OR "looking for")`,
+        `("switching from ${cleanCompetitor}" OR "migrating off ${cleanCompetitor}" OR "${cleanCompetitor} too expensive")`,
+      ],
+      x: [
+        `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("looking for" OR "recommend")`,
+        `"${cleanCompetitor} too expensive" OR "${cleanCompetitor} alternative"`,
+      ],
+      linkedin: [
+        `("alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}") ("recommend" OR "looking for")`,
+      ],
+      hn: [`${cleanCompetitor} alternative`, `migrating off ${cleanCompetitor}`],
+      bluesky: [
+        `"alternative to ${cleanCompetitor}" OR "switching from ${cleanCompetitor}"`,
+      ],
+      github: [
+        `"${cleanCompetitor} alternative" OR "migrating from ${cleanCompetitor}"`,
+      ],
+      indiehackers: [
+        `"${cleanCompetitor} alternative" OR "switching from ${cleanCompetitor}"`,
+      ],
+      stackoverflow: isTechnical ? [`${cleanCompetitor} alternative`] : [],
     },
   };
 }
@@ -234,19 +358,37 @@ export async function extractProductProfile(
   profile: ProductProfile;
   llm: "gemini" | "openai" | "heuristic";
 }> {
+  const known = KNOWN_PROFILES[scraped.host];
+  if (known) {
+    return {
+      profile: {
+        url: scraped.url,
+        host: scraped.host,
+        ...known,
+      },
+      llm: "heuristic",
+    };
+  }
+
   const fallback = buildFallbackProfile(scraped);
 
   const systemPrompt = [
-    "You extract concise B2B/SaaS product profiles and high-intent buyer search queries.",
-    "Return valid JSON only with keys: productName, oneLiner, category, competitors, painKeywords, queries.",
+    "You extract concise B2B/SaaS product profiles and high-intent buyer search queries across 8 communities.",
+    "Return valid JSON only with keys: productName, oneLiner, category, isTechnical, competitors, painKeywords, queries.",
     "Rules:",
-    "- oneLiner must be <= 120 chars, factual, no emojis.",
+    "- oneLiner must be <= 120 chars, factual, zero emojis.",
+    "- isTechnical: boolean (true for developer tools, APIs, infra, open-source, engineering SaaS; false otherwise).",
     "- competitors: 2 to 3 direct named competitors.",
     "- painKeywords: 2 to 3 short problem phrases.",
-    "- queries.reddit: exactly 2 search strings WITHOUT site: operator, using buyer phrasing like '(\"Competitor alternative\" OR \"switching from Competitor\") (\"recommend\" OR \"looking for\")'.",
-    "- queries.x: exactly 2 search strings WITHOUT site: operator, focusing on 'looking for', 'anyone recommend', or 'alternative to'.",
-    "- queries.linkedin: exactly 1 search string WITHOUT site: operator, focusing on 'looking for' or 'recommendations for'.",
-    "- queries.hn: exactly 2 concise 2-3 word phrases ideal for Hacker News Algolia search (e.g. 'Jira alternative', 'issue tracker').",
+    "- ALL queries must omit any site: operator.",
+    "- queries.reddit: exactly 2 buyer-intent queries.",
+    "- queries.x: 1 to 2 buyer-intent queries.",
+    "- queries.linkedin: exactly 1 buyer-intent query.",
+    "- queries.hn: exactly 2 concise 2-3 word phrases ideal for HN search.",
+    "- queries.bluesky: 1 concise buyer phrase.",
+    "- queries.github: 1 concise tool-evaluation phrase.",
+    "- queries.indiehackers: 1 concise founder/tool query.",
+    "- queries.stackoverflow: 1 concise technical phrase if isTechnical is true, else [].",
   ].join("\n");
 
   const userPrompt = JSON.stringify({
@@ -270,6 +412,17 @@ export async function extractProductProfile(
   }
 
   const raw = llmResult.data;
+  const isTechnical =
+    typeof raw.isTechnical === "boolean"
+      ? raw.isTechnical || fallback.isTechnical
+      : fallback.isTechnical;
+
+  const fallbackSoQueries =
+    fallback.queries.stackoverflow.length > 0
+      ? fallback.queries.stackoverflow
+      : isTechnical
+        ? [`${fallback.category} alternative`]
+        : [];
 
   const profile: ProductProfile = {
     url: scraped.url,
@@ -286,6 +439,8 @@ export async function extractProductProfile(
       typeof raw.category === "string" && raw.category.trim()
         ? raw.category.trim().slice(0, 60)
         : fallback.category,
+    isTechnical,
+    scanMode: "url",
     competitors: sanitizeStringArray(raw.competitors, fallback.competitors, 3),
     painKeywords: sanitizeStringArray(raw.painKeywords, fallback.painKeywords, 3),
     queries: {
@@ -303,6 +458,32 @@ export async function extractProductProfile(
         true
       ),
       hn: sanitizeStringArray(raw.queries?.hn, fallback.queries.hn, 2, true),
+      bluesky: sanitizeStringArray(
+        raw.queries?.bluesky,
+        fallback.queries.bluesky,
+        1,
+        true
+      ),
+      github: sanitizeStringArray(
+        raw.queries?.github,
+        fallback.queries.github,
+        1,
+        true
+      ),
+      indiehackers: sanitizeStringArray(
+        raw.queries?.indiehackers,
+        fallback.queries.indiehackers,
+        1,
+        true
+      ),
+      stackoverflow: isTechnical
+        ? sanitizeStringArray(
+            raw.queries?.stackoverflow,
+            fallbackSoQueries,
+            1,
+            true
+          )
+        : [],
     },
   };
 

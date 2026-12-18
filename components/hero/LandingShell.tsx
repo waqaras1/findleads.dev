@@ -50,6 +50,9 @@ const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
   community: "r/SaaS",
   postedAt: "22m ago",
   score: 9.6,
+  fitScore: 9.6,
+  urgencyScore: 9.4,
+  ranksOnGoogle: true,
   intentType: "Competitor Switch",
   locked: false,
   author: null,
@@ -60,6 +63,8 @@ const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
   url: "",
   matchReason:
     "Direct competitor switch query matching Cal.com round-robin routing.",
+  supportingQuote:
+    "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat",
 };
 
 const SAMPLE_REPLY_TEXTS: Record<string, string[]> = {
@@ -98,6 +103,7 @@ function buildSampleDraft(
     safetyChecks: audit.checks,
     safetyPassed: audit.passed,
     provider: "template",
+    threadContextUsed: false,
     freeRepliesRemaining: null,
     isPro: false,
   };

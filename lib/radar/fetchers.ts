@@ -1,19 +1,30 @@
 import { decodeHtmlEntities } from "./scrape.ts";
-import type {
-  Platform,
-  ProductProfile,
-  RawCandidatePost,
+import {
+  ALL_PLATFORMS,
+  type Platform,
+  type ProductProfile,
+  type RawCandidatePost,
 } from "./types.ts";
 
-const FETCH_TIMEOUT_MS = 6_500;
-const MAX_CANDIDATES = 18;
+const FETCH_TIMEOUT_MS = 3_400;
+const SO_TIMEOUT_MS = 3_000;
+const MAX_CANDIDATES = 24;
 const SIX_MONTHS_SECONDS = 180 * 24 * 60 * 60;
+
+type SerperPlatform =
+  | "reddit"
+  | "x"
+  | "linkedin"
+  | "bluesky"
+  | "github"
+  | "indiehackers";
 
 interface SerperOrganicResult {
   title?: string;
   link?: string;
   snippet?: string;
   date?: string;
+  position?: number;
 }
 
 interface SerperResponse {
@@ -34,6 +45,23 @@ interface HnHit {
 
 interface HnAlgoliaResponse {
   hits?: HnHit[];
+}
+
+interface StackOverflowQuestion {
+  question_id?: number;
+  title?: string;
+  body?: string;
+  link?: string;
+  tags?: string[];
+  creation_date?: number;
+  owner?: {
+    display_name?: string;
+  };
+}
+
+interface StackOverflowResponse {
+  items?: StackOverflowQuestion[];
+  backoff?: number;
 }
 
 const LOGIN_WALL_PATTERNS = [
@@ -201,7 +229,7 @@ export function unwrapSearchResultUrl(rawUrl: string): string | null {
 
 export function matchesExpectedPlatform(
   url: string,
-  platform: Exclude<Platform, "hn">
+  platform: SerperPlatform
 ): boolean {
   let parsed: URL;
   try {
@@ -217,27 +245,38 @@ export function matchesExpectedPlatform(
   const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
   const path = parsed.pathname.toLowerCase();
 
-  if (platform === "reddit") {
-    const isRedditHost =
-      host === "reddit.com" || host.endsWith(".reddit.com");
-    return isRedditHost && path.includes("/comments/");
+  switch (platform) {
+    case "reddit":
+      return (
+        (host === "reddit.com" || host.endsWith(".reddit.com")) &&
+        path.includes("/comments/")
+      );
+    case "x":
+      return (
+        (host === "x.com" ||
+          host.endsWith(".x.com") ||
+          host === "twitter.com" ||
+          host.endsWith(".twitter.com")) &&
+        path.includes("/status/")
+      );
+    case "linkedin":
+      return (
+        (host === "linkedin.com" || host.endsWith(".linkedin.com")) &&
+        (path.includes("/posts/") || path.includes("/feed/update/"))
+      );
+    case "bluesky":
+      return (
+        host === "bsky.app" &&
+        /^\/profile\/[^/]+\/post\/[^/]+/.test(parsed.pathname)
+      );
+    case "github":
+      return (
+        host === "github.com" &&
+        (path.includes("/discussions/") || path.includes("/issues/"))
+      );
+    case "indiehackers":
+      return host === "indiehackers.com" && path.includes("/post/");
   }
-
-  if (platform === "x") {
-    const isXHost =
-      host === "x.com" ||
-      host.endsWith(".x.com") ||
-      host === "twitter.com" ||
-      host.endsWith(".twitter.com");
-    return isXHost && path.includes("/status/");
-  }
-
-  const isLinkedInHost =
-    host === "linkedin.com" || host.endsWith(".linkedin.com");
-  return (
-    isLinkedInHost &&
-    (path.includes("/posts/") || path.includes("/feed/update/"))
-  );
 }
 
 function getDedupeKey(canonicalUrl: string): string {
@@ -253,6 +292,7 @@ function getDedupeKey(canonicalUrl: string): string {
 }
 
 function belongsToScannedHost(url: string, scannedHost: string): boolean {
+  if (!scannedHost.includes(".")) return false;
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
@@ -275,12 +315,33 @@ function parseRedditCommunity(url: string): string {
 }
 
 function parseXMeta(url: string): { community: string; author: string | null } {
-  const match = url.match(/(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/status\//i);
+  const match = url.match(
+    /(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/status\//i
+  );
   const handle = match?.[1];
   if (handle && handle.toLowerCase() !== "i") {
     return { community: `@${handle}`, author: `@${handle}` };
   }
   return { community: "X.com", author: null };
+}
+
+function parseBlueskyMeta(url: string): {
+  community: string;
+  author: string | null;
+} {
+  const match = url.match(/bsky\.app\/profile\/([^/]+)\/post\//i);
+  const handle = match?.[1];
+  if (handle) {
+    return { community: `@${handle}`, author: `@${handle}` };
+  }
+  return { community: "Bluesky", author: null };
+}
+
+function parseGitHubCommunity(url: string): string {
+  const match = url.match(
+    /github\.com\/([^/]+\/[^/]+)\/(?:discussions|issues)\//i
+  );
+  return match?.[1] ?? "GitHub";
 }
 
 async function querySerper(
@@ -305,24 +366,28 @@ async function querySerper(
 
 function serperResultsToCandidates(
   results: SerperOrganicResult[],
-  platform: Exclude<Platform, "hn">
+  platform: SerperPlatform
 ): RawCandidatePost[] {
   const out: RawCandidatePost[] = [];
 
-  for (const item of results) {
+  results.forEach((item, index) => {
     const rawLink = item.link?.trim();
-    if (!rawLink) continue;
+    if (!rawLink) return;
 
     const link = unwrapSearchResultUrl(rawLink);
     if (!link || !matchesExpectedPlatform(link, platform)) {
-      continue;
+      return;
     }
 
     const title = (item.title ?? "").replace(/\s+/g, " ").trim();
     const snippet = (item.snippet ?? "").replace(/\s+/g, " ").trim();
-    if (!title && !snippet) continue;
+    if (!title && !snippet) return;
 
     const { postedAt, postedTimestamp } = normalizeSerperDate(item.date);
+    const position =
+      typeof item.position === "number" && Number.isFinite(item.position)
+        ? item.position
+        : index + 1;
 
     let community = "LinkedIn Post";
     let author: string | null = null;
@@ -333,6 +398,14 @@ function serperResultsToCandidates(
       const parsed = parseXMeta(link);
       community = parsed.community;
       author = parsed.author;
+    } else if (platform === "bluesky") {
+      const parsed = parseBlueskyMeta(link);
+      community = parsed.community;
+      author = parsed.author;
+    } else if (platform === "github") {
+      community = parseGitHubCommunity(link);
+    } else if (platform === "indiehackers") {
+      community = "Indie Hackers";
     }
 
     out.push({
@@ -345,33 +418,37 @@ function serperResultsToCandidates(
       url: link,
       postedAt,
       postedTimestamp,
+      serperPosition: position,
+      ranksOnGoogle: position <= 3,
     });
-  }
+  });
 
   return out;
 }
 
+const SERPER_PREFIX_BY_PLATFORM: Record<SerperPlatform, string> = {
+  reddit: "site:reddit.com/r/",
+  x: '(site:x.com OR site:twitter.com) "/status/"',
+  linkedin: "site:linkedin.com/posts",
+  bluesky: "site:bsky.app/profile/ inurl:post",
+  github: "site:github.com (inurl:discussions OR inurl:issues)",
+  indiehackers: "site:indiehackers.com/post/",
+};
+
 async function fetchSerperPlatform(
   apiKey: string,
-  platform: Exclude<Platform, "hn">,
+  platform: SerperPlatform,
   queries: string[]
 ): Promise<RawCandidatePost[]> {
-  const prefix =
-    platform === "reddit"
-      ? "site:reddit.com/r/"
-      : platform === "x"
-        ? '(site:x.com OR site:twitter.com) "/status/"'
-        : "site:linkedin.com/posts";
-
+  const prefix = SERPER_PREFIX_BY_PLATFORM[platform];
   const trimmedQueries = queries.map((q) => q.trim()).filter(Boolean);
   if (trimmedQueries.length === 0) return [];
 
   const tasks = trimmedQueries.map(async (rawQuery, idx) => {
     const fullQuery = `${prefix} (${rawQuery})`;
-    let organic = await querySerper(apiKey, fullQuery, "qdr:m");
-    if (organic.length < 2 && (idx === trimmedQueries.length - 1 || platform === "linkedin")) {
-      organic = await querySerper(apiKey, fullQuery, "qdr:y");
-    }
+    const tbs: "qdr:m" | "qdr:y" =
+      trimmedQueries.length > 1 && idx === 0 ? "qdr:m" : "qdr:y";
+    const organic = await querySerper(apiKey, fullQuery, tbs);
     return serperResultsToCandidates(organic, platform);
   });
 
@@ -444,6 +521,8 @@ function hnHitsToCandidates(hits: HnHit[]): RawCandidatePost[] {
       url: `https://news.ycombinator.com/item?id=${encodeURIComponent(objectID)}`,
       postedAt: formatRelativeTime(createdAt),
       postedTimestamp: createdAt,
+      serperPosition: null,
+      ranksOnGoogle: false,
     });
   }
 
@@ -487,17 +566,110 @@ async function fetchHackerNews(queries: string[]): Promise<{
   return { candidates, ok: anySuccess };
 }
 
+async function fetchStackOverflow(
+  profile: ProductProfile
+): Promise<{ candidates: RawCandidatePost[]; ok: boolean }> {
+  if (!profile.isTechnical) {
+    return { candidates: [], ok: false };
+  }
+
+  const query = profile.queries.stackoverflow[0]?.trim();
+  if (!query) {
+    return { candidates: [], ok: false };
+  }
+
+  const params = new URLSearchParams({
+    order: "desc",
+    sort: "creation",
+    q: query,
+    site: "stackoverflow",
+    filter: "withbody",
+    pagesize: "6",
+  });
+
+  const seKey = process.env.STACKEXCHANGE_API_KEY?.trim();
+  if (seKey) {
+    params.set("key", seKey);
+  }
+
+  try {
+    const response = await fetch(
+      `https://api.stackexchange.com/2.3/search/advanced?${params.toString()}`,
+      {
+        method: "GET",
+        signal: AbortSignal.timeout(SO_TIMEOUT_MS),
+        headers: {
+          Accept: "application/json",
+        },
+      }
+    );
+
+    if (!response.ok) {
+      return { candidates: [], ok: false };
+    }
+
+    const data = (await response.json()) as StackOverflowResponse;
+    if (typeof data.backoff === "number" && data.backoff > 0) {
+      return {
+        candidates: mapStackOverflowItems(data.items ?? []),
+        ok: true,
+      };
+    }
+
+    return {
+      candidates: mapStackOverflowItems(data.items ?? []),
+      ok: true,
+    };
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}
+
+function mapStackOverflowItems(
+  items: StackOverflowQuestion[]
+): RawCandidatePost[] {
+  const out: RawCandidatePost[] = [];
+
+  for (const item of items) {
+    if (!item.question_id || !item.link || !item.title) continue;
+
+    const cleanTitle = decodeHtmlEntities(item.title).trim();
+    const cleanBody = stripHtmlText(item.body ?? "");
+    if (!cleanTitle && !cleanBody) continue;
+
+    const primaryTag = item.tags?.[0]?.trim();
+    const community = primaryTag
+      ? `stackoverflow / ${primaryTag}`
+      : "stackoverflow";
+    const createdAt =
+      typeof item.creation_date === "number" ? item.creation_date : null;
+
+    out.push({
+      id: `stackoverflow-${item.question_id}`,
+      platform: "stackoverflow",
+      community,
+      author: item.owner?.display_name?.trim() || null,
+      title: cleanTitle.slice(0, 180),
+      snippet: (cleanBody || cleanTitle).slice(0, 420),
+      url: item.link,
+      postedAt: formatRelativeTime(createdAt),
+      postedTimestamp: createdAt,
+      serperPosition: null,
+      ranksOnGoogle: false,
+    });
+  }
+
+  return out;
+}
+
 function deduplicateAndBalance(
   rawList: RawCandidatePost[],
   scannedHost: string
 ): RawCandidatePost[] {
   const seenUrls = new Set<string>();
-  const buckets: Record<Platform, RawCandidatePost[]> = {
-    reddit: [],
-    hn: [],
-    x: [],
-    linkedin: [],
-  };
+  const buckets = Object.fromEntries(
+    ALL_PLATFORMS.map((platform) => [platform, [] as RawCandidatePost[]])
+  ) as Record<Platform, RawCandidatePost[]>;
 
   for (const item of rawList) {
     const canonical = canonicalizeUrl(item.url);
@@ -516,17 +688,13 @@ function deduplicateAndBalance(
   }
 
   const balanced: RawCandidatePost[] = [];
-  const order: Platform[] = ["reddit", "hn", "x", "linkedin"];
-  const pointers: Record<Platform, number> = {
-    reddit: 0,
-    hn: 0,
-    x: 0,
-    linkedin: 0,
-  };
+  const pointers = Object.fromEntries(
+    ALL_PLATFORMS.map((platform) => [platform, 0])
+  ) as Record<Platform, number>;
 
   while (balanced.length < MAX_CANDIDATES) {
     let addedInRound = false;
-    for (const platform of order) {
+    for (const platform of ALL_PLATFORMS) {
       const idx = pointers[platform];
       const bucket = buckets[platform];
       if (idx < bucket.length) {
@@ -547,12 +715,22 @@ export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
   sourcesUsed: {
     serper: boolean;
     hnAlgolia: boolean;
+    stackExchange: boolean;
   };
 }> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
   const useSerper = Boolean(serperKey);
 
-  const [redditRes, xRes, linkedinRes, hnRes] = await Promise.allSettled([
+  const [
+    redditRes,
+    xRes,
+    linkedinRes,
+    blueskyRes,
+    githubRes,
+    ihRes,
+    hnRes,
+    soRes,
+  ] = await Promise.allSettled([
     useSerper && serperKey
       ? fetchSerperPlatform(serperKey, "reddit", profile.queries.reddit)
       : Promise.resolve([] as RawCandidatePost[]),
@@ -562,13 +740,34 @@ export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
     useSerper && serperKey
       ? fetchSerperPlatform(serperKey, "linkedin", profile.queries.linkedin)
       : Promise.resolve([] as RawCandidatePost[]),
+    useSerper && serperKey
+      ? fetchSerperPlatform(serperKey, "bluesky", profile.queries.bluesky)
+      : Promise.resolve([] as RawCandidatePost[]),
+    useSerper && serperKey
+      ? fetchSerperPlatform(serperKey, "github", profile.queries.github)
+      : Promise.resolve([] as RawCandidatePost[]),
+    useSerper && serperKey
+      ? fetchSerperPlatform(
+          serperKey,
+          "indiehackers",
+          profile.queries.indiehackers
+        )
+      : Promise.resolve([] as RawCandidatePost[]),
     fetchHackerNews(profile.queries.hn),
+    fetchStackOverflow(profile),
   ]);
 
   const combined: RawCandidatePost[] = [];
-  if (redditRes.status === "fulfilled") combined.push(...redditRes.value);
-  if (xRes.status === "fulfilled") combined.push(...xRes.value);
-  if (linkedinRes.status === "fulfilled") combined.push(...linkedinRes.value);
+  for (const res of [
+    redditRes,
+    xRes,
+    linkedinRes,
+    blueskyRes,
+    githubRes,
+    ihRes,
+  ]) {
+    if (res.status === "fulfilled") combined.push(...res.value);
+  }
 
   let hnOk = false;
   if (hnRes.status === "fulfilled") {
@@ -576,11 +775,18 @@ export async function fetchAllPlatforms(profile: ProductProfile): Promise<{
     combined.push(...hnRes.value.candidates);
   }
 
+  let soOk = false;
+  if (soRes.status === "fulfilled") {
+    soOk = soRes.value.ok;
+    combined.push(...soRes.value.candidates);
+  }
+
   return {
     candidates: deduplicateAndBalance(combined, profile.host),
     sourcesUsed: {
       serper: useSerper,
       hnAlgolia: hnOk,
+      stackExchange: soOk,
     },
   };
 }

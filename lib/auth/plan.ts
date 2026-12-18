@@ -1,4 +1,4 @@
-import type { Platform } from "@/lib/radar/types";
+import { isPlatform, type Platform } from "@/lib/radar/types";
 import {
   createServerSupabaseClient,
   createServiceRoleClient,
@@ -34,13 +34,7 @@ function sanitizeAlertFrequency(value: unknown): AlertFrequency {
 
 function sanitizeAlertPlatforms(value: unknown): Platform[] {
   if (!Array.isArray(value)) return [...DEFAULT_ALERT_PLATFORMS];
-  const valid = value.filter(
-    (item): item is Platform =>
-      item === "reddit" ||
-      item === "x" ||
-      item === "linkedin" ||
-      item === "hn"
-  );
+  const valid = value.filter((item): item is Platform => isPlatform(item));
   return valid.length > 0 ? Array.from(new Set(valid)) : [...DEFAULT_ALERT_PLATFORMS];
 }
 

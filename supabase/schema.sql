@@ -78,7 +78,7 @@ create table if not exists public.saved_leads (
   user_id uuid not null references auth.users(id) on delete cascade,
   scan_id text,
   lead_id text not null,
-  platform text not null check (platform in ('reddit', 'x', 'linkedin', 'hn')),
+  platform text not null check (platform in ('reddit', 'x', 'linkedin', 'hn', 'bluesky', 'github', 'indiehackers', 'stackoverflow')),
   community text not null,
   title text not null,
   snippet text,

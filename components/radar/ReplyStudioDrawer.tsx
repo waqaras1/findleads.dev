@@ -1,20 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
 import {
   AlertCircleIcon,
   BookmarkIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
-  HackerNewsIcon,
-  LinkedInIcon,
   LockIcon,
-  RedditIcon,
+  PlatformIcon,
   RefreshIcon,
   XCloseIcon,
-  XIcon,
 } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
 import {
@@ -22,7 +18,6 @@ import {
   TONE_OPTIONS,
 } from "@/lib/radar/reply-safety";
 import type {
-  Platform,
   ReplyDraftResponse,
   ReplyProfileSummary,
   ReplySafetyCheck,
@@ -36,19 +31,6 @@ const PLAIN_CHECK_LABELS: Record<ReplySafetyCheck["id"], string> = {
   length_fit: "Right length",
   value_first: "Helpful opener",
 };
-
-function renderPlatformIcon(platform: Platform): ReactNode {
-  switch (platform) {
-    case "reddit":
-      return <RedditIcon className="h-3.5 w-3.5" />;
-    case "hn":
-      return <HackerNewsIcon className="h-3.5 w-3.5" />;
-    case "x":
-      return <XIcon tone="light" className="h-3.5 w-3.5" />;
-    case "linkedin":
-      return <LinkedInIcon className="h-3.5 w-3.5" />;
-  }
-}
 
 interface ReplyStudioDrawerProps {
   open: boolean;
@@ -208,8 +190,9 @@ export function ReplyStudioDrawer({
     onRegenerate();
   };
 
-  const charCountExceedsX =
-    lead.platform === "x" && liveSafety.charCount > 280;
+  const charCountExceedsLimit =
+    (lead.platform === "x" && liveSafety.charCount > 280) ||
+    (lead.platform === "bluesky" && liveSafety.charCount > 300);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -272,7 +255,7 @@ export function ReplyStudioDrawer({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
-                  {renderPlatformIcon(lead.platform)}
+                  <PlatformIcon platform={lead.platform} />
                 </span>
                 <span className="font-mono text-[11.5px] text-zinc-400">
                   {lead.community} · {lead.postedAt}
@@ -295,6 +278,18 @@ export function ReplyStudioDrawer({
                 <span className="text-[11.5px] font-medium text-zinc-400">
                   {lead.intentType}
                 </span>
+                {typeof lead.fitScore === "number" &&
+                  typeof lead.urgencyScore === "number" && (
+                    <>
+                      <span className="text-zinc-700" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                        Fit {lead.fitScore.toFixed(1)} · Urgency{" "}
+                        {lead.urgencyScore.toFixed(1)}
+                      </span>
+                    </>
+                  )}
               </div>
 
               {mode === "live" && lead.url && (
@@ -475,16 +470,25 @@ export function ReplyStudioDrawer({
                     ))}
                   </div>
 
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      charCountExceedsX ? "text-amber-300" : "text-zinc-500"
-                    }`}
-                  >
-                    {liveSafety.wordCount}w ·{" "}
-                    {lead.platform === "x"
-                      ? `${liveSafety.charCount}/280c`
-                      : `${liveSafety.charCount}c`}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {draft?.threadContextUsed && (
+                      <span className="text-[11px] text-zinc-400">
+                        Full thread context loaded
+                      </span>
+                    )}
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        charCountExceedsLimit ? "text-amber-300" : "text-zinc-500"
+                      }`}
+                    >
+                      {liveSafety.wordCount}w ·{" "}
+                      {lead.platform === "x"
+                        ? `${liveSafety.charCount}/280c`
+                        : lead.platform === "bluesky"
+                          ? `${liveSafety.charCount}/300c`
+                          : `${liveSafety.charCount}c`}
+                    </span>
+                  </div>
                 </div>
 
                 {failedChecks.length > 0 && (

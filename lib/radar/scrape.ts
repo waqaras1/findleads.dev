@@ -1,9 +1,11 @@
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 
-const MAX_BYTES = 150_000;
+const MAX_BYTES = 450_000;
+const MAX_JINA_BYTES = 60_000;
 const MAX_REDIRECTS = 3;
-const FETCH_TIMEOUT_MS = 5_500;
+const FETCH_TIMEOUT_MS = 3_500;
+const JINA_TIMEOUT_MS = 3_000;
 const MAX_BODY_EXCERPT_CHARS = 2_400;
 
 export interface ScrapedPage {
@@ -14,6 +16,7 @@ export interface ScrapedPage {
   description: string;
   headings: string[];
   bodyExcerpt: string;
+  usedJinaFallback: boolean;
 }
 
 export type TargetUrlValidation =
@@ -318,9 +321,12 @@ function extractHtmlSummary(
   };
 }
 
-async function readBoundedText(response: Response): Promise<string> {
+async function readBoundedText(
+  response: Response,
+  maxBytes = MAX_BYTES
+): Promise<string> {
   if (!response.body) {
-    return (await response.text()).slice(0, MAX_BYTES);
+    return (await response.text()).slice(0, maxBytes);
   }
 
   const reader = response.body.getReader();
@@ -328,10 +334,10 @@ async function readBoundedText(response: Response): Promise<string> {
   let total = 0;
 
   try {
-    while (total < MAX_BYTES) {
+    while (total < maxBytes) {
       const { done, value } = await reader.read();
       if (done || !value) break;
-      const remaining = MAX_BYTES - total;
+      const remaining = maxBytes - total;
       if (value.byteLength > remaining) {
         chunks.push(value.subarray(0, remaining));
         total += remaining;
@@ -355,13 +361,65 @@ async function readBoundedText(response: Response): Promise<string> {
   return new TextDecoder("utf-8", { fatal: false }).decode(combined);
 }
 
-export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
-  const validated = validateTargetUrl(rawUrl);
-  if (!validated.ok) {
-    throw new Error(validated.message);
+function extractJinaSummary(rawText: string): {
+  title: string;
+  bodyExcerpt: string;
+} {
+  const titleMatch = rawText.match(/^Title:\s*(.+)$/im);
+  const title = titleMatch?.[1] ? collapseWhitespace(titleMatch[1]).slice(0, 180) : "";
+
+  const markdownIdx = rawText.search(/Markdown Content:/i);
+  const contentSection =
+    markdownIdx !== -1
+      ? rawText.slice(markdownIdx + "Markdown Content:".length)
+      : rawText;
+
+  const cleaned = collapseWhitespace(
+    contentSection
+      .replace(/^Title:.*$/gim, " ")
+      .replace(/^URL Source:.*$/gim, " ")
+      .replace(/^Published Time:.*$/gim, " ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[#*_`>|~]+/g, " ")
+  ).slice(0, MAX_BODY_EXCERPT_CHARS);
+
+  return { title, bodyExcerpt: cleaned };
+}
+
+async function fetchJinaReaderFallback(
+  targetUrl: string
+): Promise<{ title: string; bodyExcerpt: string } | null> {
+  const jinaKey = process.env.JINA_API_KEY?.trim();
+  const headers: Record<string, string> = {
+    Accept: "text/plain",
+  };
+  if (jinaKey) {
+    headers.Authorization = `Bearer ${jinaKey}`;
   }
 
-  const fallbackResult: ScrapedPage = {
+  try {
+    const response = await fetch(`https://r.jina.ai/${targetUrl}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(JINA_TIMEOUT_MS),
+      headers,
+    });
+    if (!response.ok) return null;
+
+    const rawText = await readBoundedText(response, MAX_JINA_BYTES);
+    if (!rawText.trim()) return null;
+
+    const summary = extractJinaSummary(rawText);
+    if (summary.bodyExcerpt.length < 120) return null;
+    return summary;
+  } catch {
+    return null;
+  }
+}
+
+async function scrapeDirectHtml(
+  validated: Extract<TargetUrlValidation, { ok: true }>
+): Promise<ScrapedPage> {
+  const emptyResult: ScrapedPage = {
     ok: false,
     url: validated.url,
     host: validated.host,
@@ -369,6 +427,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
     description: "",
     headings: [],
     bodyExcerpt: "",
+    usedJinaFallback: false,
   };
 
   let currentUrl = validated.url;
@@ -377,7 +436,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       if (await hasBlockedDnsResolution(currentParsed.hostname)) {
-        return fallbackResult;
+        return emptyResult;
       }
 
       const response = await fetch(currentUrl, {
@@ -394,12 +453,12 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
         if (!location || hop === MAX_REDIRECTS) {
-          return fallbackResult;
+          return emptyResult;
         }
         const nextResolved = new URL(location, currentUrl);
         const nextCheck = validateTargetUrl(nextResolved.toString());
         if (!nextCheck.ok) {
-          return fallbackResult;
+          return emptyResult;
         }
         currentUrl = nextCheck.url;
         currentParsed = nextCheck.parsed;
@@ -407,7 +466,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
       }
 
       if (!response.ok) {
-        return fallbackResult;
+        return emptyResult;
       }
 
       const contentType = response.headers.get("content-type") ?? "";
@@ -417,12 +476,12 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
         !contentType.includes("application/xhtml+xml") &&
         !contentType.includes("text/plain")
       ) {
-        return fallbackResult;
+        return emptyResult;
       }
 
-      const html = await readBoundedText(response);
+      const html = await readBoundedText(response, MAX_BYTES);
       if (!html.trim()) {
-        return fallbackResult;
+        return emptyResult;
       }
 
       const extracted = extractHtmlSummary(html, validated.host);
@@ -431,11 +490,45 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
         url: currentUrl,
         host: validated.host,
         ...extracted,
+        usedJinaFallback: false,
       };
     }
   } catch {
-    return fallbackResult;
+    return emptyResult;
   }
 
-  return fallbackResult;
+  return emptyResult;
+}
+
+export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
+  const validated = validateTargetUrl(rawUrl);
+  if (!validated.ok) {
+    throw new Error(validated.message);
+  }
+
+  const directResult = await scrapeDirectHtml(validated);
+  if (directResult.ok && directResult.bodyExcerpt.length >= 300) {
+    return directResult;
+  }
+
+  const jina = await fetchJinaReaderFallback(directResult.url);
+  if (!jina || jina.bodyExcerpt.length <= directResult.bodyExcerpt.length) {
+    return directResult;
+  }
+
+  const betterTitle =
+    directResult.title && directResult.title !== validated.host
+      ? directResult.title
+      : jina.title || directResult.title;
+
+  return {
+    ok: true,
+    url: directResult.url,
+    host: directResult.host,
+    title: betterTitle,
+    description: directResult.description || jina.bodyExcerpt.slice(0, 240),
+    headings: directResult.headings,
+    bodyExcerpt: jina.bodyExcerpt,
+    usedJinaFallback: true,
+  };
 }

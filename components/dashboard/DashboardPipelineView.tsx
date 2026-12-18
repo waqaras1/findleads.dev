@@ -264,6 +264,9 @@ export function DashboardPipelineView({
                           community: lead.community,
                           postedAt: "Saved",
                           score: lead.score,
+                          fitScore: lead.score,
+                          urgencyScore: lead.score,
+                          ranksOnGoogle: false,
                           intentType: lead.intentType,
                           locked: false,
                           author: null,
@@ -271,6 +274,7 @@ export function DashboardPipelineView({
                           snippet: lead.snippet ?? lead.title,
                           url: lead.url,
                           matchReason: "Saved to your workspace pipeline.",
+                          supportingQuote: null,
                         })
                       }
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"

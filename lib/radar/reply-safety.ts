@@ -1,8 +1,9 @@
-import type {
-  Platform,
-  ReplySafetyCheck,
-  ReplyTone,
-} from "@/lib/radar/types";
+import {
+  PLATFORM_DISPLAY_NAMES,
+  type Platform,
+  type ReplySafetyCheck,
+  type ReplyTone,
+} from "./types.ts";
 
 export interface ToneOptionMeta {
   id: ReplyTone;
@@ -154,17 +155,45 @@ function checkLengthFit(
     };
   }
 
-  const maxWords = platform === "linkedin" ? 140 : 165;
-  const passed = wordCount >= 20 && wordCount <= maxWords;
+  if (platform === "bluesky") {
+    const passed = charCount >= 35 && charCount <= 300;
+    return {
+      id: "length_fit",
+      label: "Length fit",
+      passed,
+      detail: passed
+        ? `${charCount}/300 chars fits Bluesky limit.`
+        : charCount < 35
+          ? `${charCount} chars is too brief for context (min 35).`
+          : `${charCount}/300 chars exceeds the Bluesky 300-char cap.`,
+    };
+  }
+
+  const wordBounds: Record<
+    Exclude<Platform, "x" | "bluesky">,
+    { min: number; max: number }
+  > = {
+    reddit: { min: 20, max: 165 },
+    hn: { min: 20, max: 165 },
+    linkedin: { min: 20, max: 140 },
+    github: { min: 20, max: 180 },
+    indiehackers: { min: 20, max: 165 },
+    stackoverflow: { min: 25, max: 190 },
+  };
+
+  const { min, max } = wordBounds[platform];
+  const passed = wordCount >= min && wordCount <= max;
+  const platformLabel = PLATFORM_DISPLAY_NAMES[platform];
+
   return {
     id: "length_fit",
     label: "Length fit",
     passed,
     detail: passed
-      ? `${wordCount} words fits ${platform === "hn" ? "HN" : platform === "reddit" ? "Reddit" : "LinkedIn"} norms.`
-      : wordCount < 20
-        ? `${wordCount} words is too short to add real context (min 20).`
-        : `${wordCount} words exceeds ${maxWords}-word limit.`,
+      ? `${wordCount} words fits ${platformLabel} norms.`
+      : wordCount < min
+        ? `${wordCount} words is too short to add real context (min ${min}).`
+        : `${wordCount} words exceeds ${max}-word limit.`,
   };
 }
 

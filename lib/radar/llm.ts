@@ -92,14 +92,14 @@ function parseJsonPayload<T>(raw: string): T | null {
   }
 }
 
-async function callGeminiJson<T>(
+async function attemptGeminiJson<T>(
   apiKey: string,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
   timeoutMs: number,
   trace?: LlmTraceContext
-): Promise<T | null> {
-  const model = resolveGeminiModel();
+): Promise<{ data: T | null; transientError: boolean }> {
   const requestUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const gen: GenerationRecord = {
     provider: "gemini",
@@ -113,6 +113,14 @@ async function callGeminiJson<T>(
   };
 
   try {
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: "application/json",
+      temperature: 0.2,
+    };
+    if (/gemini-3/i.test(model)) {
+      generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+    }
+
     const response = await fetch(requestUrl, {
       method: "POST",
       signal: AbortSignal.timeout(timeoutMs),
@@ -130,17 +138,17 @@ async function callGeminiJson<T>(
             parts: [{ text: userPrompt }],
           },
         ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-        },
+        generationConfig,
       }),
     });
 
     gen.httpStatus = response.status;
     if (!response.ok) {
       recordGeneration(trace, gen);
-      return null;
+      return {
+        data: null,
+        transientError: response.status >= 500 || response.status === 429,
+      };
     }
 
     const payload = (await response.json()) as {
@@ -160,13 +168,49 @@ async function callGeminiJson<T>(
     gen.inputTokens = payload.usageMetadata?.promptTokenCount;
     gen.outputTokens = payload.usageMetadata?.candidatesTokenCount;
     recordGeneration(trace, gen);
-    if (!text) return null;
-    return parseJsonPayload<T>(text);
+    if (!text) return { data: null, transientError: false };
+    return { data: parseJsonPayload<T>(text), transientError: false };
   } catch (error) {
     gen.error = error;
     recordGeneration(trace, gen);
     throw error;
   }
+}
+
+async function callGeminiJson<T>(
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string,
+  timeoutMs: number,
+  trace?: LlmTraceContext
+): Promise<T | null> {
+  const model = resolveGeminiModel();
+  const startedAt = Date.now();
+  const first = await attemptGeminiJson<T>(
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt,
+    timeoutMs,
+    trace
+  );
+  if (first.data !== null) return first.data;
+
+  const remainingMs = timeoutMs - (Date.now() - startedAt);
+  if (first.transientError && remainingMs >= 2_500) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const retry = await attemptGeminiJson<T>(
+      apiKey,
+      model,
+      systemPrompt,
+      userPrompt,
+      remainingMs - 150,
+      trace
+    );
+    return retry.data;
+  }
+
+  return null;
 }
 
 async function callOpenAiJson<T>(
@@ -242,7 +286,7 @@ async function callOpenAiJson<T>(
 export async function callStructuredJson<T>(
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs = 12_000,
+  timeoutMs = 10_000,
   trace?: LlmTraceContext
 ): Promise<{ data: T; provider: LlmProvider } | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -254,7 +298,7 @@ export async function callStructuredJson<T>(
         geminiKey,
         systemPrompt,
         userPrompt,
-        timeoutMs,
+        Math.min(timeoutMs, 6_500),
         trace
       );
       if (data !== null) {
@@ -271,7 +315,7 @@ export async function callStructuredJson<T>(
         openaiKey,
         systemPrompt,
         userPrompt,
-        timeoutMs,
+        Math.min(timeoutMs, 6_500),
         trace
       );
       if (data !== null) {

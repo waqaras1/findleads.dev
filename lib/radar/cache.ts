@@ -1,4 +1,4 @@
-import type { ProductProfile, ScoredLead } from "./types.ts";
+import type { ProductProfile, ScanSourcesUsed, ScoredLead } from "./types.ts";
 
 const MAX_CACHE_ENTRIES = 100;
 const CACHE_TTL_MS = 15 * 60 * 1_000;
@@ -9,11 +9,7 @@ export interface CachedScanRecord {
   scannedAt: string;
   durationMs: number;
   profile: Omit<ProductProfile, "queries">;
-  sourcesUsed: {
-    serper: boolean;
-    hnAlgolia: boolean;
-    llm: "gemini" | "openai" | "heuristic";
-  };
+  sourcesUsed: ScanSourcesUsed;
   scoredLeads: ScoredLead[];
   expiresAt: number;
 }

@@ -11,14 +11,18 @@ import {
   LinkedInIcon,
   LockIcon,
   MessageSquareIcon,
+  PlatformIcon,
   RedditIcon,
+  SearchTrendIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
-import type {
-  Platform,
-  PublicLead,
-  ScanResponse,
-  UnlockedPublicLead,
+import {
+  ALL_PLATFORMS,
+  PLATFORM_SHORT_NAMES,
+  type Platform,
+  type PublicLead,
+  type ScanResponse,
+  type UnlockedPublicLead,
 } from "@/lib/radar/types";
 
 interface PreviewLead {
@@ -46,6 +50,9 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
       community: "r/SaaS",
       postedAt: "22m ago",
       score: 9.6,
+      fitScore: 9.6,
+      urgencyScore: 9.4,
+      ranksOnGoogle: true,
       intentType: "Competitor Switch",
       locked: false,
       author: null,
@@ -56,6 +63,8 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
       url: "",
       matchReason:
         "Actively switching from Calendly due to per-seat round-robin pricing.",
+      supportingQuote:
+        "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat",
     },
     renderIcon: () => <RedditIcon className="h-3.5 w-3.5" />,
   },
@@ -72,6 +81,9 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
       community: "Ask HN",
       postedAt: "1h ago",
       score: 9.2,
+      fitScore: 9.3,
+      urgencyScore: 9.0,
+      ranksOnGoogle: false,
       intentType: "Tool Request",
       locked: false,
       author: null,
@@ -82,6 +94,8 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
       url: "",
       matchReason:
         "Evaluating production-ready open-source scheduling for sales demos.",
+      supportingQuote:
+        "What open-source scheduling tool are you actually running in production for sales demos?",
     },
     renderIcon: () => <HackerNewsIcon className="h-3.5 w-3.5" />,
   },
@@ -103,27 +117,6 @@ const SCAN_TELEMETRY_STEPS = [
   "3. Searching discussions",
   "4. Ranking buyer intent",
 ] as const;
-
-const PLATFORM_FILTERS: readonly { id: "all" | Platform; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "reddit", label: "Reddit" },
-  { id: "hn", label: "HN" },
-  { id: "x", label: "X" },
-  { id: "linkedin", label: "LinkedIn" },
-];
-
-function renderPlatformIcon(platform: Platform): ReactNode {
-  switch (platform) {
-    case "reddit":
-      return <RedditIcon className="h-3.5 w-3.5" />;
-    case "hn":
-      return <HackerNewsIcon className="h-3.5 w-3.5" />;
-    case "x":
-      return <XIcon tone="light" className="h-3.5 w-3.5" />;
-    case "linkedin":
-      return <LinkedInIcon className="h-3.5 w-3.5" />;
-  }
-}
 
 function renderScoreReadout(score: number, forceAmber = false): ReactNode {
   const isHigh = !forceAmber && score >= 8.5;
@@ -631,11 +624,21 @@ export function PeekingRadarFrame({
                   aria-label="Filter leads by platform"
                   className="flex flex-wrap items-center gap-1.5"
                 >
-                  {PLATFORM_FILTERS.map((filter) => {
+                  {(
+                    [
+                      { id: "all" as const, label: "All" },
+                      ...ALL_PLATFORMS.filter(
+                        (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
+                      ).map((p) => ({
+                        id: p,
+                        label: PLATFORM_SHORT_NAMES[p],
+                      })),
+                    ] as const
+                  ).map((filter) => {
                     const count =
                       filter.id === "all"
                         ? scanData.stats.totalFound
-                        : scanData.stats.byPlatform[filter.id];
+                        : (scanData.stats.byPlatform[filter.id] ?? 0);
                     const isActive = platformFilter === filter.id;
 
                     return (
@@ -653,24 +656,16 @@ export function PeekingRadarFrame({
                         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
                           isActive
                             ? "border-white/25 bg-white/[0.10] text-white"
-                            : count > 0
-                              ? "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
-                              : "border-white/[0.06] bg-transparent text-zinc-600 hover:text-zinc-400"
+                            : "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
                         }`}
                       >
                         {filter.id !== "all" && (
-                          <span className="shrink-0">
-                            {renderPlatformIcon(filter.id)}
-                          </span>
+                          <PlatformIcon platform={filter.id} className="h-3 w-3 shrink-0" />
                         )}
                         <span>{filter.label}</span>
                         <span
                           className={`font-mono text-[10.5px] tabular-nums ${
-                            isActive
-                              ? "text-zinc-200"
-                              : count > 0
-                                ? "text-zinc-400"
-                                : "text-zinc-600"
+                            isActive ? "text-zinc-200" : "text-zinc-400"
                           }`}
                         >
                           {count}
@@ -742,7 +737,7 @@ export function PeekingRadarFrame({
                         <div className="min-w-0 flex-1 space-y-2">
                           <div className="flex flex-wrap items-center gap-2.5">
                             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
-                              {renderPlatformIcon(lead.platform)}
+                              <PlatformIcon platform={lead.platform} />
                             </span>
                             <span className="font-mono text-[11.5px] text-zinc-400">
                               {formatLeadMeta(lead)}
@@ -757,15 +752,34 @@ export function PeekingRadarFrame({
                             <span className="text-[11.5px] font-medium text-zinc-400">
                               {lead.intentType}
                             </span>
+                            {lead.ranksOnGoogle && (
+                              <>
+                                <span className="text-zinc-700" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                                  <SearchTrendIcon className="h-3 w-3 shrink-0" />
+                                  <span>Ranks on Google</span>
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <h3 className="text-[14px] font-medium leading-[1.45] text-white sm:text-[14.5px]">
                             {lead.title}
                           </h3>
 
-                          <p className="line-clamp-2 text-[13px] leading-[1.55] text-zinc-300">
-                            {lead.snippet}
-                          </p>
+                          {lead.supportingQuote &&
+                          lead.supportingQuote.toLowerCase() !==
+                            lead.title.toLowerCase() ? (
+                            <blockquote className="border-l-2 border-white/[0.12] pl-3 text-[12.5px] leading-[1.5] text-zinc-300">
+                              &ldquo;{lead.supportingQuote}&rdquo;
+                            </blockquote>
+                          ) : (
+                            <p className="line-clamp-2 text-[13px] leading-[1.55] text-zinc-300">
+                              {lead.snippet}
+                            </p>
+                          )}
 
                           <p className="text-xs leading-[1.5] text-zinc-400">
                             <span className="font-medium text-zinc-500">
@@ -834,7 +848,7 @@ export function PeekingRadarFrame({
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
-                            {renderPlatformIcon(lead.platform)}
+                            <PlatformIcon platform={lead.platform} />
                           </span>
                           <span className="font-mono text-[11.5px] text-zinc-400">
                             {formatLeadMeta(lead)}
@@ -849,6 +863,17 @@ export function PeekingRadarFrame({
                           <span className="text-[11.5px] font-medium text-zinc-400">
                             {lead.intentType}
                           </span>
+                          {lead.ranksOnGoogle && (
+                            <>
+                              <span className="text-zinc-700" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                                <SearchTrendIcon className="h-3 w-3 shrink-0" />
+                                <span>Ranks on Google</span>
+                              </span>
+                            </>
+                          )}
                         </div>
 
                         <div
@@ -918,7 +943,7 @@ export function PeekingRadarFrame({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#09090C] px-4 py-2.5 sm:px-5">
                   {!scanData.sourcesUsed.serper ? (
                     <span className="text-[11px] text-zinc-400">
-                      Showing Hacker News discussions while additional platform
+                      Showing public community discussions while extended web
                       search is offline.
                     </span>
                   ) : (

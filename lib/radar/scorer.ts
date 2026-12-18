@@ -2,22 +2,25 @@ import {
   callStructuredJson,
   type LlmProvider,
   type LlmTraceContext,
-} from "@/lib/radar/llm";
+} from "./llm.ts";
 import type {
   IntentType,
   ProductProfile,
   RawCandidatePost,
   ScoredLead,
-} from "@/lib/radar/types";
+} from "./types.ts";
 
 const MIN_SCORE = 5.2;
-const MAX_RETURNED_LEADS = 15;
+const MAX_RETURNED_LEADS = 18;
 
 interface LlmScoredItem {
   id?: string;
   score?: number;
+  fitScore?: number;
+  urgencyScore?: number;
   intentType?: string;
   matchReason?: string;
+  supportingQuote?: string | null;
 }
 
 interface LlmScorerResponse {
@@ -79,6 +82,44 @@ function normalizeIntentType(raw: unknown, fallback: IntentType): IntentType {
   return fallback;
 }
 
+function extractSupportingQuote(
+  title: string,
+  snippet: string
+): string | null {
+  const sentences = snippet
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 24);
+
+  const signalSentence = sentences.find((s) =>
+    [...BUYER_REQUEST_PATTERNS, ...SWITCH_PATTERNS, ...PAIN_PATTERNS].some(
+      (p) => p.test(s)
+    )
+  );
+
+  const chosen = (signalSentence ?? sentences[0] ?? snippet ?? title).trim();
+  if (!chosen || chosen.length < 18) return null;
+  if (chosen.toLowerCase() === title.trim().toLowerCase()) return null;
+
+  if (chosen.length <= 140) return chosen;
+  const sliced = chosen.slice(0, 137);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced}...`;
+}
+
+function sanitizeSupportingQuote(
+  rawQuote: unknown,
+  fallbackQuote: string | null
+): string | null {
+  if (typeof rawQuote !== "string") return fallbackQuote;
+  const cleaned = rawQuote.replace(/\s+/g, " ").trim();
+  if (cleaned.length < 18) return fallbackQuote;
+  if (cleaned.length <= 140) return cleaned;
+  const sliced = cleaned.slice(0, 137);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced}...`;
+}
+
 function scoreCandidateHeuristically(
   candidate: RawCandidatePost,
   profile: ProductProfile
@@ -123,7 +164,12 @@ function scoreCandidateHeuristically(
   }
 
   const mentionsProduct = text.includes(profile.productName.toLowerCase());
-  if (!matchedCompetitor && !matchedKeyword && !hasCategoryMatch && !mentionsProduct) {
+  if (
+    !matchedCompetitor &&
+    !matchedKeyword &&
+    !hasCategoryMatch &&
+    !mentionsProduct
+  ) {
     score -= 0.9;
   }
 
@@ -145,11 +191,25 @@ function scoreCandidateHeuristically(
     matchReason = `Describes workflow friction that ${profile.productName} directly addresses.`;
   }
 
+  const finalScore = clampScore(score);
+  const fitScore = clampScore(
+    finalScore + (matchedCompetitor || hasCategoryMatch ? 0.2 : -0.3)
+  );
+  const urgencyScore = clampScore(
+    finalScore + (hasRequest || hasSwitch ? 0.3 : -0.4)
+  );
+
   return {
     ...candidate,
-    score: clampScore(score),
+    score: finalScore,
+    fitScore,
+    urgencyScore,
     intentType,
     matchReason: matchReason.slice(0, 115),
+    supportingQuote: extractSupportingQuote(
+      candidate.title,
+      candidate.snippet
+    ),
   };
 }
 
@@ -174,24 +234,19 @@ export async function scoreCandidates(
   }
 
   const systemPrompt = [
-    `You evaluate real online threads for genuine buying intent for ${profile.productName} (${profile.oneLiner}).`,
-    "Return valid JSON only with key 'results': array of { id, score, intentType, matchReason }.",
-    "Scoring rubric (1.0 to 10.0, 1 decimal):",
-    "- 9.0-10.0: Actively asking for a tool, recommendation, or competitor alternative right now.",
-    "- 7.5-8.9: Strong workflow pain or evaluating switches matching the product.",
-    "- 5.2-7.4: Moderate relevant need or early evaluation.",
-    "- < 5.2: News announcement, self-promotion, job post, or off-topic.",
-    "Rules:",
-    "- intentType MUST be one of: 'Tool Request', 'Competitor Switch', 'Pain Point'.",
-    "- matchReason MUST be 1 concrete sentence <= 115 chars with zero emojis.",
+    `Evaluate threads for buying intent for ${profile.productName} (${profile.oneLiner}).`,
+    "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, matchReason, supportingQuote }] }.",
+    "- score/fitScore/urgencyScore: 1.0-10.0 (9+: active ask/switch; 7.5-8.9: strong pain; 5.2-7.4: moderate; <5.2: noise/job/news).",
+    "- intentType: 'Tool Request' | 'Competitor Switch' | 'Pain Point'.",
+    "- For score >= 5.2: concise matchReason (<=100 chars, no emojis) & verbatim supportingQuote (<=120 chars from text, or null). For < 5.2, set both null.",
   ].join("\n");
 
-  const compactCandidates = candidates.map((c) => ({
+  const compactCandidates = candidates.slice(0, 18).map((c) => ({
     id: c.id,
     platform: c.platform,
     community: c.community,
-    title: c.title.slice(0, 160),
-    snippet: c.snippet.slice(0, 340),
+    title: c.title.slice(0, 130),
+    snippet: c.snippet.slice(0, 220),
   }));
 
   const userPrompt = JSON.stringify({
@@ -207,7 +262,7 @@ export async function scoreCandidates(
   const llmResult = await callStructuredJson<LlmScorerResponse>(
     systemPrompt,
     userPrompt,
-    12_000,
+    7_500,
     trace && { ...trace, name: "score_candidates" }
   );
 
@@ -224,20 +279,43 @@ export async function scoreCandidates(
     for (const candidate of candidates) {
       const heuristic = heuristicMap.get(candidate.id)!;
       const llmItem = llmById.get(candidate.id);
-      if (llmItem && typeof llmItem.score === "number" && Number.isFinite(llmItem.score)) {
+      if (
+        llmItem &&
+        typeof llmItem.score === "number" &&
+        Number.isFinite(llmItem.score)
+      ) {
+        const cleanScore = clampScore(llmItem.score);
+        const fitScore =
+          typeof llmItem.fitScore === "number" &&
+          Number.isFinite(llmItem.fitScore)
+            ? clampScore(llmItem.fitScore)
+            : cleanScore;
+        const urgencyScore =
+          typeof llmItem.urgencyScore === "number" &&
+          Number.isFinite(llmItem.urgencyScore)
+            ? clampScore(llmItem.urgencyScore)
+            : cleanScore;
+
         const cleanReason =
-          typeof llmItem.matchReason === "string" && llmItem.matchReason.trim()
+          typeof llmItem.matchReason === "string" &&
+          llmItem.matchReason.trim()
             ? llmItem.matchReason.trim().slice(0, 115)
             : heuristic.matchReason;
 
         scoredById.set(candidate.id, {
           ...candidate,
-          score: clampScore(llmItem.score),
+          score: cleanScore,
+          fitScore,
+          urgencyScore,
           intentType: normalizeIntentType(
             llmItem.intentType,
             heuristic.intentType
           ),
           matchReason: cleanReason,
+          supportingQuote: sanitizeSupportingQuote(
+            llmItem.supportingQuote,
+            heuristic.supportingQuote
+          ),
         });
       } else {
         scoredById.set(candidate.id, heuristic);

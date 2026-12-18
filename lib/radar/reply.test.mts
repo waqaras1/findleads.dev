@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { generateRuleSafeReply } from "./reply-generator.ts";
 import { evaluateReplySafety } from "./reply-safety.ts";
-import type { Platform, ReplyTone } from "./types.ts";
+import { ALL_PLATFORMS, type ReplyTone } from "./types.ts";
 
 const TEST_PROFILE = {
   productName: "Linear",
@@ -66,6 +66,39 @@ test("evaluateReplySafety passes clean peer reply and flags violations", () => {
     coldPitchResult.checks.find((c) => c.id === "value_first")?.passed,
     false
   );
+
+  const bskyOk =
+    "Teams switching off slow sprint boards usually trim legacy states before moving over. Linear stays fast once workflows stay lean.";
+  assert.equal(evaluateReplySafety(bskyOk, "bluesky", "Linear").passed, true);
+
+  const bskyTooLong = bskyOk.repeat(3);
+  assert.equal(
+    evaluateReplySafety(bskyTooLong, "bluesky", "Linear").checks.find(
+      (c) => c.id === "length_fit"
+    )?.passed,
+    false
+  );
+
+  const soTooShort =
+    "Switching issue trackers works better once you trim unused fields first in existing projects.";
+  assert.equal(
+    evaluateReplySafety(soTooShort, "stackoverflow", "Linear").checks.find(
+      (c) => c.id === "length_fit"
+    )?.passed,
+    false
+  );
+
+  const ghClean =
+    "In engineering teams migrating off heavier trackers, removing redundant custom fields upfront prevents webhook lag. Once workflows are slim, Linear fits day-to-day triage without slowing down issue search or PR linking.";
+  assert.equal(evaluateReplySafety(ghClean, "github", "Linear").passed, true);
+  assert.equal(
+    evaluateReplySafety(ghClean, "indiehackers", "Linear").passed,
+    true
+  );
+  assert.equal(
+    evaluateReplySafety(ghClean, "stackoverflow", "Linear").passed,
+    true
+  );
 });
 
 test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across all platforms and tones", async () => {
@@ -75,7 +108,7 @@ test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across 
   delete process.env.OPENAI_API_KEY;
 
   try {
-    const platforms: Platform[] = ["reddit", "hn", "x", "linkedin"];
+    const platforms = ALL_PLATFORMS;
     const tones: ReplyTone[] = ["helpful_peer", "founder_story", "soft_mention"];
     const emojiPattern = /[\p{Extended_Pictographic}\u2600-\u27BF]/u;
 
@@ -94,7 +127,15 @@ test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across 
                   ? "Ask HN"
                   : platform === "x"
                     ? "@devfounder"
-                    : "LinkedIn Post",
+                    : platform === "bluesky"
+                      ? "@dev.bsky.social"
+                      : platform === "github"
+                        ? "org/repo"
+                        : platform === "indiehackers"
+                          ? "Indie Hackers"
+                          : platform === "stackoverflow"
+                            ? "stackoverflow / git"
+                            : "LinkedIn Post",
             title: "Looking for a fast Jira alternative for a 20-person team",
             snippet:
               "Jira takes forever to load and our sprint planning meetings stall out every week.",
@@ -122,6 +163,12 @@ test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across 
           assert.ok(
             result.charCount <= 280,
             `Expected X reply <= 280 chars, got ${result.charCount}`
+          );
+        }
+        if (platform === "bluesky") {
+          assert.ok(
+            result.charCount <= 300,
+            `Expected Bluesky reply <= 300 chars, got ${result.charCount}`
           );
         }
       }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { type AlertFrequency, getCurrentUserContext } from "@/lib/auth/plan";
-import type { Platform } from "@/lib/radar/types";
+import { isPlatform, type Platform } from "@/lib/radar/types";
 import {
   createServerSupabaseClient,
   createServiceRoleClient,
@@ -13,12 +13,7 @@ function isValidFrequency(value: unknown): value is AlertFrequency {
 }
 
 function isValidPlatform(value: unknown): value is Platform {
-  return (
-    value === "reddit" ||
-    value === "x" ||
-    value === "linkedin" ||
-    value === "hn"
-  );
+  return isPlatform(value);
 }
 
 export async function PATCH(request: Request) {

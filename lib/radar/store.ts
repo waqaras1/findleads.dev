@@ -5,7 +5,14 @@ import {
   listCachedScansForUser,
   setCachedScan,
 } from "@/lib/radar/cache";
-import type { Platform, ProductProfile, ScoredLead } from "@/lib/radar/types";
+import {
+  ALL_PLATFORMS,
+  isPlatform,
+  type Platform,
+  type ProductProfile,
+  type ScanSourcesUsed,
+  type ScoredLead,
+} from "@/lib/radar/types";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 
 export interface RecentScanSummary {
@@ -24,11 +31,7 @@ interface PersistedScanRow {
   product_url: string;
   profile_json: Omit<ProductProfile, "queries">;
   leads_json: ScoredLead[];
-  sources_json: {
-    serper: boolean;
-    hnAlgolia: boolean;
-    llm: "gemini" | "openai" | "heuristic";
-  };
+  sources_json: Partial<ScanSourcesUsed>;
   duration_ms: number;
   created_at: string;
 }
@@ -37,21 +40,13 @@ function summarizePlatformCounts(leads: Array<{ platform?: string }>): {
   totalFound: number;
   byPlatform: Record<Platform, number>;
 } {
-  const byPlatform: Record<Platform, number> = {
-    reddit: 0,
-    x: 0,
-    linkedin: 0,
-    hn: 0,
-  };
+  const byPlatform = Object.fromEntries(
+    ALL_PLATFORMS.map((platform) => [platform, 0])
+  ) as Record<Platform, number>;
 
   let totalFound = 0;
   for (const lead of leads) {
-    if (
-      lead.platform === "reddit" ||
-      lead.platform === "x" ||
-      lead.platform === "linkedin" ||
-      lead.platform === "hn"
-    ) {
+    if (isPlatform(lead.platform)) {
       byPlatform[lead.platform] += 1;
       totalFound += 1;
     }
@@ -141,18 +136,48 @@ export async function loadCompletedScan(
       return null;
     }
 
+    const rawProfile = row.profile_json as Partial<Omit<ProductProfile, "queries">>;
+    const normalizedProfile: Omit<ProductProfile, "queries"> = {
+      url: rawProfile.url ?? row.product_url,
+      host: rawProfile.host ?? row.host,
+      productName: rawProfile.productName ?? row.host,
+      oneLiner: rawProfile.oneLiner ?? "",
+      category: rawProfile.category ?? "",
+      competitors: Array.isArray(rawProfile.competitors)
+        ? rawProfile.competitors
+        : [],
+      painKeywords: Array.isArray(rawProfile.painKeywords)
+        ? rawProfile.painKeywords
+        : [],
+      isTechnical: Boolean(rawProfile.isTechnical),
+      scanMode: rawProfile.scanMode === "competitor" ? "competitor" : "url",
+    };
+
+    const normalizedSources: ScanSourcesUsed = {
+      serper: Boolean(row.sources_json?.serper),
+      hnAlgolia: row.sources_json?.hnAlgolia ?? true,
+      stackExchange: Boolean(row.sources_json?.stackExchange),
+      jinaFallback: Boolean(row.sources_json?.jinaFallback),
+      llm: row.sources_json?.llm ?? "heuristic",
+    };
+
+    const normalizedLeads: ScoredLead[] = row.leads_json.map((lead) => ({
+      ...lead,
+      ranksOnGoogle: Boolean(lead.ranksOnGoogle),
+      fitScore: typeof lead.fitScore === "number" ? lead.fitScore : lead.score,
+      urgencyScore:
+        typeof lead.urgencyScore === "number" ? lead.urgencyScore : lead.score,
+      supportingQuote: lead.supportingQuote ?? null,
+    }));
+
     return setCachedScan({
       scanId: row.id,
       userId: row.user_id ?? null,
       scannedAt: row.created_at,
       durationMs: row.duration_ms ?? 0,
-      profile: row.profile_json,
-      sourcesUsed: row.sources_json ?? {
-        serper: false,
-        hnAlgolia: true,
-        llm: "heuristic",
-      },
-      scoredLeads: row.leads_json,
+      profile: normalizedProfile,
+      sourcesUsed: normalizedSources,
+      scoredLeads: normalizedLeads,
     });
   } catch {
     return null;

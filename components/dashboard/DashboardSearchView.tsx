@@ -11,12 +11,15 @@ import {
   LockIcon,
   MessageSquareIcon,
   PlatformIcon,
+  SearchTrendIcon,
 } from "@/components/icons/PlatformIcons";
 import { normalizeProductUrl } from "@/components/hero/HeroSection";
-import type {
-  Platform,
-  ScanResponse,
-  UnlockedPublicLead,
+import {
+  ALL_PLATFORMS,
+  PLATFORM_SHORT_NAMES,
+  type Platform,
+  type ScanResponse,
+  type UnlockedPublicLead,
 } from "@/lib/radar/types";
 
 const QUICK_EXAMPLES = [
@@ -30,14 +33,6 @@ const TELEMETRY_STEPS = [
   "3. Searching discussions",
   "4. Ranking buyer intent",
 ] as const;
-
-const PLATFORM_TABS: readonly { id: "all" | Platform; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "reddit", label: "Reddit" },
-  { id: "hn", label: "HN" },
-  { id: "x", label: "X" },
-  { id: "linkedin", label: "LinkedIn" },
-];
 
 export type SearchStatus = "idle" | "scanning" | "loaded" | "error";
 
@@ -338,11 +333,21 @@ export function DashboardSearchView({
               aria-label="Filter leads by platform"
               className="flex flex-wrap items-center gap-1.5"
             >
-              {PLATFORM_TABS.map((tab) => {
+              {(
+                [
+                  { id: "all" as const, label: "All" },
+                  ...ALL_PLATFORMS.filter(
+                    (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
+                  ).map((p) => ({
+                    id: p,
+                    label: PLATFORM_SHORT_NAMES[p],
+                  })),
+                ] as const
+              ).map((tab) => {
                 const count =
                   tab.id === "all"
                     ? scanData.stats.totalFound
-                    : scanData.stats.byPlatform[tab.id];
+                    : (scanData.stats.byPlatform[tab.id] ?? 0);
                 const isActive = platformFilter === tab.id;
                 return (
                   <button
@@ -359,13 +364,11 @@ export function DashboardSearchView({
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                       isActive
                         ? "border-white/25 bg-white/[0.10] text-white"
-                        : count > 0
-                          ? "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
-                          : "border-white/[0.06] text-zinc-600 hover:text-zinc-400"
+                        : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
                     }`}
                   >
                     {tab.id !== "all" && (
-                      <PlatformIcon platform={tab.id} className="h-3 w-3" />
+                      <PlatformIcon platform={tab.id} className="h-3 w-3 shrink-0" />
                     )}
                     <span>{tab.label}</span>
                     <span className="font-mono text-[10.5px] tabular-nums text-zinc-400">
@@ -422,15 +425,34 @@ export function DashboardSearchView({
                         <span className="text-[11.5px] font-medium text-zinc-400">
                           {lead.intentType}
                         </span>
+                        {lead.ranksOnGoogle && (
+                          <>
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                              <SearchTrendIcon className="h-3 w-3 shrink-0" />
+                              <span>Ranks on Google</span>
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       <h2 className="text-[14px] font-medium leading-[1.45] text-white">
                         {lead.title}
                       </h2>
 
-                      <p className="line-clamp-2 text-[13px] leading-[1.55] text-zinc-300">
-                        {lead.snippet}
-                      </p>
+                      {lead.supportingQuote &&
+                      lead.supportingQuote.toLowerCase() !==
+                        lead.title.toLowerCase() ? (
+                        <blockquote className="border-l-2 border-white/[0.12] pl-3 text-[12.5px] leading-[1.5] text-zinc-300">
+                          &ldquo;{lead.supportingQuote}&rdquo;
+                        </blockquote>
+                      ) : (
+                        <p className="line-clamp-2 text-[13px] leading-[1.55] text-zinc-300">
+                          {lead.snippet}
+                        </p>
+                      )}
 
                       <p className="text-xs leading-[1.5] text-zinc-400">
                         <span className="font-medium text-zinc-500">
@@ -518,6 +540,17 @@ export function DashboardSearchView({
                       <span className="text-[11.5px] font-medium text-zinc-400">
                         {lead.intentType}
                       </span>
+                      {lead.ranksOnGoogle && (
+                        <>
+                          <span className="text-zinc-700" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                            <SearchTrendIcon className="h-3 w-3 shrink-0" />
+                            <span>Ranks on Google</span>
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div aria-hidden="true" className="space-y-1.5">

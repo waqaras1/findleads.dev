@@ -10,6 +10,7 @@ import {
   matchesExpectedPlatform,
   unwrapSearchResultUrl,
 } from "./fetchers.ts";
+import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
   isBlockedSsrfHost,
@@ -39,8 +40,12 @@ function makeScoredLead(index: number): ScoredLead {
     postedAt: `${index + 1}h ago`,
     postedTimestamp: 1_700_000_000 - index * 3600,
     score: Number((9.8 - index * 0.2).toFixed(1)),
+    fitScore: Number((9.7 - index * 0.2).toFixed(1)),
+    urgencyScore: Number((9.6 - index * 0.2).toFixed(1)),
+    ranksOnGoogle: index === 0 || index === 3,
     intentType,
     matchReason: `Secret match reason ${index} tying thread to Linear.`,
+    supportingQuote: `Secret quote body ${index} looking for an alternative.`,
   };
 }
 
@@ -108,10 +113,13 @@ test("applyServerPaywall strips sensitive fields on Free plan for indices >= 3",
     assert.equal(item.snippet, null);
     assert.equal(item.author, null);
     assert.equal(item.matchReason, null);
+    assert.equal(item.supportingQuote, null);
+    assert.equal(item.ranksOnGoogle, i === 3);
     if (item.locked) {
       assert.ok(item.redactedTitleHint.includes(item.intentType));
       assert.equal(item.redactedTitleHint.includes("Secret Thread Title"), false);
       assert.equal(item.redactedTitleHint.includes("Secret snippet body"), false);
+      assert.equal(item.redactedTitleHint.includes("Secret quote body"), false);
     }
   }
 });
@@ -203,6 +211,62 @@ test("matchesExpectedPlatform validates Reddit, X, and LinkedIn post URLs strict
     matchesExpectedPlatform("https://www.linkedin.com/in/janedoe", "linkedin"),
     false
   );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://bsky.app/profile/founder.bsky.social/post/3l7abcdef",
+      "bluesky"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://bsky.app/profile/founder.bsky.social",
+      "bluesky"
+    ),
+    false
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://github.com/org/repo/discussions/42",
+      "github"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://github.com/org/repo/issues/128", "github"),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://github.com/org/repo", "github"),
+    false
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://www.indiehackers.com/post/what-scheduling-tool-1234",
+      "indiehackers"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://www.indiehackers.com/group/saas", "indiehackers"),
+    false
+  );
+});
+
+test("buildCompetitorProfile generates valid competitor-switch queries across all platforms", () => {
+  const profile = buildCompetitorProfile("Jira");
+  assert.equal(profile.scanMode, "competitor");
+  assert.equal(profile.isTechnical, true);
+  assert.equal(profile.host, "jira");
+  assert.ok(profile.competitors.includes("Jira"));
+  assert.ok(profile.queries.reddit.length >= 2);
+  assert.ok(profile.queries.x.length >= 1);
+  assert.ok(profile.queries.linkedin.length >= 1);
+  assert.ok(profile.queries.hn.length >= 2);
+  assert.ok(profile.queries.bluesky.length >= 1);
+  assert.ok(profile.queries.github.length >= 1);
+  assert.ok(profile.queries.indiehackers.length >= 1);
+  assert.ok(profile.queries.stackoverflow.length >= 1);
 });
 
 test("sanitizeNextPath only permits safe relative app paths", () => {
@@ -230,10 +294,18 @@ test("claimCachedScanUser attaches anonymous scans cleanly without stealing", ()
       productName: "Linear",
       oneLiner: "Issue tracking",
       category: "DevTools",
+      isTechnical: true,
+      scanMode: "url",
       competitors: ["Jira"],
       painKeywords: ["slow"],
     },
-    sourcesUsed: { serper: true, hnAlgolia: true, llm: "gemini" },
+    sourcesUsed: {
+      serper: true,
+      hnAlgolia: true,
+      stackExchange: false,
+      jinaFallback: false,
+      llm: "gemini",
+    },
     scoredLeads: [makeScoredLead(0)],
   });
 

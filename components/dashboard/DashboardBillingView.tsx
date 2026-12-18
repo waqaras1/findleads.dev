@@ -7,7 +7,11 @@ import {
   PlatformIcon,
 } from "@/components/icons/PlatformIcons";
 import type { AlertFrequency } from "@/lib/auth/plan";
-import type { Platform } from "@/lib/radar/types";
+import {
+  ALL_PLATFORMS,
+  PLATFORM_DISPLAY_NAMES,
+  type Platform,
+} from "@/lib/radar/types";
 
 const PRO_PERKS = [
   "Every live buyer thread and direct link unlocked",
@@ -22,12 +26,10 @@ const CADENCE_OPTIONS: readonly { id: AlertFrequency; label: string }[] = [
   { id: "off", label: "Off" },
 ];
 
-const PLATFORM_OPTIONS: readonly { id: Platform; label: string }[] = [
-  { id: "reddit", label: "Reddit" },
-  { id: "x", label: "X" },
-  { id: "linkedin", label: "LinkedIn" },
-  { id: "hn", label: "HN" },
-];
+const PLATFORM_OPTIONS = ALL_PLATFORMS.map((id) => ({
+  id,
+  label: PLATFORM_DISPLAY_NAMES[id],
+}));
 
 interface DashboardBillingViewProps {
   userEmail: string;

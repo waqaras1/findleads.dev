@@ -512,6 +512,100 @@ export function MenuIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function BlueskyIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M12 10.75C10.55 7.9 7.25 4.2 4.35 3.35C2.55 2.82 2.25 4.25 2.25 5.45C2.25 6.65 2.9 10.65 3.4 11.75C4.25 13.6 6.45 14.3 8.45 13.95C5.2 14.5 2.65 15.8 4.95 19.35C7.1 22.65 10.25 19.95 11.55 16.55C11.8 15.9 11.95 15.5 12 15.5C12.05 15.5 12.2 15.9 12.45 16.55C13.75 19.95 16.9 22.65 19.05 19.35C21.35 15.8 18.8 14.5 15.55 13.95C17.55 14.3 19.75 13.6 20.6 11.75C21.1 10.65 21.75 6.65 21.75 5.45C21.75 4.25 21.45 2.82 19.65 3.35C16.75 4.2 13.45 7.9 12 10.75Z"
+        fill="#0085FF"
+      />
+    </svg>
+  );
+}
+
+export function GitHubIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="#FAFAFA"
+        d="M12 2.25C6.61 2.25 2.25 6.61 2.25 12C2.25 16.31 5.04 19.96 8.91 21.25C9.4 21.34 9.58 21.04 9.58 20.78C9.58 20.55 9.57 19.93 9.57 19.12C6.86 19.71 6.29 17.81 6.29 17.81C5.84 16.68 5.2 16.38 5.2 16.38C4.32 15.78 5.27 15.79 5.27 15.79C6.25 15.86 6.76 16.8 6.76 16.8C7.63 18.29 9.04 17.86 9.6 17.61C9.69 16.98 9.94 16.55 10.22 16.31C8.06 16.06 5.79 15.23 5.79 11.5C5.79 10.44 6.17 9.57 6.79 8.89C6.69 8.64 6.36 7.65 6.89 6.31C6.89 6.31 7.71 6.05 9.57 7.31C10.35 7.09 11.18 6.98 12.01 6.98C12.84 6.98 13.67 7.09 14.45 7.31C16.31 6.05 17.13 6.31 17.13 6.31C17.66 7.65 17.33 8.64 17.23 8.89C17.85 9.57 18.23 10.44 18.23 11.5C18.23 15.24 15.95 16.06 13.79 16.3C14.14 16.6 14.45 17.19 14.45 18.1C14.45 19.4 14.44 20.45 14.44 20.78C14.44 21.04 14.62 21.35 15.11 21.25C18.97 19.96 21.75 16.31 21.75 12C21.75 6.61 17.39 2.25 12 2.25Z"
+      />
+    </svg>
+  );
+}
+
+export function IndieHackersIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <rect x="2" y="2" width="20" height="20" rx="4.5" fill="#27272A" />
+      <rect x="6.5" y="6.8" width="2.5" height="10.4" rx="0.5" fill="#FAFAFA" />
+      <rect x="11.2" y="6.8" width="2.2" height="10.4" rx="0.4" fill="#FAFAFA" />
+      <rect x="15.3" y="6.8" width="2.2" height="10.4" rx="0.4" fill="#FAFAFA" />
+      <rect x="12.5" y="10.9" width="3.8" height="2.2" fill="#FAFAFA" />
+    </svg>
+  );
+}
+
+export function StackOverflowIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M17.25 18.75V14.25H19V20.5H4.5V14.25H6.25V18.75H17.25Z"
+        fill="#A1A1AA"
+      />
+      <path
+        d="M8.1 14.3L15.4 15.85L15.75 14.15L8.45 12.6L8.1 14.3ZM9.05 10.75L15.8 13.9L16.55 12.3L9.8 9.15L9.05 10.75ZM10.95 7.35L16.65 12.1L17.75 10.75L12.05 6L10.95 7.35ZM14.65 3.65L13.25 4.7L17.7 10.7L19.1 9.65L14.65 3.65ZM7.95 17H15.45V15.25H7.95V17Z"
+        fill="#F48024"
+      />
+    </svg>
+  );
+}
+
+export function SearchTrendIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M4.5 16.5 10 11l3.5 3.5L19.5 8" />
+      <path d="M14.5 8h5v5" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",
@@ -528,5 +622,13 @@ export function PlatformIcon({
       return <XIcon tone="light" className={className} />;
     case "linkedin":
       return <LinkedInIcon className={className} />;
+    case "bluesky":
+      return <BlueskyIcon className={className} />;
+    case "github":
+      return <GitHubIcon className={className} />;
+    case "indiehackers":
+      return <IndieHackersIcon className={className} />;
+    case "stackoverflow":
+      return <StackOverflowIcon className={className} />;
   }
 }

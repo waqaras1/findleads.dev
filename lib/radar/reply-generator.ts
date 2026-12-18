@@ -26,6 +26,7 @@ export interface GenerateReplyInput {
   profile: ReplyProfileSummary;
   lead: ReplyLeadContext;
   tone: ReplyTone;
+  threadContext?: string | null;
   trace?: Omit<LlmTraceContext, "name">;
 }
 
@@ -36,6 +37,7 @@ export interface GeneratedReplyResult {
   safetyChecks: ReplySafetyCheck[];
   safetyPassed: boolean;
   provider: "gemini" | "openai" | "template";
+  threadContextUsed: boolean;
 }
 
 const PLATFORM_PROMPTS: Record<Platform, string> = {
@@ -47,6 +49,14 @@ const PLATFORM_PROMPTS: Record<Platform, string> = {
     "Write one crisp conversational X reply STRICTLY under 260 characters total (never over 280). Use zero hashtags, zero emojis, and no marketing links.",
   linkedin:
     "Write a direct, thoughtful founder/operator LinkedIn comment between 55 and 100 words. Avoid 'Excited to announce' cliches, bullet spam, hashtags, and emojis.",
+  bluesky:
+    "Write one sharp conversational Bluesky reply STRICTLY under 285 characters total (never over 300). Zero hashtags, zero emojis, no marketing links.",
+  github:
+    "Write a concise, technical, maintainer-friendly GitHub Discussion/Issue comment (45 to 130 words) focused on solving the engineering bottleneck first without sales pitch.",
+  indiehackers:
+    "Write a candid, practical founder-to-founder Indie Hackers comment (55 to 120 words) grounded in real product trade-offs, zero hype.",
+  stackoverflow:
+    "Write a solution-first technical Stack Overflow response (60 to 145 words) solving the implementation problem clearly first, with explicit neutral disclosure if mentioning your own tool.",
 };
 
 function getToneInstruction(tone: ReplyTone, productName: string): string {
@@ -58,6 +68,14 @@ function getToneInstruction(tone: ReplyTone, productName: string): string {
     case "soft_mention":
       return `Tone (soft_mention): Compare 2 to 3 real options neutrally using the provided competitors alongside ${productName} so moderators view it as balanced community advice.`;
   }
+}
+
+function clampToChars(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const sliced = text.slice(0, maxChars - 3);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const minCut = Math.floor(maxChars * 0.6);
+  return `${(lastSpace > minCut ? sliced.slice(0, lastSpace) : sliced).replace(/[.,;:!?]+$/, "")}.`;
 }
 
 function cleanGeneratedText(raw: string, platform: Platform): string {
@@ -81,10 +99,10 @@ function cleanGeneratedText(raw: string, platform: Platform): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  if (platform === "x" && cleaned.length > 260) {
-    const sliced = cleaned.slice(0, 257);
-    const lastSpace = sliced.lastIndexOf(" ");
-    cleaned = `${(lastSpace > 180 ? sliced.slice(0, lastSpace) : sliced).replace(/[.,;:!?]+$/, "")}.`;
+  if (platform === "x") {
+    cleaned = clampToChars(cleaned, 260);
+  } else if (platform === "bluesky") {
+    cleaned = clampToChars(cleaned, 285);
   }
 
   return cleaned;
@@ -121,13 +139,6 @@ function buildCompetitorList(
   return ["established enterprise suites", "lighter self-hosted tools"];
 }
 
-function clampForX(text: string): string {
-  if (text.length <= 260) return text;
-  const sliced = text.slice(0, 257);
-  const lastSpace = sliced.lastIndexOf(" ");
-  return `${(lastSpace > 160 ? sliced.slice(0, lastSpace) : sliced).replace(/[.,;:!?]+$/, "")}.`;
-}
-
 function buildTemplateReply({
   profile,
   lead,
@@ -142,25 +153,31 @@ function buildTemplateReply({
     .replace(/\.$/, "")
     .replace(/^[A-Z]/, (ch) => ch.toLowerCase());
 
-  if (lead.platform === "x") {
+  if (lead.platform === "x" || lead.platform === "bluesky") {
+    const cap = lead.platform === "bluesky" ? 285 : 260;
     if (tone === "founder_story") {
-      return clampForX(
-        `Full disclosure, I work on ${productName}. Teams running into friction on ${lowerCategory} usually get relief once workflows are ${lowerOneLiner}. Happy to share trade-offs if helpful.`
+      return clampToChars(
+        `Full disclosure, I work on ${productName}. Teams running into friction on ${lowerCategory} usually get relief once workflows are ${lowerOneLiner}. Happy to share trade-offs if helpful.`,
+        cap
       );
     }
     if (tone === "soft_mention") {
-      return clampForX(
-        `If you are evaluating ${lowerCategory} options right now, comparing ${compA}, ${compB}, and ${productName} side by side usually makes the trade-offs clear quickly.`
+      return clampToChars(
+        `If you are evaluating ${lowerCategory} options right now, comparing ${compA}, ${compB}, and ${productName} side by side usually makes the trade-offs clear quickly.`,
+        cap
       );
     }
-    return clampForX(
-      `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName} is worth a quick look.`
+    return clampToChars(
+      `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName} is worth a quick look.`,
+      cap
     );
   }
 
   if (tone === "founder_story") {
     const scopeNote =
-      lead.platform === "hn"
+      lead.platform === "hn" ||
+      lead.platform === "github" ||
+      lead.platform === "stackoverflow"
         ? `If your team already relies heavily on deep custom ${compA} plugins, migrating probably is not worth the switching cost. If speed and simpler defaults matter more right now, happy to answer technical questions about how we built it.`
         : `If you already depend on heavy custom ${compA} extensions, staying put might still make sense. Otherwise, happy to walk through what changed once we stripped out the setup overhead.`;
 
@@ -180,7 +197,9 @@ function buildTemplateReply({
   }
 
   const peerClosing =
-    lead.platform === "hn"
+    lead.platform === "hn" ||
+    lead.platform === "github" ||
+    lead.platform === "stackoverflow"
       ? `Most frustration around "${topic}" comes from tools optimizing for configuration breadth over daily latency. Auditing how many steps your team actually repeats every day helps narrow the shortlist fast. If you want a leaner option alongside ${compA}, ${productName} focuses on ${lowerOneLiner} without extra bloat.`
       : `A practical way to evaluate options for "${topic}" is to test your two messiest daily workflows first instead of comparing feature matrices. Teams often outgrow ${compA} because routine actions start taking too many clicks. If you want a lighter alternative to test alongside your shortlist, ${productName} is built around ${lowerOneLiner}.`;
 
@@ -193,19 +212,25 @@ function buildTemplateReply({
 export async function generateRuleSafeReply(
   input: GenerateReplyInput
 ): Promise<GeneratedReplyResult> {
-  const { profile, lead, tone } = input;
+  const { profile, lead, tone, threadContext } = input;
+  const hasThreadContext = Boolean(threadContext && threadContext.trim());
 
   const systemPrompt = [
     "You are an experienced founder and practitioner writing an authentic, rule-safe reply to a live buyer thread.",
     PLATFORM_PROMPTS[lead.platform],
     getToneInstruction(tone, profile.productName),
+    hasThreadContext
+      ? "When threadContext is provided, reference specific concrete details from the post and avoid repeating points existing replies already covered."
+      : "",
     "Strict safety rules:",
     "- ZERO emojis or Unicode dingbats anywhere.",
     "- ZERO hype clichés ('game-changer', 'revolutionize', 'supercharge', 'skyrocket', 'delve into', 'look no further', 'seamless solution').",
     "- ZERO utm_ links, bit.ly links, or URLs in the opening 35 characters.",
     "- NEVER open with 'Try ', 'Buy ', 'Sign up', 'Use my', or 'We built' without context.",
     'Return valid JSON only: {"replyText": "..."}',
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const userPrompt = JSON.stringify({
     product: {
@@ -221,6 +246,7 @@ export async function generateRuleSafeReply(
       title: lead.title.slice(0, 180),
       snippet: lead.snippet.slice(0, 420),
       matchReason: lead.matchReason,
+      ...(hasThreadContext ? { threadContext } : {}),
     },
     tone,
   });
@@ -274,5 +300,6 @@ export async function generateRuleSafeReply(
     safetyChecks: audit.checks,
     safetyPassed: audit.passed,
     provider,
+    threadContextUsed: hasThreadContext,
   };
 }

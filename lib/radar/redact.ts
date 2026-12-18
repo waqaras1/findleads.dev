@@ -1,11 +1,8 @@
-import type { Platform, PublicLead, ScoredLead } from "@/lib/radar/types";
-
-const PLATFORM_LABELS: Record<Platform, string> = {
-  reddit: "Reddit",
-  x: "X",
-  linkedin: "LinkedIn",
-  hn: "Hacker News",
-};
+import {
+  PLATFORM_DISPLAY_NAMES,
+  type PublicLead,
+  type ScoredLead,
+} from "./types.ts";
 
 export function applyServerPaywall(
   leads: ScoredLead[],
@@ -13,6 +10,8 @@ export function applyServerPaywall(
   freeLimit = 3
 ): PublicLead[] {
   return leads.map((lead, index) => {
+    const ranksOnGoogle = Boolean(lead.ranksOnGoogle);
+
     if (isPro || index < freeLimit) {
       return {
         id: lead.id,
@@ -20,6 +19,9 @@ export function applyServerPaywall(
         community: lead.community,
         postedAt: lead.postedAt,
         score: lead.score,
+        fitScore: lead.fitScore,
+        urgencyScore: lead.urgencyScore,
+        ranksOnGoogle,
         intentType: lead.intentType,
         locked: false,
         author: lead.author,
@@ -27,6 +29,7 @@ export function applyServerPaywall(
         snippet: lead.snippet,
         url: lead.url,
         matchReason: lead.matchReason,
+        supportingQuote: lead.supportingQuote ?? null,
       };
     }
 
@@ -36,6 +39,7 @@ export function applyServerPaywall(
       community: lead.community,
       postedAt: lead.postedAt,
       score: lead.score,
+      ranksOnGoogle,
       intentType: lead.intentType,
       locked: true,
       author: null,
@@ -43,7 +47,8 @@ export function applyServerPaywall(
       snippet: null,
       url: null,
       matchReason: null,
-      redactedTitleHint: `High-intent ${lead.intentType} thread on ${PLATFORM_LABELS[lead.platform]} — hidden on Free plan`,
+      supportingQuote: null,
+      redactedTitleHint: `High-intent ${lead.intentType} thread on ${PLATFORM_DISPLAY_NAMES[lead.platform]} — hidden on Free plan`,
     };
   });
 }

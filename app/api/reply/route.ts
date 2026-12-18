@@ -6,12 +6,13 @@ import {
   type ReplyLeadContext,
 } from "@/lib/radar/reply-generator";
 import { loadCompletedScan } from "@/lib/radar/store";
-import type {
-  IntentType,
-  Platform,
-  ReplyDraftResponse,
-  ReplyProfileSummary,
-  ReplyTone,
+import { hydrateThreadContext } from "@/lib/radar/thread-context";
+import {
+  type IntentType,
+  isPlatform,
+  type ReplyDraftResponse,
+  type ReplyProfileSummary,
+  type ReplyTone,
 } from "@/lib/radar/types";
 
 export const dynamic = "force-dynamic";
@@ -66,13 +67,8 @@ function incrementIpUsedCount(ip: string, nextCount: number) {
   map.set(ip, nextCount);
 }
 
-function isValidPlatform(value: unknown): value is Platform {
-  return (
-    value === "reddit" ||
-    value === "x" ||
-    value === "linkedin" ||
-    value === "hn"
-  );
+function isValidPlatform(value: unknown) {
+  return isPlatform(value);
 }
 
 function isValidIntentType(value: unknown): value is IntentType {
@@ -315,10 +311,16 @@ export async function POST(request: Request) {
       );
     }
 
+    const threadContext = await hydrateThreadContext(
+      resolvedLead.platform,
+      resolvedLead.url
+    );
+
     const generated = await generateRuleSafeReply({
       profile: resolvedProfile,
       lead: resolvedLead,
       tone,
+      threadContext,
       trace: {
         traceId: crypto.randomUUID(),
         sessionId:
@@ -350,6 +352,7 @@ export async function POST(request: Request) {
       safetyChecks: generated.safetyChecks,
       safetyPassed: generated.safetyPassed,
       provider: generated.provider,
+      threadContextUsed: generated.threadContextUsed,
       freeRepliesRemaining: nextRemaining,
       isPro,
     };

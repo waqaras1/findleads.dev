@@ -1,4 +1,10 @@
-import type { ProductProfile, ScanSourcesUsed, ScoredLead } from "./types.ts";
+import type {
+  MarketBrief,
+  ProductProfile,
+  ScanSourcesUsed,
+  ScoredLead,
+  TimeWindow,
+} from "./types.ts";
 
 const MAX_CACHE_ENTRIES = 100;
 const CACHE_TTL_MS = 15 * 60 * 1_000;
@@ -8,6 +14,9 @@ export interface CachedScanRecord {
   userId?: string | null;
   scannedAt: string;
   durationMs: number;
+  timeWindow?: TimeWindow;
+  excludeKeywords?: string[];
+  marketBrief?: MarketBrief | null;
   profile: Omit<ProductProfile, "queries">;
   sourcesUsed: ScanSourcesUsed;
   scoredLeads: ScoredLead[];
@@ -33,12 +42,46 @@ function getCacheStore(): GlobalRadarCache {
   return globalForRadar.__findLeadsScanCache;
 }
 
+export function buildHostCacheKey(
+  host: string,
+  timeWindow: TimeWindow = "30d",
+  excludeKeywords: readonly string[] = [],
+  customCompetitors: readonly string[] = []
+): string {
+  const cleanHost = host.trim().toLowerCase();
+  const cleanExclude = [...excludeKeywords]
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+  const cleanCompetitors = [...customCompetitors]
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+
+  return `${cleanHost}::${timeWindow}::${cleanExclude}::${cleanCompetitors}`;
+}
+
+function getRecordHostKey(record: {
+  profile: { host: string };
+  timeWindow?: TimeWindow;
+  excludeKeywords?: string[];
+}): string {
+  return buildHostCacheKey(
+    record.profile.host,
+    record.timeWindow ?? "30d",
+    record.excludeKeywords ?? []
+  );
+}
+
 function pruneExpired(store: GlobalRadarCache, now: number) {
   for (const [id, entry] of store.byId.entries()) {
     if (entry.expiresAt <= now) {
       store.byId.delete(id);
-      if (store.hostToId.get(entry.profile.host) === id) {
-        store.hostToId.delete(entry.profile.host);
+      const hostKey = getRecordHostKey(entry);
+      if (store.hostToId.get(hostKey) === id) {
+        store.hostToId.delete(hostKey);
       }
     }
   }
@@ -56,9 +99,20 @@ export function getCachedScanById(scanId: string): CachedScanRecord | null {
   return entry;
 }
 
-export function getCachedScanByHost(host: string): CachedScanRecord | null {
+export function getCachedScanByHost(
+  host: string,
+  timeWindow: TimeWindow = "30d",
+  excludeKeywords: readonly string[] = [],
+  customCompetitors: readonly string[] = []
+): CachedScanRecord | null {
   const store = getCacheStore();
-  const scanId = store.hostToId.get(host.toLowerCase());
+  const key = buildHostCacheKey(
+    host,
+    timeWindow,
+    excludeKeywords,
+    customCompetitors
+  );
+  const scanId = store.hostToId.get(key);
   if (!scanId) return null;
   return getCachedScanById(scanId);
 }
@@ -75,8 +129,11 @@ export function setCachedScan(
     if (!oldestKey) break;
     const removed = store.byId.get(oldestKey);
     store.byId.delete(oldestKey);
-    if (removed && store.hostToId.get(removed.profile.host) === oldestKey) {
-      store.hostToId.delete(removed.profile.host);
+    if (removed) {
+      const removedHostKey = getRecordHostKey(removed);
+      if (store.hostToId.get(removedHostKey) === oldestKey) {
+        store.hostToId.delete(removedHostKey);
+      }
     }
   }
 
@@ -86,7 +143,7 @@ export function setCachedScan(
   };
 
   store.byId.set(fullRecord.scanId, fullRecord);
-  store.hostToId.set(fullRecord.profile.host.toLowerCase(), fullRecord.scanId);
+  store.hostToId.set(getRecordHostKey(fullRecord), fullRecord.scanId);
   return fullRecord;
 }
 

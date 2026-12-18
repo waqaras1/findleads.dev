@@ -113,7 +113,12 @@ test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across 
 
   try {
     const platforms = ALL_PLATFORMS;
-    const tones: ReplyTone[] = ["helpful_peer", "founder_story", "soft_mention"];
+    const tones: ReplyTone[] = [
+      "helpful_peer",
+      "founder_story",
+      "soft_mention",
+      "ai_citation",
+    ];
     const emojiPattern = /[\p{Extended_Pictographic}\u2600-\u27BF]/u;
 
     for (const platform of platforms) {

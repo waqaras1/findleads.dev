@@ -85,7 +85,8 @@ function isValidTone(value: unknown): value is ReplyTone {
   return (
     value === "helpful_peer" ||
     value === "founder_story" ||
-    value === "soft_mention"
+    value === "soft_mention" ||
+    value === "ai_citation"
   );
 }
 
@@ -333,7 +334,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Upgrade to Pro ($29/mo) to unlock Founder Story and Soft Mention tones.",
+            "Upgrade to Pro ($29/mo) to unlock Founder Story, Soft Mention, and AI Citation tones.",
           code: "PRO_TONE_REQUIRED",
           freeRepliesRemaining: remaining,
         },

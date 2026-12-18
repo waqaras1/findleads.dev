@@ -8,10 +8,12 @@ import {
 import {
   ALL_PLATFORMS,
   isPlatform,
+  type MarketBrief,
   type Platform,
   type ProductProfile,
   type ScanSourcesUsed,
   type ScoredLead,
+  type TimeWindow,
 } from "@/lib/radar/types";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 
@@ -24,6 +26,12 @@ export interface RecentScanSummary {
   createdAt: string;
 }
 
+interface PersistedSourcesMeta extends Partial<ScanSourcesUsed> {
+  timeWindow?: TimeWindow;
+  excludeKeywords?: string[];
+  marketBrief?: MarketBrief | null;
+}
+
 interface PersistedScanRow {
   id: string;
   user_id?: string | null;
@@ -31,7 +39,7 @@ interface PersistedScanRow {
   product_url: string;
   profile_json: Omit<ProductProfile, "queries">;
   leads_json: ScoredLead[];
-  sources_json: Partial<ScanSourcesUsed>;
+  sources_json: PersistedSourcesMeta;
   duration_ms: number;
   created_at: string;
 }
@@ -67,6 +75,12 @@ export async function saveCompletedScan(
   try {
     const admin = createServiceRoleClient();
     if (admin) {
+      const sourcesWithMeta: PersistedSourcesMeta = {
+        ...record.sourcesUsed,
+        timeWindow: record.timeWindow ?? "30d",
+        excludeKeywords: record.excludeKeywords ?? [],
+        marketBrief: record.marketBrief ?? null,
+      };
       await admin.from("scans").upsert(
         {
           id: record.scanId,
@@ -75,7 +89,7 @@ export async function saveCompletedScan(
           product_url: record.profile.url,
           profile_json: record.profile,
           leads_json: record.scoredLeads,
-          sources_json: record.sourcesUsed,
+          sources_json: sourcesWithMeta,
           duration_ms: record.durationMs,
           created_at: record.scannedAt,
         },
@@ -166,12 +180,25 @@ export async function loadCompletedScan(
       hnAlgolia: row.sources_json?.hnAlgolia ?? true,
       stackExchange: Boolean(row.sources_json?.stackExchange),
       jinaFallback: Boolean(row.sources_json?.jinaFallback),
+      exaNeural: Boolean(row.sources_json?.exaNeural),
       llm: row.sources_json?.llm ?? "heuristic",
     };
+
+    const rawWindow = row.sources_json?.timeWindow;
+    const normalizedWindow: TimeWindow =
+      rawWindow === "7d" || rawWindow === "evergreen" ? rawWindow : "30d";
+    const normalizedExclude = Array.isArray(row.sources_json?.excludeKeywords)
+      ? row.sources_json.excludeKeywords.filter(
+          (item): item is string => typeof item === "string"
+        )
+      : [];
+    const normalizedBrief = row.sources_json?.marketBrief ?? null;
 
     const normalizedLeads: ScoredLead[] = row.leads_json.map((lead) => ({
       ...lead,
       ranksOnGoogle: Boolean(lead.ranksOnGoogle),
+      geoCandidate: Boolean(lead.geoCandidate),
+      geoReason: lead.geoReason ?? null,
       fitScore: typeof lead.fitScore === "number" ? lead.fitScore : lead.score,
       urgencyScore:
         typeof lead.urgencyScore === "number" ? lead.urgencyScore : lead.score,
@@ -186,6 +213,9 @@ export async function loadCompletedScan(
       userId: row.user_id ?? null,
       scannedAt: row.created_at,
       durationMs: row.duration_ms ?? 0,
+      timeWindow: normalizedWindow,
+      excludeKeywords: normalizedExclude,
+      marketBrief: normalizedBrief,
       profile: normalizedProfile,
       sourcesUsed: normalizedSources,
       scoredLeads: normalizedLeads,

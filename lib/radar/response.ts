@@ -1,5 +1,8 @@
 import type { CachedScanRecord } from "@/lib/radar/cache";
-import { applyServerPaywall } from "@/lib/radar/redact";
+import {
+  applyServerPaywall,
+  sanitizeMarketBriefForPaywall,
+} from "@/lib/radar/redact";
 import { ALL_PLATFORMS, type Platform, type ScanResponse } from "@/lib/radar/types";
 
 export function buildScanResponse(
@@ -36,6 +39,9 @@ export function buildScanResponse(
     scannedAt: record.scannedAt,
     durationMs: record.durationMs,
     isPro,
+    timeWindow: record.timeWindow ?? "30d",
+    excludeKeywords: record.excludeKeywords ?? [],
+    marketBrief: sanitizeMarketBriefForPaywall(record.marketBrief, publicLeads),
     profile: record.profile,
     sourcesUsed: record.sourcesUsed,
     stats: {

@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { getCachedScanByHost } from "@/lib/radar/cache";
+import { getDismissedUrlsForUser } from "@/lib/radar/dismissed";
 import { fetchAllPlatforms } from "@/lib/radar/fetchers";
+import { sanitizeExcludeKeywords } from "@/lib/radar/filters";
 import {
   buildCompetitorProfile,
   extractProductProfile,
@@ -20,6 +22,7 @@ import type {
   ProductProfile,
   ScanResponse,
   ScanStreamEvent,
+  TimeWindow,
 } from "@/lib/radar/types";
 import { sendBuyerAlertWebhook } from "@/lib/radar/webhook";
 
@@ -112,6 +115,8 @@ async function executeScanPipeline(params: {
   cacheKeyHost: string;
   productName?: string;
   customCompetitors?: string[];
+  timeWindow: TimeWindow;
+  excludeKeywords: string[];
   diffAgainstPrevious: boolean;
   userId?: string;
   isPro: boolean;
@@ -125,6 +130,8 @@ async function executeScanPipeline(params: {
     cacheKeyHost,
     productName,
     customCompetitors,
+    timeWindow,
+    excludeKeywords,
     diffAgainstPrevious,
     userId,
     isPro,
@@ -153,6 +160,10 @@ async function executeScanPipeline(params: {
     userId && diffAgainstPrevious
       ? getLatestLeadUrlsForHost(userId, cacheKeyHost)
       : Promise.resolve(new Set<string>());
+
+  const dismissedUrlsPromise = userId
+    ? getDismissedUrlsForUser(userId)
+    : Promise.resolve(undefined);
 
   let profile: ProductProfile;
   let profilerLlm: "gemini" | "openai" | "heuristic" = "heuristic";
@@ -190,9 +201,13 @@ async function executeScanPipeline(params: {
     message: "Searching 8 communities...",
   });
 
+  const dismissedUrls = await dismissedUrlsPromise;
   const { candidates, sourcesUsed: fetchSources } = await fetchAllPlatforms(
     profile,
     {
+      timeWindow,
+      excludeKeywords,
+      dismissedUrls,
       onPlatformComplete: (platform, count) => {
         onEvent?.({ type: "platform_done", platform, count });
       },
@@ -205,11 +220,13 @@ async function executeScanPipeline(params: {
     message: "Scoring buying intent...",
   });
 
-  const [{ leads: scoredLeads, llmUsed: scorerLlm }, previousUrls] =
-    await Promise.all([
-      scoreCandidates(candidates, profile, aiTrace),
-      previousUrlsPromise,
-    ]);
+  const [
+    { leads: scoredLeads, marketBrief, llmUsed: scorerLlm },
+    previousUrls,
+  ] = await Promise.all([
+    scoreCandidates(candidates, profile, aiTrace),
+    previousUrlsPromise,
+  ]);
 
   const finalScoredLeads =
     previousUrls.size > 0
@@ -224,12 +241,16 @@ async function executeScanPipeline(params: {
       scanId,
       scannedAt: new Date().toISOString(),
       durationMs: Math.max(1, Date.now() - startedAt),
+      timeWindow,
+      excludeKeywords,
+      marketBrief,
       profile: publicProfile,
       sourcesUsed: {
         serper: fetchSources.serper,
         hnAlgolia: fetchSources.hnAlgolia,
         stackExchange: fetchSources.stackExchange,
         jinaFallback: usedJinaFallback,
+        exaNeural: fetchSources.exaNeural,
         llm: scorerLlm ?? profilerLlm,
       },
       scoredLeads: finalScoredLeads,
@@ -275,6 +296,8 @@ export async function POST(request: NextRequest) {
     query?: unknown;
     productName?: unknown;
     customCompetitors?: unknown;
+    timeWindow?: unknown;
+    excludeKeywords?: unknown;
     diffAgainstPrevious?: unknown;
     bypassCache?: unknown;
   };
@@ -358,6 +381,11 @@ export async function POST(request: NextRequest) {
         .filter(Boolean)
         .slice(0, 5)
     : undefined;
+  const timeWindow: TimeWindow =
+    body.timeWindow === "7d" || body.timeWindow === "evergreen"
+      ? body.timeWindow
+      : "30d";
+  const excludeKeywords = sanitizeExcludeKeywords(body.excludeKeywords);
   const diffAgainstPrevious =
     body.diffAgainstPrevious === true || body.bypassCache === true;
   const bypassCache =
@@ -389,7 +417,12 @@ export async function POST(request: NextRequest) {
           const isPro = userCtx.isPro;
 
           if (!bypassCache) {
-            const cached = getCachedScanByHost(cacheKeyHost);
+            const cached = getCachedScanByHost(
+              cacheKeyHost,
+              timeWindow,
+              excludeKeywords,
+              customCompetitors
+            );
             if (
               cached &&
               cached.profile.scanMode === scanMode &&
@@ -418,6 +451,8 @@ export async function POST(request: NextRequest) {
             cacheKeyHost,
             productName: customProductName,
             customCompetitors,
+            timeWindow,
+            excludeKeywords,
             diffAgainstPrevious,
             userId: userCtx.user?.id,
             isPro,
@@ -459,7 +494,12 @@ export async function POST(request: NextRequest) {
     const isPro = userCtx.isPro;
 
     if (!bypassCache) {
-      const cached = getCachedScanByHost(cacheKeyHost);
+      const cached = getCachedScanByHost(
+        cacheKeyHost,
+        timeWindow,
+        excludeKeywords,
+        customCompetitors
+      );
       if (
         cached &&
         cached.profile.scanMode === scanMode &&
@@ -482,6 +522,8 @@ export async function POST(request: NextRequest) {
       cacheKeyHost,
       productName: customProductName,
       customCompetitors,
+      timeWindow,
+      excludeKeywords,
       diffAgainstPrevious,
       userId: userCtx.user?.id,
       isPro,

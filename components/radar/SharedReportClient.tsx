@@ -15,6 +15,7 @@ import {
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { LeadSortControl } from "@/components/radar/LeadSortControl";
+import { MarketSignalBrief } from "@/components/radar/MarketSignalBrief";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
 import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { trackEvent } from "@/lib/analytics/posthog";
@@ -50,6 +51,7 @@ export function SharedReportClient({
 
   const [platformFilter, setPlatformFilter] = useState<"all" | Platform>("all");
   const [sortMode, setSortMode] = useState<LeadSortMode>("intent");
+  const [activePainId, setActivePainId] = useState<string | null>(null);
 
   const [activeReplyLead, setActiveReplyLead] =
     useState<UnlockedPublicLead | null>(null);
@@ -73,9 +75,21 @@ export function SharedReportClient({
     "upgrade"
   );
 
-  const filteredLeads = scanData.leads.filter((lead) =>
-    platformFilter === "all" ? true : lead.platform === platformFilter
-  );
+  const activePainLeadIds =
+    activePainId && scanData.marketBrief
+      ? (scanData.marketBrief.topPains.find((p) => p.id === activePainId)
+          ?.leadIds ?? null)
+      : null;
+
+  const filteredLeads = scanData.leads.filter((lead) => {
+    if (platformFilter !== "all" && lead.platform !== platformFilter) {
+      return false;
+    }
+    if (activePainLeadIds && !activePainLeadIds.includes(lead.id)) {
+      return false;
+    }
+    return true;
+  });
   const sortedLeads = sortPublicLeads(filteredLeads, sortMode);
   const unlockedLeads = sortedLeads.filter(
     (lead): lead is UnlockedPublicLead => !lead.locked
@@ -420,6 +434,14 @@ export function SharedReportClient({
               <LeadSortControl value={sortMode} onChange={setSortMode} />
             </div>
 
+            {scanData.marketBrief && (
+              <MarketSignalBrief
+                brief={scanData.marketBrief}
+                activePainId={activePainId}
+                onSelectPainId={setActivePainId}
+              />
+            )}
+
             {sortedLeads.length === 0 ? (
               <div className="px-4 py-12 text-center sm:px-6">
                 <p className="text-xs text-zinc-400">
@@ -469,6 +491,20 @@ export function SharedReportClient({
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                               <SearchTrendIcon className="h-3 w-3 shrink-0" />
                               <span>Ranks on Google</span>
+                            </span>
+                          </>
+                        )}
+                        {lead.geoCandidate && (
+                          <>
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                              <span
+                                aria-hidden="true"
+                                className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                              />
+                              <span>AI Citation Fit</span>
                             </span>
                           </>
                         )}
@@ -558,6 +594,20 @@ export function SharedReportClient({
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                               <SearchTrendIcon className="h-3 w-3 shrink-0" />
                               <span>Ranks on Google</span>
+                            </span>
+                          </>
+                        )}
+                        {lead.geoCandidate && (
+                          <>
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                              <span
+                                aria-hidden="true"
+                                className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                              />
+                              <span>AI Citation Fit</span>
                             </span>
                           </>
                         )}

@@ -1,3 +1,4 @@
+import { evaluateGeoCitationFit } from "./geo.ts";
 import {
   callStructuredJson,
   type LlmProvider,
@@ -6,6 +7,8 @@ import {
 import type {
   BuyerStage,
   IntentType,
+  MarketBrief,
+  MarketPainCluster,
   ProductProfile,
   RawCandidatePost,
   ScoredLead,
@@ -26,8 +29,17 @@ interface LlmScoredItem {
   supportingQuote?: string | null;
 }
 
+interface LlmMarketPainItem {
+  label?: string;
+  leadIds?: string[];
+}
+
 interface LlmScorerResponse {
   results?: LlmScoredItem[];
+  marketBrief?: {
+    topPains?: LlmMarketPainItem[];
+    switchingCatalyst?: string;
+  };
 }
 
 const BUYER_REQUEST_PATTERNS = [
@@ -231,6 +243,14 @@ function scoreCandidateHeuristically(
     replyAngle = `Answer their core requirement directly first, then offer ${profile.productName} as one concrete option.`;
   }
 
+  const geoFit = evaluateGeoCitationFit({
+    platform: candidate.platform,
+    title: candidate.title,
+    score: finalScore,
+    intentType,
+    ranksOnGoogle: Boolean(candidate.ranksOnGoogle),
+  });
+
   return {
     ...candidate,
     score: finalScore,
@@ -244,6 +264,148 @@ function scoreCandidateHeuristically(
       candidate.title,
       candidate.snippet
     ),
+    geoCandidate: geoFit.geoCandidate,
+    geoReason: geoFit.geoReason,
+  };
+}
+
+function resolveTopCommunity(leads: readonly ScoredLead[]): string {
+  if (leads.length === 0) return "None detected";
+  const counts = new Map<string, number>();
+  for (const lead of leads) {
+    const label = lead.community.trim();
+    if (!label) continue;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  let top = leads[0].community;
+  let maxCount = 0;
+  for (const [community, count] of counts.entries()) {
+    if (count > maxCount) {
+      top = community;
+      maxCount = count;
+    }
+  }
+  return top;
+}
+
+export function buildFallbackMarketBrief(
+  leads: readonly ScoredLead[],
+  profile: Omit<ProductProfile, "queries">
+): MarketBrief | null {
+  if (leads.length === 0) return null;
+
+  const topCommunity = resolveTopCommunity(leads);
+  const clusters: MarketPainCluster[] = [];
+
+  const switchLeads = leads.filter(
+    (lead) => lead.intentType === "Competitor Switch"
+  );
+  const toolLeads = leads.filter((lead) => lead.intentType === "Tool Request");
+  const painLeads = leads.filter((lead) => lead.intentType === "Pain Point");
+  const geoLeads = leads.filter((lead) => Boolean(lead.geoCandidate));
+
+  if (switchLeads.length > 0) {
+    const primaryComp = profile.competitors[0];
+    clusters.push({
+      id: "cluster-switch",
+      label: primaryComp
+        ? `${primaryComp} switching`
+        : "Competitor switching",
+      count: switchLeads.length,
+      leadIds: switchLeads.map((lead) => lead.id),
+    });
+  }
+
+  if (toolLeads.length > 0) {
+    clusters.push({
+      id: "cluster-tool",
+      label: `${profile.category} recommendations`,
+      count: toolLeads.length,
+      leadIds: toolLeads.map((lead) => lead.id),
+    });
+  }
+
+  if (painLeads.length > 0) {
+    clusters.push({
+      id: "cluster-pain",
+      label: profile.painKeywords[0]
+        ? `${profile.painKeywords[0]} friction`
+        : "Workflow bottlenecks",
+      count: painLeads.length,
+      leadIds: painLeads.map((lead) => lead.id),
+    });
+  }
+
+  if (geoLeads.length > 0 && clusters.length < 4) {
+    clusters.push({
+      id: "cluster-geo",
+      label: "AI search threads",
+      count: geoLeads.length,
+      leadIds: geoLeads.map((lead) => lead.id),
+    });
+  }
+
+  const switchingCatalyst =
+    switchLeads.length > 0 && profile.competitors[0]
+      ? `Buyers are actively comparing alternatives to ${profile.competitors[0]} in ${topCommunity}.`
+      : `Buyers are asking for practical ${profile.category.toLowerCase()} recommendations across ${topCommunity}.`;
+
+  return {
+    topPains: clusters.slice(0, 4),
+    switchingCatalyst: switchingCatalyst.slice(0, 140),
+    topCommunity,
+  };
+}
+
+function buildGroundedMarketBrief(
+  leads: readonly ScoredLead[],
+  profile: Omit<ProductProfile, "queries">,
+  llmBrief?: LlmScorerResponse["marketBrief"]
+): MarketBrief | null {
+  const fallback = buildFallbackMarketBrief(leads, profile);
+  if (!fallback) return null;
+  if (!llmBrief) return fallback;
+
+  const validLeadIds = new Set(leads.map((lead) => lead.id));
+  const groundedPains: MarketPainCluster[] = [];
+
+  if (Array.isArray(llmBrief.topPains)) {
+    llmBrief.topPains.forEach((pain, idx) => {
+      const label =
+        typeof pain?.label === "string"
+          ? pain.label.replace(/\s+/g, " ").trim().slice(0, 44)
+          : "";
+      const leadIds = Array.isArray(pain?.leadIds)
+        ? Array.from(
+            new Set(
+              pain.leadIds.filter(
+                (id): id is string =>
+                  typeof id === "string" && validLeadIds.has(id)
+              )
+            )
+          )
+        : [];
+      if (label && leadIds.length > 0) {
+        groundedPains.push({
+          id: `pain-${idx + 1}`,
+          label,
+          count: leadIds.length,
+          leadIds,
+        });
+      }
+    });
+  }
+
+  const cleanCatalyst =
+    typeof llmBrief.switchingCatalyst === "string" &&
+    llmBrief.switchingCatalyst.trim().length >= 16
+      ? llmBrief.switchingCatalyst.replace(/\s+/g, " ").trim().slice(0, 140)
+      : fallback.switchingCatalyst;
+
+  return {
+    topPains: groundedPains.length > 0 ? groundedPains.slice(0, 4) : fallback.topPains,
+    switchingCatalyst: cleanCatalyst,
+    topCommunity: fallback.topCommunity,
   };
 }
 
@@ -253,10 +415,11 @@ export async function scoreCandidates(
   trace?: Omit<LlmTraceContext, "name">
 ): Promise<{
   leads: ScoredLead[];
+  marketBrief: MarketBrief | null;
   llmUsed: LlmProvider | null;
 }> {
   if (candidates.length === 0) {
-    return { leads: [], llmUsed: null };
+    return { leads: [], marketBrief: null, llmUsed: null };
   }
 
   const heuristicMap = new Map<string, ScoredLead>();
@@ -269,11 +432,12 @@ export async function scoreCandidates(
 
   const systemPrompt = [
     `Evaluate threads for buying intent for ${profile.productName} (${profile.oneLiner}).`,
-    "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, buyerStage, matchReason, replyAngle, supportingQuote }] }.",
+    "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, buyerStage, matchReason, replyAngle, supportingQuote }], marketBrief: { topPains: [{ label, leadIds }], switchingCatalyst } }.",
     "- score/fitScore/urgencyScore: 1.0-10.0 (9+: active ask/switch; 7.5-8.9: strong pain; 5.2-7.4: moderate; <5.2: noise/job/news).",
     "- intentType: 'Tool Request' | 'Competitor Switch' | 'Pain Point'.",
     "- buyerStage: 'Evaluating Now' | 'Comparing Options' | 'Exploring'.",
     "- For score >= 5.2: concise matchReason (<=100 chars), non-promotional 1-line replyAngle (<=115 chars), & verbatim supportingQuote (<=120 chars, or null). For < 5.2, set null.",
+    "- marketBrief.topPains: up to 4 short theme labels (<=36 chars) grouping matching candidate ids; switchingCatalyst: 1 crisp sentence (<=130 chars) summarizing why buyers are switching right now.",
   ].join("\n");
 
   const compactCandidates = candidates.slice(0, 18).map((c) => ({
@@ -342,15 +506,24 @@ export async function scoreCandidates(
             ? llmItem.replyAngle.trim().slice(0, 115)
             : heuristic.replyAngle ?? null;
 
+        const intentType = normalizeIntentType(
+          llmItem.intentType,
+          heuristic.intentType
+        );
+        const geoFit = evaluateGeoCitationFit({
+          platform: candidate.platform,
+          title: candidate.title,
+          score: cleanScore,
+          intentType,
+          ranksOnGoogle: Boolean(candidate.ranksOnGoogle),
+        });
+
         scoredById.set(candidate.id, {
           ...candidate,
           score: cleanScore,
           fitScore,
           urgencyScore,
-          intentType: normalizeIntentType(
-            llmItem.intentType,
-            heuristic.intentType
-          ),
+          intentType,
           buyerStage: normalizeBuyerStage(
             llmItem.buyerStage,
             heuristic.buyerStage ?? "Comparing Options"
@@ -361,6 +534,8 @@ export async function scoreCandidates(
             llmItem.supportingQuote,
             heuristic.supportingQuote
           ),
+          geoCandidate: geoFit.geoCandidate,
+          geoReason: geoFit.geoReason,
         });
       } else {
         scoredById.set(candidate.id, heuristic);
@@ -380,8 +555,15 @@ export async function scoreCandidates(
     })
     .slice(0, MAX_RETURNED_LEADS);
 
+  const marketBrief = buildGroundedMarketBrief(
+    filtered,
+    profile,
+    llmResult?.data?.marketBrief
+  );
+
   return {
     leads: filtered,
+    marketBrief,
     llmUsed: llmResult ? llmResult.provider : null,
   };
 }

@@ -6,12 +6,14 @@ import {
   listCachedScansForUser,
   setCachedScan,
 } from "./cache.ts";
+import { getCommunityNormCue } from "./community-norms.ts";
 import { extractDomainPreview } from "./domain.ts";
 import {
   matchesExpectedPlatform,
   unwrapSearchResultUrl,
 } from "./fetchers.ts";
 import { isNoiseOrSelfPromo } from "./filters.ts";
+import { evaluateGeoCitationFit } from "./geo.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
@@ -400,4 +402,52 @@ test("extractDomainPreview normalizes valid domains and rejects partial or unsaf
   assert.equal(extractDomainPreview("127.0.0.1"), null);
   assert.equal(extractDomainPreview("cal.c"), null);
   assert.equal(extractDomainPreview("not a url"), null);
+});
+
+test("evaluateGeoCitationFit detects high-citation discussion threads and avoids ephemeral social posts", () => {
+  const redditMatch = evaluateGeoCitationFit({
+    platform: "reddit",
+    title: "Best alternative to Jira for fast startups?",
+    score: 8.8,
+    intentType: "Competitor Switch",
+    ranksOnGoogle: true,
+  });
+  assert.equal(redditMatch.geoCandidate, true);
+  assert.ok(redditMatch.geoReason?.includes("Google"));
+
+  const xPost = evaluateGeoCitationFit({
+    platform: "x",
+    title: "Looking for best Jira alternative right now",
+    score: 9.2,
+    intentType: "Competitor Switch",
+    ranksOnGoogle: true,
+  });
+  assert.equal(xPost.geoCandidate, false);
+  assert.equal(xPost.geoReason, null);
+});
+
+test("getCommunityNormCue returns specific subreddit/community cues and strictLinks flag", () => {
+  const saasCue = getCommunityNormCue("reddit", "r/SaaS");
+  assert.equal(saasCue.strictLinks, true);
+  assert.ok(saasCue.summary.toLowerCase().includes("r/saas"));
+
+  const xCue = getCommunityNormCue("x", "@founder");
+  assert.equal(xCue.strictLinks, false);
+  assert.ok(xCue.summary.length > 15);
+});
+
+test("isNoiseOrSelfPromo drops threads matching excludeKeywords", () => {
+  const candidate = {
+    url: "https://www.reddit.com/r/SaaS/comments/xyz/pricing_issue",
+    title: "Need an enterprise compliance vendor for healthcare teams",
+    snippet:
+      "We are actively evaluating alternatives to our current billing stack for Q2.",
+  };
+
+  assert.equal(isNoiseOrSelfPromo(candidate, "linear.app", []), false);
+  assert.equal(
+    isNoiseOrSelfPromo(candidate, "linear.app", ["healthcare"]),
+    true
+  );
+  assert.equal(isNoiseOrSelfPromo(candidate, "linear.app", ["crypto"]), false);
 });

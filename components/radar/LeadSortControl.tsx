@@ -15,7 +15,7 @@ export function LeadSortControl({ value, onChange }: LeadSortControlProps) {
     <div
       role="group"
       aria-label="Sort buyer threads"
-      className="inline-flex shrink-0 items-center rounded-full border border-white/[0.09] bg-[#111114] p-0.5"
+      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl border border-white/[0.09] bg-[#111114] p-0.5 sm:rounded-full"
     >
       {LEAD_SORT_OPTIONS.map((option) => {
         const isActive = value === option.id;
@@ -25,7 +25,7 @@ export function LeadSortControl({ value, onChange }: LeadSortControlProps) {
             type="button"
             aria-pressed={isActive}
             onClick={() => onChange(option.id)}
-            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+            className={`cursor-pointer rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:px-2.5 ${
               isActive
                 ? "bg-white/[0.08] text-white"
                 : "text-zinc-400 hover:text-zinc-200"

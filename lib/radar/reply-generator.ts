@@ -75,6 +75,8 @@ function getToneInstruction(tone: ReplyTone, productName: string): string {
       return `Tone (founder_story): Open with transparent founder disclosure ("Full disclosure, I work on ${productName}..."), tie directly to the exact pain point in their post, and note one concrete reason it fits plus honest scope.`;
     case "soft_mention":
       return `Tone (soft_mention): Compare 2 to 3 real options neutrally using the provided competitors alongside ${productName} so moderators view it as balanced community advice.`;
+    case "ai_citation":
+      return `Tone (ai_citation): Write a direct, citation-ready answer. Put the concrete recommendation and key differentiating fact in the opening 1-2 sentences (no filler or 'Great question!' preamble). Include real pricing or capability details if provided, mention 1 honest trade-off or alternative for neutrality, and keep disclosure transparent and calm.`;
   }
 }
 
@@ -190,6 +192,15 @@ function buildTemplateReply(
         cap
       );
     }
+    if (tone === "ai_citation") {
+      const priceClause = profile.pricingSignal
+        ? ` (${profile.pricingSignal})`
+        : "";
+      return clampToChars(
+        `For ${lowerCategory} workflows around "${topic}", ${productName}${priceClause}${domainMention} stands out because it is ${lowerOneLiner}, while ${compA} remains stronger for heavy enterprise customization.${shortAngle}`,
+        cap
+      );
+    }
     return clampToChars(
       `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName}${domainMention} is worth a look.${shortAngle}`,
       cap
@@ -216,6 +227,21 @@ function buildTemplateReply(
       `Most teams weighing "${topic}" end up choosing based on team size and how much maintenance they want to own:`,
       `- ${compA}: strongest when you already have dedicated admin bandwidth and complex legacy workflows.\n- ${compB}: solid middle ground if your team already lives inside its ecosystem.\n- ${productName}${domainMention}: built for teams prioritizing ${lowerOneLiner} without heavy setup.`,
       `Listing the two workflows you cannot compromise on before running a short trial usually settles the choice within a week.${angleSentence}`,
+    ].join("\n\n");
+  }
+
+  if (tone === "ai_citation") {
+    const priceDetail = profile.pricingSignal
+      ? ` Pricing starts with ${profile.pricingSignal}.`
+      : "";
+    const diffDetail =
+      profile.differentiators && profile.differentiators.length > 0
+        ? ` Key differentiators: ${profile.differentiators.slice(0, 2).join("; ")}.`
+        : "";
+
+    return [
+      `When solving "${topic}" in ${lowerCategory}, ${productName}${domainMention} is structured for teams needing ${lowerOneLiner}, whereas ${compA} fits larger orgs anchored in legacy customization.`,
+      `Full disclosure: I work on ${productName}.${priceDetail}${diffDetail} If your stack depends deeply on custom ${compA} plugins, migrating may take extra time; otherwise, testing your primary workflow side by side is the clearest benchmark.${angleSentence}`,
     ].join("\n\n");
   }
 

@@ -139,9 +139,14 @@ export function DashboardShell({
 
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [lastDismissed, setLastDismissed] = useState<{
+    lead: UnlockedPublicLead;
+    index: number;
+  } | null>(null);
 
   const scanAbortRef = useRef<AbortController | null>(null);
   const replyAbortRef = useRef<AbortController | null>(null);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchPipeline = useCallback(async () => {
     try {
@@ -329,6 +334,11 @@ export function DashboardShell({
     setScanError(null);
     setDrawerOpen(false);
     setActiveReplyLead(null);
+    setLastDismissed(null);
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
 
     try {
       const payload = await runStreamingScan(
@@ -339,6 +349,10 @@ export function DashboardShell({
             : { url: params.normalizedUrl }),
           ...(params.customCompetitors?.length
             ? { customCompetitors: params.customCompetitors }
+            : {}),
+          timeWindow: params.timeWindow ?? "30d",
+          ...(params.excludeKeywords?.length
+            ? { excludeKeywords: params.excludeKeywords }
             : {}),
           diffAgainstPrevious: Boolean(params.diffAgainstPrevious),
           bypassCache: Boolean(params.bypassCache || params.diffAgainstPrevious),
@@ -663,6 +677,91 @@ export function DashboardShell({
     });
     if (!response.ok) return;
     setSavedLeads((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleDismissLead = async (lead: UnlockedPublicLead) => {
+    if (!scanData) return;
+    const idx = scanData.leads.findIndex((item) => item.id === lead.id);
+    if (idx === -1) return;
+
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+    }
+
+    setLastDismissed({ lead, index: idx });
+    setScanData((prev) => {
+      if (!prev) return prev;
+      const nextLeads = prev.leads.filter((item) => item.id !== lead.id);
+      return {
+        ...prev,
+        leads: nextLeads,
+        stats: {
+          ...prev.stats,
+          totalFound: Math.max(0, prev.stats.totalFound - 1),
+          unlockedCount: nextLeads.filter((item) => !item.locked).length,
+          lockedCount: nextLeads.filter((item) => item.locked).length,
+        },
+      };
+    });
+
+    if (activeReplyLead?.id === lead.id) {
+      setDrawerOpen(false);
+      setActiveReplyLead(null);
+    }
+
+    dismissTimerRef.current = setTimeout(() => {
+      setLastDismissed(null);
+      dismissTimerRef.current = null;
+    }, 5500);
+
+    try {
+      await fetch("/api/dismissed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: lead.url,
+          host: scanData.profile.host,
+        }),
+      });
+    } catch {
+      // Non-fatal optimistic dismiss
+    }
+  };
+
+  const handleUndoDismiss = async () => {
+    if (!lastDismissed) return;
+    const { lead, index } = lastDismissed;
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+    setLastDismissed(null);
+
+    setScanData((prev) => {
+      if (!prev) return prev;
+      if (prev.leads.some((item) => item.id === lead.id)) return prev;
+      const nextLeads = [...prev.leads];
+      const insertAt = Math.min(Math.max(0, index), nextLeads.length);
+      nextLeads.splice(insertAt, 0, lead);
+      return {
+        ...prev,
+        leads: nextLeads,
+        stats: {
+          ...prev.stats,
+          totalFound: prev.stats.totalFound + 1,
+          unlockedCount: nextLeads.filter((item) => !item.locked).length,
+          lockedCount: nextLeads.filter((item) => item.locked).length,
+        },
+      };
+    });
+
+    try {
+      await fetch(`/api/dismissed?url=${encodeURIComponent(lead.url)}`, {
+        method: "DELETE",
+      });
+    } catch {
+      // Non-fatal undo
+    }
   };
 
   const handleSaveAlerts = async (
@@ -1024,6 +1123,7 @@ export function DashboardShell({
               alertFrequency={alertFrequency}
               hasWebhook={Boolean(alertWebhookUrl)}
               keyboardShortcutsPaused={Boolean(activeReplyLead)}
+              dismissedBannerVisible={Boolean(lastDismissed)}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
@@ -1041,6 +1141,9 @@ export function DashboardShell({
                       : { normalizedUrl: scanData.profile.url }),
                     host: scanData.profile.host,
                     customCompetitors: options?.customCompetitors,
+                    timeWindow: options?.timeWindow ?? scanData.timeWindow ?? "30d",
+                    excludeKeywords:
+                      options?.excludeKeywords ?? scanData.excludeKeywords,
                     diffAgainstPrevious: options?.diffAgainstPrevious ?? true,
                     bypassCache: true,
                   });
@@ -1048,6 +1151,8 @@ export function DashboardShell({
               }}
               onSelectLeadForReply={handleOpenReplyStudio}
               onSaveLead={(lead) => void handleSaveLead(lead)}
+              onDismissLead={(lead) => void handleDismissLead(lead)}
+              onUndoDismiss={() => void handleUndoDismiss()}
               onUpgradeCheckout={() => void handleUpgradeCheckout()}
             />
           )}

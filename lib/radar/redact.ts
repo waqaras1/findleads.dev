@@ -1,5 +1,6 @@
 import {
   PLATFORM_DISPLAY_NAMES,
+  type MarketBrief,
   type PublicLead,
   type ScoredLead,
 } from "./types.ts";
@@ -11,6 +12,7 @@ export function applyServerPaywall(
 ): PublicLead[] {
   return leads.map((lead, index) => {
     const ranksOnGoogle = Boolean(lead.ranksOnGoogle);
+    const geoCandidate = Boolean(lead.geoCandidate);
 
     if (isPro || index < freeLimit) {
       return {
@@ -23,6 +25,8 @@ export function applyServerPaywall(
         fitScore: lead.fitScore,
         urgencyScore: lead.urgencyScore,
         ranksOnGoogle,
+        geoCandidate,
+        geoReason: lead.geoReason ?? null,
         intentType: lead.intentType,
         buyerStage: lead.buyerStage ?? "Comparing Options",
         ...(lead.isNew !== undefined ? { isNew: Boolean(lead.isNew) } : {}),
@@ -45,6 +49,8 @@ export function applyServerPaywall(
       postedTimestamp: lead.postedTimestamp ?? null,
       score: lead.score,
       ranksOnGoogle,
+      geoCandidate,
+      geoReason: null,
       intentType: lead.intentType,
       buyerStage: lead.buyerStage ?? "Comparing Options",
       ...(lead.isNew !== undefined ? { isNew: Boolean(lead.isNew) } : {}),
@@ -59,4 +65,31 @@ export function applyServerPaywall(
       redactedTitleHint: `High-intent ${lead.intentType} thread on ${PLATFORM_DISPLAY_NAMES[lead.platform]} — hidden on Free plan`,
     };
   });
+}
+
+export function sanitizeMarketBriefForPaywall(
+  brief: MarketBrief | null | undefined,
+  publicLeads: readonly PublicLead[]
+): MarketBrief | null {
+  if (!brief) return null;
+
+  const validLeadIds = new Set(publicLeads.map((lead) => lead.id));
+  const sanitizedPains = brief.topPains
+    .map((cluster) => {
+      const leadIds = cluster.leadIds.filter((id) => validLeadIds.has(id));
+      const count = Math.max(cluster.count, leadIds.length);
+      return {
+        id: cluster.id,
+        label: cluster.label.trim().slice(0, 44),
+        count,
+        leadIds,
+      };
+    })
+    .filter((cluster) => Boolean(cluster.label) && cluster.count > 0);
+
+  return {
+    topPains: sanitizedPains.slice(0, 4),
+    switchingCatalyst: brief.switchingCatalyst.trim().slice(0, 140),
+    topCommunity: brief.topCommunity.trim() || "Multiple communities",
+  };
 }

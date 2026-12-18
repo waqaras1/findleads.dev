@@ -131,3 +131,39 @@ create policy "saved_leads_delete_own"
   for delete
   to authenticated
   using (auth.uid() = user_id);
+
+-- 4. Persistent Dismissed Leads
+create table if not exists public.dismissed_leads (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  normalized_url text not null,
+  host text,
+  created_at timestamptz not null default now(),
+  unique (user_id, normalized_url)
+);
+
+create index if not exists dismissed_leads_user_created_idx
+  on public.dismissed_leads (user_id, created_at desc);
+
+alter table public.dismissed_leads enable row level security;
+
+drop policy if exists "dismissed_leads_select_own" on public.dismissed_leads;
+create policy "dismissed_leads_select_own"
+  on public.dismissed_leads
+  for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "dismissed_leads_insert_own" on public.dismissed_leads;
+create policy "dismissed_leads_insert_own"
+  on public.dismissed_leads
+  for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "dismissed_leads_delete_own" on public.dismissed_leads;
+create policy "dismissed_leads_delete_own"
+  on public.dismissed_leads
+  for delete
+  to authenticated
+  using (auth.uid() = user_id);

@@ -204,6 +204,8 @@ test("sortPublicLeads sorts by intent, newest, and google while keeping unlocked
       url: "https://reddit.com/r/startups/comments/abc/test",
       matchReason: "Pain point",
       supportingQuote: null,
+      geoCandidate: true,
+      geoReason: "Top-3 Google thread on Reddit — strong AI answer citation odds.",
     },
     {
       id: "unlocked-newest-low",
@@ -223,6 +225,8 @@ test("sortPublicLeads sorts by intent, newest, and google while keeping unlocked
       url: "https://x.com/user/status/123",
       matchReason: "Fresh ask",
       supportingQuote: null,
+      geoCandidate: false,
+      geoReason: null,
     },
   ];
 
@@ -251,6 +255,17 @@ test("sortPublicLeads sorts by intent, newest, and google while keeping unlocked
   const byGoogle = sortPublicLeads(sampleLeads, "google");
   assert.deepEqual(
     byGoogle.map((l) => l.id),
+    [
+      "unlocked-mid-google",
+      "unlocked-older-high",
+      "unlocked-newest-low",
+      "locked-newest-top",
+    ]
+  );
+
+  const byGeo = sortPublicLeads(sampleLeads, "geo");
+  assert.deepEqual(
+    byGeo.map((l) => l.id),
     [
       "unlocked-mid-google",
       "unlocked-older-high",

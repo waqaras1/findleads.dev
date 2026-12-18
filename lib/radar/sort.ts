@@ -1,6 +1,6 @@
 import type { PublicLead } from "./types.ts";
 
-export type LeadSortMode = "intent" | "newest" | "google";
+export type LeadSortMode = "intent" | "newest" | "google" | "geo";
 
 export const LEAD_SORT_OPTIONS: ReadonlyArray<{
   id: LeadSortMode;
@@ -9,6 +9,7 @@ export const LEAD_SORT_OPTIONS: ReadonlyArray<{
   { id: "intent", label: "Highest Intent" },
   { id: "newest", label: "Newest" },
   { id: "google", label: "Ranks on Google" },
+  { id: "geo", label: "AI Citation" },
 ];
 
 export function parseRelativeAgeMinutes(postedAt: string): number {
@@ -36,7 +37,10 @@ export function parseRelativeAgeMinutes(postedAt: string): number {
 
   const parsedMs = Date.parse(postedAt);
   if (Number.isFinite(parsedMs)) {
-    const diffMinutes = Math.max(0, Math.round((Date.now() - parsedMs) / 60_000));
+    const diffMinutes = Math.max(
+      0,
+      Math.round((Date.now() - parsedMs) / 60_000)
+    );
     return diffMinutes;
   }
 
@@ -73,6 +77,21 @@ export function sortPublicLeads<T extends PublicLead>(
     }
 
     if (mode === "google") {
+      const googleDiff =
+        Number(Boolean(b.ranksOnGoogle)) - Number(Boolean(a.ranksOnGoogle));
+      if (googleDiff !== 0) return googleDiff;
+      const scoreDiff = b.score - a.score;
+      if (scoreDiff !== 0) return scoreDiff;
+      return (
+        getLeadRecencyEpochMs(b, referenceNowMs) -
+        getLeadRecencyEpochMs(a, referenceNowMs)
+      );
+    }
+
+    if (mode === "geo") {
+      const geoDiff =
+        Number(Boolean(b.geoCandidate)) - Number(Boolean(a.geoCandidate));
+      if (geoDiff !== 0) return geoDiff;
       const googleDiff =
         Number(Boolean(b.ranksOnGoogle)) - Number(Boolean(a.ranksOnGoogle));
       if (googleDiff !== 0) return googleDiff;

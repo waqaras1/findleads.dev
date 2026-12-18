@@ -14,6 +14,7 @@ import {
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
+import { getCommunityNormCue } from "@/lib/radar/community-norms";
 import {
   defaultIncludeLinkForPlatform,
   evaluateReplySafety,
@@ -147,6 +148,7 @@ export function ReplyStudioDrawer({
     isFreeQuotaExhausted && Boolean(draft?.replyText || composerText.trim());
   const showDefaultLinkOffHint =
     !defaultIncludeLinkForPlatform(lead.platform) && !includeLink;
+  const communityNorm = getCommunityNormCue(lead.platform, lead.community);
 
   let quotaLabel = "1 free draft";
   if (isPro) {
@@ -366,6 +368,20 @@ export function ReplyStudioDrawer({
                     </span>
                   </>
                 )}
+                {lead.geoCandidate && (
+                  <>
+                    <span className="text-zinc-700" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+                      />
+                      <span>AI Citation Fit</span>
+                    </span>
+                  </>
+                )}
                 {typeof lead.fitScore === "number" &&
                   typeof lead.urgencyScore === "number" && (
                     <>
@@ -405,13 +421,24 @@ export function ReplyStudioDrawer({
                 {lead.replyAngle}
               </p>
             )}
+            <div className="mt-2 flex items-start gap-2 border-t border-white/[0.06] pt-2 text-[11.5px] leading-[1.45] text-zinc-400">
+              {communityNorm.strictLinks ? (
+                <AlertCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400"
+                />
+              )}
+              <span>{communityNorm.summary}</span>
+            </div>
           </div>
 
           <div className="space-y-2.5">
             <div
               role="tablist"
               aria-label="Reply tone"
-              className="flex flex-wrap gap-1 rounded-xl border border-white/[0.08] bg-[#111114] p-1 sm:grid sm:grid-cols-3 sm:gap-1.5"
+              className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#111114] p-1 sm:grid-cols-4 sm:gap-1.5"
             >
               {TONE_OPTIONS.map((option) => {
                 const isSelected = activeTone === option.id;

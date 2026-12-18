@@ -31,6 +31,12 @@ export const TONE_OPTIONS: readonly ToneOptionMeta[] = [
     description: "Neutral comparison alongside 2-3 alternatives.",
     proOnly: true,
   },
+  {
+    id: "ai_citation",
+    label: "AI Citation",
+    description: "Direct answer format built for AI search citations.",
+    proOnly: true,
+  },
 ];
 
 const AI_CLICHE_PHRASES = [

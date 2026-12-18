@@ -766,6 +766,20 @@ export function PeekingRadarFrame({
                                 </span>
                               </>
                             )}
+                            {lead.geoCandidate && (
+                              <>
+                                <span className="text-zinc-700" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                                  />
+                                  <span>AI Citation Fit</span>
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <h3 className="text-[14px] font-medium leading-[1.45] text-white sm:text-[14.5px]">
@@ -874,6 +888,20 @@ export function PeekingRadarFrame({
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                                 <SearchTrendIcon className="h-3 w-3 shrink-0" />
                                 <span>Ranks on Google</span>
+                              </span>
+                            </>
+                          )}
+                          {lead.geoCandidate && (
+                            <>
+                              <span className="text-zinc-700" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                                <span
+                                  aria-hidden="true"
+                                  className="h-[5px] w-[5px] rounded-full bg-[#10B981]"
+                                />
+                                <span>AI Citation Fit</span>
                               </span>
                             </>
                           )}

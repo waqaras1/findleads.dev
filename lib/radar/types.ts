@@ -47,7 +47,26 @@ export type IntentType =
 
 export type BuyerStage = "Evaluating Now" | "Comparing Options" | "Exploring";
 
-export type ReplyTone = "helpful_peer" | "founder_story" | "soft_mention";
+export type TimeWindow = "7d" | "30d" | "evergreen";
+
+export type ReplyTone =
+  | "helpful_peer"
+  | "founder_story"
+  | "soft_mention"
+  | "ai_citation";
+
+export interface MarketPainCluster {
+  id: string;
+  label: string;
+  count: number;
+  leadIds: string[];
+}
+
+export interface MarketBrief {
+  topPains: MarketPainCluster[];
+  switchingCatalyst: string;
+  topCommunity: string;
+}
 
 export type PipelineStatus = "new" | "replied" | "won";
 
@@ -156,6 +175,8 @@ export interface ScoredLead extends RawCandidatePost {
   matchReason: string;
   replyAngle?: string | null;
   supportingQuote: string | null;
+  geoCandidate?: boolean;
+  geoReason?: string | null;
   isNew?: boolean;
 }
 
@@ -180,6 +201,8 @@ export interface UnlockedPublicLead {
   matchReason: string;
   replyAngle?: string | null;
   supportingQuote: string | null;
+  geoCandidate?: boolean;
+  geoReason?: string | null;
 }
 
 export interface LockedPublicLead {
@@ -201,6 +224,8 @@ export interface LockedPublicLead {
   matchReason: null;
   replyAngle?: null;
   supportingQuote: null;
+  geoCandidate?: boolean;
+  geoReason?: null;
   redactedTitleHint: string;
 }
 
@@ -211,6 +236,7 @@ export interface ScanSourcesUsed {
   hnAlgolia: boolean;
   stackExchange: boolean;
   jinaFallback: boolean;
+  exaNeural?: boolean;
   llm: "gemini" | "openai" | "heuristic";
 }
 
@@ -219,6 +245,9 @@ export interface ScanResponse {
   scannedAt: string;
   durationMs: number;
   isPro: boolean;
+  timeWindow?: TimeWindow;
+  excludeKeywords?: string[];
+  marketBrief?: MarketBrief | null;
   profile: Omit<ProductProfile, "queries">;
   sourcesUsed: ScanSourcesUsed;
   stats: {

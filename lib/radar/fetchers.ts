@@ -1,16 +1,31 @@
-import { isNoiseOrSelfPromo } from "./filters.ts";
+import {
+  isNoiseOrSelfPromo,
+  sanitizeExcludeKeywords,
+} from "./filters.ts";
 import { decodeHtmlEntities } from "./scrape.ts";
 import {
   ALL_PLATFORMS,
   type Platform,
   type ProductProfile,
   type RawCandidatePost,
+  type TimeWindow,
 } from "./types.ts";
 
 const FETCH_TIMEOUT_MS = 3_400;
 const SO_TIMEOUT_MS = 3_000;
+const EXA_TIMEOUT_MS = 4_500;
 const MAX_CANDIDATES = 24;
-const SIX_MONTHS_SECONDS = 180 * 24 * 60 * 60;
+const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60;
+const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60;
+
+const EXA_INCLUDE_DOMAINS = [
+  "reddit.com",
+  "news.ycombinator.com",
+  "bsky.app",
+  "github.com",
+  "indiehackers.com",
+  "stackoverflow.com",
+] as const;
 
 type SerperPlatform =
   | "reddit"
@@ -348,8 +363,13 @@ function parseGitHubCommunity(url: string): string {
 async function querySerper(
   apiKey: string,
   q: string,
-  tbs: "qdr:m" | "qdr:y"
+  tbs?: "qdr:w" | "qdr:m"
 ): Promise<SerperOrganicResult[]> {
+  const payload: { q: string; num: number; tbs?: string } = { q, num: 8 };
+  if (tbs) {
+    payload.tbs = tbs;
+  }
+
   const response = await fetch("https://google.serper.dev/search", {
     method: "POST",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -357,7 +377,7 @@ async function querySerper(
       "Content-Type": "application/json",
       "X-API-KEY": apiKey,
     },
-    body: JSON.stringify({ q, num: 8, tbs }),
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok) return [];
@@ -436,19 +456,36 @@ const SERPER_PREFIX_BY_PLATFORM: Record<SerperPlatform, string> = {
   indiehackers: "site:indiehackers.com/post/",
 };
 
+function buildSerperNegativeSuffix(excludeKeywords: readonly string[]): string {
+  const tokens = excludeKeywords
+    .slice(0, 4)
+    .map((word) => word.trim().replace(/\s+/g, ""))
+    .filter((word) => word.length >= 2);
+  if (tokens.length === 0) return "";
+  return ` ${tokens.map((token) => `-${token}`).join(" ")}`;
+}
+
 async function fetchSerperPlatform(
   apiKey: string,
   platform: SerperPlatform,
-  queries: string[]
+  queries: string[],
+  timeWindow: TimeWindow,
+  excludeKeywords: readonly string[]
 ): Promise<RawCandidatePost[]> {
   const prefix = SERPER_PREFIX_BY_PLATFORM[platform];
+  const negativeSuffix = buildSerperNegativeSuffix(excludeKeywords);
   const trimmedQueries = queries.map((q) => q.trim()).filter(Boolean);
   if (trimmedQueries.length === 0) return [];
 
-  const tasks = trimmedQueries.map(async (rawQuery, idx) => {
-    const fullQuery = `${prefix} (${rawQuery})`;
-    const tbs: "qdr:m" | "qdr:y" =
-      trimmedQueries.length > 1 && idx === 0 ? "qdr:m" : "qdr:y";
+  const tbs: "qdr:w" | "qdr:m" | undefined =
+    timeWindow === "7d"
+      ? "qdr:w"
+      : timeWindow === "30d"
+        ? "qdr:m"
+        : undefined;
+
+  const tasks = trimmedQueries.map(async (rawQuery) => {
+    const fullQuery = `${prefix} (${rawQuery})${negativeSuffix}`;
     const organic = await querySerper(apiKey, fullQuery, tbs);
     return serperResultsToCandidates(organic, platform);
   });
@@ -530,7 +567,10 @@ function hnHitsToCandidates(hits: HnHit[]): RawCandidatePost[] {
   return out;
 }
 
-async function fetchHackerNews(queries: string[]): Promise<{
+async function fetchHackerNews(
+  queries: string[],
+  timeWindow: TimeWindow
+): Promise<{
   candidates: RawCandidatePost[];
   ok: boolean;
 }> {
@@ -539,23 +579,31 @@ async function fetchHackerNews(queries: string[]): Promise<{
     return { candidates: [], ok: false };
   }
 
-  const sixMonthsAgo = Math.floor(Date.now() / 1000) - SIX_MONTHS_SECONDS;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const minCutoff =
+    timeWindow === "7d"
+      ? nowSeconds - SEVEN_DAYS_SECONDS
+      : timeWindow === "30d"
+        ? nowSeconds - THIRTY_DAYS_SECONDS
+        : undefined;
   let anySuccess = false;
 
   const tasks = trimmedQueries.map(async (q) => {
-    const [recentRes, relevantRes] = await Promise.allSettled([
-      queryHnAlgolia("search_by_date", q),
-      queryHnAlgolia("search", q, sixMonthsAgo),
-    ]);
+    const calls =
+      timeWindow === "evergreen"
+        ? [queryHnAlgolia("search", q)]
+        : [
+            queryHnAlgolia("search_by_date", q, minCutoff),
+            queryHnAlgolia("search", q, minCutoff),
+          ];
+    const settledCalls = await Promise.allSettled(calls);
 
     const hits: HnHit[] = [];
-    if (recentRes.status === "fulfilled") {
-      anySuccess = true;
-      hits.push(...recentRes.value);
-    }
-    if (relevantRes.status === "fulfilled") {
-      anySuccess = true;
-      hits.push(...relevantRes.value);
+    for (const res of settledCalls) {
+      if (res.status === "fulfilled") {
+        anySuccess = true;
+        hits.push(...res.value);
+      }
     }
     return hnHitsToCandidates(hits);
   });
@@ -568,7 +616,8 @@ async function fetchHackerNews(queries: string[]): Promise<{
 }
 
 async function fetchStackOverflow(
-  profile: ProductProfile
+  profile: ProductProfile,
+  timeWindow: TimeWindow
 ): Promise<{ candidates: RawCandidatePost[]; ok: boolean }> {
   if (!profile.isTechnical) {
     return { candidates: [], ok: false };
@@ -579,14 +628,21 @@ async function fetchStackOverflow(
     return { candidates: [], ok: false };
   }
 
+  const nowSeconds = Math.floor(Date.now() / 1000);
   const params = new URLSearchParams({
     order: "desc",
-    sort: "creation",
+    sort: timeWindow === "evergreen" ? "votes" : "creation",
     q: query,
     site: "stackoverflow",
     filter: "withbody",
     pagesize: "6",
   });
+
+  if (timeWindow === "7d") {
+    params.set("fromdate", String(nowSeconds - SEVEN_DAYS_SECONDS));
+  } else if (timeWindow === "30d") {
+    params.set("fromdate", String(nowSeconds - THIRTY_DAYS_SECONDS));
+  }
 
   const seKey = process.env.STACKEXCHANGE_API_KEY?.trim();
   if (seKey) {
@@ -663,9 +719,187 @@ function mapStackOverflowItems(
   return out;
 }
 
+interface ExaHit {
+  url?: string;
+  title?: string;
+  publishedDate?: string;
+  author?: string;
+  highlights?: string[];
+  text?: string;
+}
+
+interface ExaSearchResponse {
+  results?: ExaHit[];
+}
+
+function mapExaHitToCandidate(hit: ExaHit): RawCandidatePost | null {
+  const canonical = hit.url ? unwrapSearchResultUrl(hit.url) : null;
+  if (!canonical) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(canonical);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const path = parsed.pathname.toLowerCase();
+
+  let platform: Platform | null = null;
+  let community = "";
+  let author: string | null = hit.author?.trim() || null;
+
+  if (
+    (host === "reddit.com" || host.endsWith(".reddit.com")) &&
+    matchesExpectedPlatform(canonical, "reddit")
+  ) {
+    platform = "reddit";
+    community = parseRedditCommunity(canonical);
+  } else if (
+    host === "news.ycombinator.com" &&
+    path.includes("/item") &&
+    parsed.searchParams.get("id")
+  ) {
+    platform = "hn";
+    community = /^ask hn:/i.test(hit.title ?? "")
+      ? "Ask HN"
+      : "HN Discussion";
+  } else if (matchesExpectedPlatform(canonical, "bluesky")) {
+    platform = "bluesky";
+    const meta = parseBlueskyMeta(canonical);
+    community = meta.community;
+    author = meta.author ?? author;
+  } else if (matchesExpectedPlatform(canonical, "github")) {
+    platform = "github";
+    community = parseGitHubCommunity(canonical);
+  } else if (matchesExpectedPlatform(canonical, "indiehackers")) {
+    platform = "indiehackers";
+    community = "Indie Hackers";
+  } else if (
+    (host === "stackoverflow.com" || host.endsWith(".stackoverflow.com")) &&
+    path.includes("/questions/")
+  ) {
+    platform = "stackoverflow";
+    community = "stackoverflow";
+  }
+
+  if (!platform) return null;
+
+  const title = (hit.title ?? "").replace(/\s+/g, " ").trim();
+  const snippetFromHighlights = Array.isArray(hit.highlights)
+    ? hit.highlights.join(" ").replace(/\s+/g, " ").trim()
+    : "";
+  const snippet = (
+    snippetFromHighlights ||
+    (hit.text ?? "").replace(/\s+/g, " ").trim() ||
+    title
+  ).slice(0, 420);
+
+  if (!title && !snippet) return null;
+
+  const { postedAt, postedTimestamp } = normalizeSerperDate(hit.publishedDate);
+
+  return {
+    id: `exa-${platform}-${Buffer.from(canonical).toString("base64url").slice(0, 14)}`,
+    platform,
+    community,
+    author,
+    title: (title || snippet.slice(0, 100)).slice(0, 180),
+    snippet,
+    url: canonical,
+    postedAt,
+    postedTimestamp,
+    serperPosition: null,
+    ranksOnGoogle: false,
+  };
+}
+
+async function fetchExaNeural(
+  profile: ProductProfile,
+  timeWindow: TimeWindow
+): Promise<{ candidates: RawCandidatePost[]; ok: boolean }> {
+  const exaKey = process.env.EXA_API_KEY?.trim();
+  if (!exaKey) {
+    return { candidates: [], ok: false };
+  }
+
+  const competitorPhrase =
+    profile.competitors.length > 0
+      ? `or alternatives to ${profile.competitors.slice(0, 2).join(" or ")}`
+      : "";
+  const query = `Founders and builders asking for ${profile.category} recommendations ${competitorPhrase} matching: ${profile.oneLiner}`
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const startPublishedDate =
+    timeWindow === "7d"
+      ? new Date((nowSeconds - SEVEN_DAYS_SECONDS) * 1000).toISOString()
+      : timeWindow === "30d"
+        ? new Date((nowSeconds - THIRTY_DAYS_SECONDS) * 1000).toISOString()
+        : undefined;
+
+  const payload: {
+    query: string;
+    type: "lite";
+    numResults: number;
+    includeDomains: readonly string[];
+    startPublishedDate?: string;
+    contents: { highlights: true };
+  } = {
+    query,
+    type: "lite",
+    numResults: 8,
+    includeDomains: EXA_INCLUDE_DOMAINS,
+    ...(startPublishedDate ? { startPublishedDate } : {}),
+    contents: { highlights: true },
+  };
+
+  try {
+    const response = await fetch("https://api.exa.ai/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(EXA_TIMEOUT_MS),
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": exaKey,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      return { candidates: [], ok: false };
+    }
+
+    const data = (await response.json()) as ExaSearchResponse;
+    const rawHits = Array.isArray(data.results) ? data.results : [];
+    const candidates = rawHits
+      .map(mapExaHitToCandidate)
+      .filter((item): item is RawCandidatePost => item !== null);
+
+    return { candidates, ok: true };
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}
+
+function normalizeUrlForFilter(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    return `${host}${pathname}${parsed.search}`.toLowerCase();
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
 function deduplicateAndBalance(
   rawList: RawCandidatePost[],
-  scannedHost: string
+  scannedHost: string,
+  excludeKeywords: readonly string[],
+  dismissedUrls?: ReadonlySet<string>
 ): RawCandidatePost[] {
   const seenUrls = new Set<string>();
   const buckets = Object.fromEntries(
@@ -676,8 +910,19 @@ function deduplicateAndBalance(
     const canonical = canonicalizeUrl(item.url);
     if (!canonical) continue;
     if (belongsToScannedHost(canonical, scannedHost)) continue;
+    if (dismissedUrls && dismissedUrls.has(normalizeUrlForFilter(canonical))) {
+      continue;
+    }
     if (isLowQualitySnippet(item.title, item.snippet)) continue;
-    if (isNoiseOrSelfPromo({ ...item, url: canonical }, scannedHost)) continue;
+    if (
+      isNoiseOrSelfPromo(
+        { ...item, url: canonical },
+        scannedHost,
+        excludeKeywords
+      )
+    ) {
+      continue;
+    }
 
     const dedupeKey = getDedupeKey(canonical);
     if (seenUrls.has(dedupeKey)) continue;
@@ -713,6 +958,9 @@ function deduplicateAndBalance(
 }
 
 export interface FetchAllPlatformsOptions {
+  timeWindow?: TimeWindow;
+  excludeKeywords?: string[];
+  dismissedUrls?: ReadonlySet<string>;
   onPlatformComplete?: (platform: Platform, count: number) => void;
 }
 
@@ -725,14 +973,22 @@ export async function fetchAllPlatforms(
     serper: boolean;
     hnAlgolia: boolean;
     stackExchange: boolean;
+    exaNeural: boolean;
   };
 }> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
   const useSerper = Boolean(serperKey);
+  const timeWindow: TimeWindow = options?.timeWindow ?? "30d";
+  const excludeKeywords = sanitizeExcludeKeywords(options?.excludeKeywords);
+  const dismissedUrls = options?.dismissedUrls;
   const emit = options?.onPlatformComplete;
 
   const filterPlatformHits = (items: RawCandidatePost[]): RawCandidatePost[] =>
-    items.filter((item) => !isNoiseOrSelfPromo(item, profile.host));
+    items.filter(
+      (item) =>
+        !(dismissedUrls && dismissedUrls.has(normalizeUrlForFilter(item.url))) &&
+        !isNoiseOrSelfPromo(item, profile.host, excludeKeywords)
+    );
 
   const runSerperTask = async (
     platform: SerperPlatform,
@@ -742,7 +998,13 @@ export async function fetchAllPlatforms(
       const items =
         useSerper && serperKey
           ? filterPlatformHits(
-              await fetchSerperPlatform(serperKey, platform, queries)
+              await fetchSerperPlatform(
+                serperKey,
+                platform,
+                queries,
+                timeWindow,
+                excludeKeywords
+              )
             )
           : [];
       emit?.(platform, items.length);
@@ -755,7 +1017,7 @@ export async function fetchAllPlatforms(
 
   const runHnTask = async () => {
     try {
-      const res = await fetchHackerNews(profile.queries.hn);
+      const res = await fetchHackerNews(profile.queries.hn, timeWindow);
       const filtered = filterPlatformHits(res.candidates);
       emit?.("hn", filtered.length);
       return { ok: res.ok, candidates: filtered };
@@ -767,7 +1029,7 @@ export async function fetchAllPlatforms(
 
   const runSoTask = async () => {
     try {
-      const res = await fetchStackOverflow(profile);
+      const res = await fetchStackOverflow(profile, timeWindow);
       const filtered = filterPlatformHits(res.candidates);
       emit?.("stackoverflow", filtered.length);
       return { ok: res.ok, candidates: filtered };
@@ -786,6 +1048,7 @@ export async function fetchAllPlatforms(
     ihRes,
     hnRes,
     soRes,
+    exaRes,
   ] = await Promise.allSettled([
     runSerperTask("reddit", profile.queries.reddit),
     runSerperTask("x", profile.queries.x),
@@ -795,6 +1058,7 @@ export async function fetchAllPlatforms(
     runSerperTask("indiehackers", profile.queries.indiehackers),
     runHnTask(),
     runSoTask(),
+    fetchExaNeural(profile, timeWindow),
   ]);
 
   const combined: RawCandidatePost[] = [];
@@ -821,12 +1085,24 @@ export async function fetchAllPlatforms(
     combined.push(...soRes.value.candidates);
   }
 
+  let exaOk = false;
+  if (exaRes.status === "fulfilled") {
+    exaOk = exaRes.value.ok;
+    combined.push(...exaRes.value.candidates);
+  }
+
   return {
-    candidates: deduplicateAndBalance(combined, profile.host),
+    candidates: deduplicateAndBalance(
+      combined,
+      profile.host,
+      excludeKeywords,
+      dismissedUrls
+    ),
     sourcesUsed: {
       serper: useSerper,
       hnAlgolia: hnOk,
       stackExchange: soOk,
+      exaNeural: exaOk,
     },
   };
 }

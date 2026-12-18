@@ -87,6 +87,9 @@ export interface ReplyDraftResponse {
   safetyPassed: boolean;
   provider: "gemini" | "openai" | "template";
   threadContextUsed: boolean;
+  threadReplyCount?: number | null;
+  includeLink: boolean;
+  customAngleApplied: string | null;
   freeRepliesRemaining: number | null;
   isPro: boolean;
 }
@@ -119,7 +122,14 @@ export interface ProductProfile {
 
 export type ReplyProfileSummary = Pick<
   ProductProfile,
-  "productName" | "host" | "oneLiner" | "category" | "competitors"
+  | "productName"
+  | "host"
+  | "oneLiner"
+  | "category"
+  | "competitors"
+  | "pricingSignal"
+  | "differentiators"
+  | "targetIcp"
 >;
 
 export interface RawCandidatePost {

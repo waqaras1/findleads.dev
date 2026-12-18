@@ -99,8 +99,26 @@ function checkNoCliches(text: string): ReplySafetyCheck {
   };
 }
 
-function checkLinkSafe(text: string): ReplySafetyCheck {
+export function defaultIncludeLinkForPlatform(platform: Platform): boolean {
+  return (
+    platform === "x" ||
+    platform === "bluesky" ||
+    platform === "linkedin" ||
+    platform === "indiehackers"
+  );
+}
+
+function checkLinkSafe(text: string, includeLink?: boolean): ReplySafetyCheck {
   const trimmed = text.trim();
+  if (includeLink === false && /https?:\/\/\S+/i.test(trimmed)) {
+    return {
+      id: "link_safe",
+      label: "Link-safe",
+      passed: false,
+      detail: "Remove URL for link-strict communities.",
+    };
+  }
+
   if (/\butm_[a-z0-9_]*=?/i.test(trimmed)) {
     return {
       id: "link_safe",
@@ -236,7 +254,8 @@ function checkValueFirst(text: string): ReplySafetyCheck {
 export function evaluateReplySafety(
   text: string,
   platform: Platform,
-  productName: string
+  productName: string,
+  options?: { includeLink?: boolean }
 ): {
   passed: boolean;
   checks: ReplySafetyCheck[];
@@ -250,7 +269,7 @@ export function evaluateReplySafety(
 
   const checks: ReplySafetyCheck[] = [
     checkNoCliches(trimmed),
-    checkLinkSafe(trimmed),
+    checkLinkSafe(trimmed, options?.includeLink),
     checkLengthFit(platform, wordCount, charCount),
     checkValueFirst(trimmed),
   ];

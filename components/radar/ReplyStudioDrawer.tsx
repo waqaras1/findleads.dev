@@ -10,10 +10,12 @@ import {
   LockIcon,
   PlatformIcon,
   RefreshIcon,
+  SearchTrendIcon,
   XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
 import {
+  defaultIncludeLinkForPlatform,
   evaluateReplySafety,
   TONE_OPTIONS,
 } from "@/lib/radar/reply-safety";
@@ -39,6 +41,8 @@ interface ReplyStudioDrawerProps {
   lead: UnlockedPublicLead | null;
   profile: ReplyProfileSummary | null;
   activeTone: ReplyTone;
+  includeLink: boolean;
+  customAngle: string;
   draft: ReplyDraftResponse | null;
   isLoading: boolean;
   quotaBlocked: boolean;
@@ -48,6 +52,8 @@ interface ReplyStudioDrawerProps {
   isSavedPipeline?: boolean;
   isSavingPipeline?: boolean;
   onSelectTone: (tone: ReplyTone) => void;
+  onToggleIncludeLink: (next: boolean) => void;
+  onApplyCustomAngle: (angle: string) => void;
   onRegenerate: () => void;
   onRetry: () => void;
   onSaveAndMarkReplied?: (replyText: string) => void;
@@ -62,6 +68,8 @@ export function ReplyStudioDrawer({
   lead,
   profile,
   activeTone,
+  includeLink,
+  customAngle,
   draft,
   isLoading,
   quotaBlocked,
@@ -71,6 +79,8 @@ export function ReplyStudioDrawer({
   isSavedPipeline = false,
   isSavingPipeline = false,
   onSelectTone,
+  onToggleIncludeLink,
+  onApplyCustomAngle,
   onRegenerate,
   onRetry,
   onSaveAndMarkReplied,
@@ -78,13 +88,16 @@ export function ReplyStudioDrawer({
   onOpenUpgrade,
 }: ReplyStudioDrawerProps) {
   const [editedDrafts, setEditedDrafts] = useState<Record<string, string>>({});
+  const [angleInputs, setAngleInputs] = useState<Record<string, string>>({});
   const [lockedTonePreview, setLockedTonePreview] =
     useState<ReplyTone | null>(null);
+  const [steeringLocked, setSteeringLocked] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [hasCopiedLeadId, setHasCopiedLeadId] = useState<string | null>(null);
 
   const handleClose = () => {
     setLockedTonePreview(null);
+    setSteeringLocked(false);
     onClose();
   };
 
@@ -97,6 +110,7 @@ export function ReplyStudioDrawer({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setLockedTonePreview(null);
+        setSteeringLocked(false);
         onClose();
       }
     };
@@ -111,20 +125,27 @@ export function ReplyStudioDrawer({
   if (!open || !lead) return null;
 
   const productName = profile?.productName ?? "Cal.com";
-  const draftStateKey = `${lead.id}:${activeTone}:${draft?.draftId ?? "none"}`;
-  const editKey = `${lead.id}:${activeTone}`;
+  const normalizedAngle = customAngle.trim();
+  const draftStateKey = `${lead.id}:${activeTone}:${includeLink ? "1" : "0"}:${normalizedAngle}:${draft?.draftId ?? "none"}`;
+  const editKey = `${lead.id}:${activeTone}:${includeLink ? "1" : "0"}:${normalizedAngle}`;
   const composerText = editedDrafts[editKey] ?? draft?.replyText ?? "";
+  const angleInputValue = angleInputs[lead.id] ?? customAngle;
 
   const liveSafety = evaluateReplySafety(
     composerText,
     lead.platform,
-    productName
+    productName,
+    { includeLink }
   );
   const failedChecks = liveSafety.checks.filter((check) => !check.passed);
   const isCopied = copiedKey === draftStateKey;
 
   const isFreeQuotaExhausted =
     !isPro && mode === "live" && freeRepliesRemaining === 0;
+  const shouldGateSteering =
+    isFreeQuotaExhausted && Boolean(draft?.replyText || composerText.trim());
+  const showDefaultLinkOffHint =
+    !defaultIncludeLinkForPlatform(lead.platform) && !includeLink;
 
   let quotaLabel = "1 free draft";
   if (isPro) {
@@ -138,6 +159,7 @@ export function ReplyStudioDrawer({
   const handleToneClick = (toneId: ReplyTone, proOnly: boolean) => {
     if (proOnly && !isPro) {
       setLockedTonePreview(toneId);
+      setSteeringLocked(false);
       trackEvent("paywall_viewed", {
         scanId,
         tone: toneId,
@@ -146,7 +168,39 @@ export function ReplyStudioDrawer({
       return;
     }
     setLockedTonePreview(null);
+    setSteeringLocked(false);
     onSelectTone(toneId);
+  };
+
+  const handleToggleLinkSwitch = () => {
+    if (shouldGateSteering) {
+      setSteeringLocked(true);
+      setLockedTonePreview(null);
+      trackEvent("paywall_viewed", {
+        scanId,
+        leadId: lead.id,
+        surface: "drawer_steering",
+      });
+      return;
+    }
+    setSteeringLocked(false);
+    onToggleIncludeLink(!includeLink);
+  };
+
+  const handleAngleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (shouldGateSteering) {
+      setSteeringLocked(true);
+      setLockedTonePreview(null);
+      trackEvent("paywall_viewed", {
+        scanId,
+        leadId: lead.id,
+        surface: "drawer_steering",
+      });
+      return;
+    }
+    setSteeringLocked(false);
+    onApplyCustomAngle(angleInputValue.trim().slice(0, 160));
   };
 
   const handleCopy = async () => {
@@ -278,6 +332,27 @@ export function ReplyStudioDrawer({
                 <span className="text-[11.5px] font-medium text-zinc-400">
                   {lead.intentType}
                 </span>
+                {lead.buyerStage && (
+                  <>
+                    <span className="text-zinc-700" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[11.5px] text-zinc-400">
+                      {lead.buyerStage}
+                    </span>
+                  </>
+                )}
+                {lead.ranksOnGoogle && (
+                  <>
+                    <span className="text-zinc-700" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                      <SearchTrendIcon className="h-3 w-3 shrink-0" />
+                      <span>Ranks on Google</span>
+                    </span>
+                  </>
+                )}
                 {typeof lead.fitScore === "number" &&
                   typeof lead.urgencyScore === "number" && (
                     <>
@@ -311,6 +386,12 @@ export function ReplyStudioDrawer({
             <p className="mt-1 line-clamp-2 text-xs leading-[1.55] text-zinc-400">
               {lead.snippet}
             </p>
+            {lead.replyAngle && (
+              <p className="mt-2 border-t border-white/[0.06] pt-2 text-[11.5px] leading-[1.45] text-zinc-400">
+                <span className="text-zinc-500">Angle: </span>
+                {lead.replyAngle}
+              </p>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -371,6 +452,97 @@ export function ReplyStudioDrawer({
                   className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-3.5 py-1.5 text-[11.5px] font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
                 >
                   <span>Unlock Unlimited Reply Studio — $29/mo</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2.5 border-y border-white/[0.06] py-3 sm:flex-row sm:items-center sm:justify-between">
+              <form
+                onSubmit={handleAngleSubmit}
+                className="flex min-w-0 flex-1 items-center gap-1.5"
+              >
+                <label htmlFor="reply-custom-angle" className="sr-only">
+                  Custom angle
+                </label>
+                <input
+                  id="reply-custom-angle"
+                  type="text"
+                  maxLength={160}
+                  value={angleInputValue}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setAngleInputs((prev) => ({
+                      ...prev,
+                      [lead.id]: value,
+                    }));
+                  }}
+                  placeholder="Optional steer — e.g. mention free tier or self-hosting"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#09090B] px-3 py-1.5 text-[12.5px] text-zinc-200 placeholder:text-zinc-500 focus:border-white/[0.22] focus:outline-none"
+                />
+                {angleInputValue.trim() !== normalizedAngle && (
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="shrink-0 cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                  >
+                    Apply
+                  </button>
+                )}
+              </form>
+
+              <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
+                <div className="text-right">
+                  <span className="block text-[12px] font-medium text-zinc-300">
+                    Include domain
+                  </span>
+                  {showDefaultLinkOffHint && (
+                    <span className="block text-[10.5px] text-zinc-500">
+                      Off by default on Reddit &amp; HN
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={includeLink}
+                  aria-label="Include product domain in draft"
+                  disabled={isLoading}
+                  onClick={handleToggleLinkSwitch}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 ${
+                    includeLink
+                      ? "border-emerald-500/60 bg-[#10B981]"
+                      : "border-white/[0.14] bg-white/[0.08]"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                      includeLink
+                        ? "translate-x-4 bg-[#04120C]"
+                        : "translate-x-0.5 bg-zinc-300"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {steeringLocked && !isPro && (
+              <div className="flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-[#141418] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-medium text-amber-200">
+                    Custom redrafting requires Pro
+                  </p>
+                  <p className="text-[11.5px] text-zinc-400">
+                    Your 1 free draft remains editable below — upgrade for unlimited steered redrafts.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenUpgrade}
+                  className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#10B981] px-3.5 py-1.5 text-[11.5px] font-semibold text-[#04120C] transition-colors hover:text-[#04120C]"
+                >
+                  <span>Upgrade to Pro — $29/mo</span>
                 </button>
               </div>
             )}
@@ -473,7 +645,12 @@ export function ReplyStudioDrawer({
                   <div className="flex flex-wrap items-center gap-2.5">
                     {draft?.threadContextUsed && (
                       <span className="text-[11px] text-zinc-400">
-                        Full thread context loaded
+                        {typeof draft.threadReplyCount === "number" &&
+                        draft.threadReplyCount > 0
+                          ? `Full thread read · ${draft.threadReplyCount} ${
+                              draft.threadReplyCount === 1 ? "reply" : "replies"
+                            }`
+                          : "Full thread read"}
                       </span>
                     )}
                     <span

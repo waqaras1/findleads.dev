@@ -24,6 +24,7 @@ import {
   trackEvent,
 } from "@/lib/analytics/posthog";
 import type { AlertFrequency } from "@/lib/auth/plan";
+import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
 import type {
@@ -115,6 +116,8 @@ export function DashboardShell({
     useState<UnlockedPublicLead | null>(null);
   const [activeReplyTone, setActiveReplyTone] =
     useState<ReplyTone>("helpful_peer");
+  const [activeIncludeLink, setActiveIncludeLink] = useState(false);
+  const [activeCustomAngle, setActiveCustomAngle] = useState("");
   const [cachedDrafts, setCachedDrafts] = useState<
     Record<string, ReplyDraftResponse>
   >({});
@@ -387,12 +390,26 @@ export function DashboardShell({
     }
   };
 
+  const getDraftCacheKey = (
+    leadId: string,
+    tone: ReplyTone,
+    includeLink: boolean,
+    angle: string
+  ) => `${leadId}:${tone}:${includeLink ? "1" : "0"}:${angle.trim()}`;
+
   const fetchLiveReplyDraft = async (
     lead: UnlockedPublicLead,
     tone: ReplyTone,
-    options?: { forceRegenerate?: boolean }
+    options?: {
+      forceRegenerate?: boolean;
+      includeLink?: boolean;
+      customAngle?: string;
+    }
   ) => {
-    const cacheKey = `${lead.id}:${tone}`;
+    const includeLink = options?.includeLink ?? activeIncludeLink;
+    const customAngle = options?.customAngle ?? activeCustomAngle;
+    const cacheKey = getDraftCacheKey(lead.id, tone, includeLink, customAngle);
+
     if (!options?.forceRegenerate && cachedDrafts[cacheKey]) {
       setQuotaBlocked(false);
       setReplyError(null);
@@ -417,6 +434,8 @@ export function DashboardShell({
           scanId: scanData?.scanId,
           leadId: lead.id,
           tone,
+          includeLink,
+          customAngle: customAngle.trim() || undefined,
           lead: {
             platform: lead.platform,
             community: lead.community,
@@ -424,7 +443,9 @@ export function DashboardShell({
             snippet: lead.snippet,
             url: lead.url,
             intentType: lead.intentType,
+            buyerStage: lead.buyerStage,
             matchReason: lead.matchReason,
+            replyAngle: lead.replyAngle,
           },
           profile: scanData?.profile,
         }),
@@ -474,12 +495,18 @@ export function DashboardShell({
   };
 
   const handleOpenReplyStudio = (lead: UnlockedPublicLead) => {
+    const defaultLink = defaultIncludeLinkForPlatform(lead.platform);
     setActiveReplyLead(lead);
     setActiveReplyTone("helpful_peer");
+    setActiveIncludeLink(defaultLink);
+    setActiveCustomAngle("");
     setReplyError(null);
     setQuotaBlocked(false);
     setDrawerOpen(true);
-    void fetchLiveReplyDraft(lead, "helpful_peer");
+    void fetchLiveReplyDraft(lead, "helpful_peer", {
+      includeLink: defaultLink,
+      customAngle: "",
+    });
   };
 
   const handleSelectTone = (tone: ReplyTone) => {
@@ -488,10 +515,30 @@ export function DashboardShell({
     void fetchLiveReplyDraft(activeReplyLead, tone);
   };
 
+  const handleToggleIncludeLink = (nextIncludeLink: boolean) => {
+    setActiveIncludeLink(nextIncludeLink);
+    if (!activeReplyLead) return;
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      includeLink: nextIncludeLink,
+      customAngle: activeCustomAngle,
+    });
+  };
+
+  const handleApplyCustomAngle = (nextAngle: string) => {
+    setActiveCustomAngle(nextAngle);
+    if (!activeReplyLead) return;
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      includeLink: activeIncludeLink,
+      customAngle: nextAngle,
+    });
+  };
+
   const handleRegenerateReply = () => {
     if (!activeReplyLead) return;
     void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
       forceRegenerate: true,
+      includeLink: activeIncludeLink,
+      customAngle: activeCustomAngle,
     });
   };
 
@@ -596,7 +643,14 @@ export function DashboardShell({
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
   const activeDraft = activeReplyLead
-    ? (cachedDrafts[`${activeReplyLead.id}:${activeReplyTone}`] ?? null)
+    ? (cachedDrafts[
+        getDraftCacheKey(
+          activeReplyLead.id,
+          activeReplyTone,
+          activeIncludeLink,
+          activeCustomAngle
+        )
+      ] ?? null)
     : null;
   const replyProfile: ReplyProfileSummary =
     scanData?.profile ?? DEFAULT_REPLY_PROFILE;
@@ -885,6 +939,8 @@ export function DashboardShell({
         lead={activeReplyLead}
         profile={replyProfile}
         activeTone={activeReplyTone}
+        includeLink={activeIncludeLink}
+        customAngle={activeCustomAngle}
         draft={activeDraft}
         isLoading={isGeneratingDraft}
         quotaBlocked={quotaBlocked}
@@ -898,6 +954,8 @@ export function DashboardShell({
           activeReplyLead ? savingLeadId === activeReplyLead.id : false
         }
         onSelectTone={handleSelectTone}
+        onToggleIncludeLink={handleToggleIncludeLink}
+        onApplyCustomAngle={handleApplyCustomAngle}
         onRegenerate={handleRegenerateReply}
         onRetry={handleRegenerateReply}
         onSaveAndMarkReplied={(replyText) => {

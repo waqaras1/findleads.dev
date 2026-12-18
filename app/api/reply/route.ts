@@ -5,9 +5,11 @@ import {
   generateRuleSafeReply,
   type ReplyLeadContext,
 } from "@/lib/radar/reply-generator";
+import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import { loadCompletedScan } from "@/lib/radar/store";
 import { hydrateThreadContext } from "@/lib/radar/thread-context";
 import {
+  type BuyerStage,
   type IntentType,
   isPlatform,
   type ReplyDraftResponse,
@@ -87,6 +89,17 @@ function isValidTone(value: unknown): value is ReplyTone {
   );
 }
 
+function normalizeBuyerStage(value: unknown): BuyerStage | undefined {
+  if (
+    value === "Evaluating Now" ||
+    value === "Comparing Options" ||
+    value === "Exploring"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
 function parseFallbackLead(
   rawLead: unknown,
   leadId: string
@@ -124,7 +137,12 @@ function parseFallbackLead(
       snippet: candidate.snippet.trim(),
       url: candidate.url.trim(),
       intentType: candidate.intentType,
+      buyerStage: normalizeBuyerStage(candidate.buyerStage),
       matchReason: candidate.matchReason.trim(),
+      replyAngle:
+        typeof candidate.replyAngle === "string" && candidate.replyAngle.trim()
+          ? candidate.replyAngle.trim().slice(0, 140)
+          : null,
     },
   };
 }
@@ -152,12 +170,29 @@ function parseFallbackProfile(rawProfile: unknown): ReplyProfileSummary | null {
         .slice(0, 5)
     : [];
 
+  const differentiators = Array.isArray(candidate.differentiators)
+    ? candidate.differentiators
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+    : undefined;
+
   return {
     productName: candidate.productName.trim(),
     host: candidate.host.trim(),
     oneLiner: candidate.oneLiner.trim(),
     category: candidate.category.trim(),
     competitors,
+    pricingSignal:
+      typeof candidate.pricingSignal === "string" && candidate.pricingSignal.trim()
+        ? candidate.pricingSignal.trim().slice(0, 60)
+        : null,
+    targetIcp:
+      typeof candidate.targetIcp === "string" && candidate.targetIcp.trim()
+        ? candidate.targetIcp.trim().slice(0, 100)
+        : null,
+    differentiators,
   };
 }
 
@@ -166,6 +201,8 @@ export async function POST(request: Request) {
     scanId?: unknown;
     leadId?: unknown;
     tone?: unknown;
+    includeLink?: unknown;
+    customAngle?: unknown;
     lead?: unknown;
     profile?: unknown;
   };
@@ -243,7 +280,9 @@ export async function POST(request: Request) {
           snippet: matched.snippet,
           url: matched.url,
           intentType: matched.intentType,
+          buyerStage: matched.buyerStage,
           matchReason: matched.matchReason,
+          replyAngle: matched.replyAngle ?? null,
         };
         resolvedProfile = {
           productName: cached.profile.productName,
@@ -251,6 +290,9 @@ export async function POST(request: Request) {
           oneLiner: cached.profile.oneLiner,
           category: cached.profile.category,
           competitors: cached.profile.competitors,
+          pricingSignal: cached.profile.pricingSignal ?? null,
+          differentiators: cached.profile.differentiators,
+          targetIcp: cached.profile.targetIcp ?? null,
         };
       }
     }
@@ -311,7 +353,16 @@ export async function POST(request: Request) {
       );
     }
 
-    const threadContext = await hydrateThreadContext(
+    const includeLink =
+      typeof body.includeLink === "boolean"
+        ? body.includeLink
+        : defaultIncludeLinkForPlatform(resolvedLead.platform);
+    const customAngle =
+      typeof body.customAngle === "string" && body.customAngle.trim()
+        ? body.customAngle.trim().slice(0, 160)
+        : null;
+
+    const hydrated = await hydrateThreadContext(
       resolvedLead.platform,
       resolvedLead.url
     );
@@ -320,7 +371,9 @@ export async function POST(request: Request) {
       profile: resolvedProfile,
       lead: resolvedLead,
       tone,
-      threadContext,
+      threadContext: hydrated?.text ?? null,
+      includeLink,
+      customAngle,
       trace: {
         traceId: crypto.randomUUID(),
         sessionId:
@@ -353,6 +406,9 @@ export async function POST(request: Request) {
       safetyPassed: generated.safetyPassed,
       provider: generated.provider,
       threadContextUsed: generated.threadContextUsed,
+      threadReplyCount: hydrated ? hydrated.replyCount : null,
+      includeLink: generated.includeLink,
+      customAngleApplied: generated.customAngleApplied,
       freeRepliesRemaining: nextRemaining,
       isPro,
     };

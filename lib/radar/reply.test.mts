@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { generateRuleSafeReply } from "./reply-generator.ts";
-import { evaluateReplySafety } from "./reply-safety.ts";
+import {
+  defaultIncludeLinkForPlatform,
+  evaluateReplySafety,
+} from "./reply-safety.ts";
+import { parseGitHubIssueUrl } from "./thread-context.ts";
 import { ALL_PLATFORMS, type ReplyTone } from "./types.ts";
 
 const TEST_PROFILE = {
@@ -174,7 +178,130 @@ test("generateRuleSafeReply fallback yields zero-emoji, rule-safe drafts across 
       }
     }
   } finally {
+  if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+    if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+  }
+});
+
+test("defaultIncludeLinkForPlatform and includeLink safety rules enforce community norms", () => {
+  assert.equal(defaultIncludeLinkForPlatform("reddit"), false);
+  assert.equal(defaultIncludeLinkForPlatform("hn"), false);
+  assert.equal(defaultIncludeLinkForPlatform("stackoverflow"), false);
+  assert.equal(defaultIncludeLinkForPlatform("github"), false);
+
+  assert.equal(defaultIncludeLinkForPlatform("x"), true);
+  assert.equal(defaultIncludeLinkForPlatform("bluesky"), true);
+  assert.equal(defaultIncludeLinkForPlatform("linkedin"), true);
+  assert.equal(defaultIncludeLinkForPlatform("indiehackers"), true);
+
+  const replyWithUrl =
+    "Teams switching off heavier trackers usually trim custom states first before moving sprints. More context is available at https://linear.app once workflows are simplified.";
+
+  const allowedResult = evaluateReplySafety(replyWithUrl, "x", "Linear", {
+    includeLink: true,
+  });
+  assert.equal(
+    allowedResult.checks.find((c) => c.id === "link_safe")?.passed,
+    true
+  );
+
+  const strictResult = evaluateReplySafety(replyWithUrl, "reddit", "Linear", {
+    includeLink: false,
+  });
+  assert.equal(strictResult.passed, false);
+  assert.equal(
+    strictResult.checks.find((c) => c.id === "link_safe")?.passed,
+    false
+  );
+});
+
+test("generateRuleSafeReply honors includeLink and customAngle steering in template mode", async () => {
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+
+  try {
+    const lead = {
+      id: "lead-steer-1",
+      platform: "reddit" as const,
+      community: "r/SaaS",
+      title: "Looking for a fast Jira alternative for a 20-person team",
+      snippet:
+        "Jira takes forever to load and our sprint planning meetings stall out every week.",
+      url: "https://www.reddit.com/r/SaaS/comments/abc/jira_alt",
+      intentType: "Competitor Switch" as const,
+      buyerStage: "Evaluating Now" as const,
+      matchReason: "Evaluating Jira alternatives due to slow UI.",
+      replyAngle: "Highlight keyboard triage speed without pitching hard.",
+    };
+
+    const withoutLink = await generateRuleSafeReply({
+      profile: TEST_PROFILE,
+      lead,
+      tone: "helpful_peer",
+      includeLink: false,
+      customAngle: "mention sub-second keyboard shortcuts",
+    });
+
+    assert.equal(withoutLink.includeLink, false);
+    assert.equal(
+      withoutLink.customAngleApplied,
+      "mention sub-second keyboard shortcuts"
+    );
+    assert.equal(withoutLink.safetyPassed, true);
+    assert.equal(/https?:\/\//i.test(withoutLink.replyText), false);
+    assert.equal(withoutLink.replyText.includes("(linear.app)"), false);
+    assert.ok(
+      withoutLink.replyText
+        .toLowerCase()
+        .includes("sub-second keyboard shortcuts")
+    );
+
+    const withLink = await generateRuleSafeReply({
+      profile: TEST_PROFILE,
+      lead,
+      tone: "helpful_peer",
+      includeLink: true,
+      customAngle: "note free tier for small teams",
+    });
+
+    assert.equal(withLink.includeLink, true);
+    assert.equal(withLink.safetyPassed, true);
+    assert.ok(withLink.replyText.includes("linear.app"));
+    assert.ok(
+      withLink.replyText.toLowerCase().includes("free tier for small teams")
+    );
+  } finally {
     if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
     if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
   }
+});
+
+test("parseGitHubIssueUrl parses issue URLs and ignores discussions or external hosts", () => {
+  assert.deepEqual(
+    parseGitHubIssueUrl("https://github.com/vercel/next.js/issues/12345"),
+    {
+      owner: "vercel",
+      repo: "next.js",
+      issueNumber: "12345",
+    }
+  );
+  assert.deepEqual(
+    parseGitHubIssueUrl("https://www.github.com/calcom/cal.com/issues/9988#issuecomment-1"),
+    {
+      owner: "calcom",
+      repo: "cal.com",
+      issueNumber: "9988",
+    }
+  );
+  assert.equal(
+    parseGitHubIssueUrl("https://github.com/vercel/next.js/discussions/54321"),
+    null
+  );
+  assert.equal(
+    parseGitHubIssueUrl("https://gitlab.com/org/repo/issues/42"),
+    null
+  );
+  assert.equal(parseGitHubIssueUrl("not a url"), null);
 });

@@ -23,7 +23,10 @@ import {
   resetAnalyticsUser,
   trackEvent,
 } from "@/lib/analytics/posthog";
-import { evaluateReplySafety } from "@/lib/radar/reply-safety";
+import {
+  defaultIncludeLinkForPlatform,
+  evaluateReplySafety,
+} from "@/lib/radar/reply-safety";
 import { runStreamingScan } from "@/lib/radar/stream-client";
 import type {
   Platform,
@@ -45,6 +48,12 @@ const SAMPLE_PROFILE: ReplyProfileSummary = {
     "Open-source scheduling infrastructure with team round-robin and custom workflows.",
   category: "Scheduling Infrastructure",
   competitors: ["Calendly", "SavvyCal", "Chili Piper"],
+  targetIcp: "SaaS teams and founders embedding booking flows",
+  pricingSignal: "Free individual + Teams from $12/user/mo",
+  differentiators: [
+    "Open-source core and API-first embeddable widgets",
+    "Team round-robin and routing forms",
+  ],
 };
 
 const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
@@ -57,6 +66,7 @@ const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
   urgencyScore: 9.4,
   ranksOnGoogle: true,
   intentType: "Competitor Switch",
+  buyerStage: "Evaluating Now",
   locked: false,
   author: null,
   title:
@@ -66,6 +76,8 @@ const SAMPLE_PREVIEW_LEAD: UnlockedPublicLead = {
   url: "",
   matchReason:
     "Direct competitor switch query matching Cal.com round-robin routing.",
+  replyAngle:
+    "Separate weighted round-robin needs from per-seat pricing before pointing to Cal.com.",
   supportingQuote:
     "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat",
 };
@@ -83,20 +95,29 @@ const SAMPLE_REPLY_TEXTS: Record<string, string[]> = {
 
 function buildSampleDraft(
   lead: UnlockedPublicLead,
-  variantIndex = 0
+  variantIndex = 0,
+  includeLink = false,
+  customAngle = ""
 ): ReplyDraftResponse {
   const options = SAMPLE_REPLY_TEXTS[lead.id] ?? [
     "Focusing on the two daily scheduling workflows causing the most friction usually makes tool comparison much faster. If you want an open-source option built for team round-robin routing, Cal.com is worth testing.",
   ];
-  const replyText = options[variantIndex % options.length];
+  const baseText = options[variantIndex % options.length];
+  const trimmedAngle = customAngle.trim();
+  const domainText = includeLink ? `${baseText} (${SAMPLE_PROFILE.host})` : baseText;
+  const replyText = trimmedAngle
+    ? `${domainText}\n\nNote on ${trimmedAngle.replace(/\.+$/, "")}: worth checking upfront before migrating.`
+    : domainText;
+
   const audit = evaluateReplySafety(
     replyText,
     lead.platform,
-    SAMPLE_PROFILE.productName
+    SAMPLE_PROFILE.productName,
+    { includeLink }
   );
 
   return {
-    draftId: `sample-${lead.id}-${variantIndex}`,
+    draftId: `sample-${lead.id}-${variantIndex}-${includeLink ? "1" : "0"}-${trimmedAngle}`,
     leadId: lead.id,
     tone: "helpful_peer",
     platform: lead.platform,
@@ -107,6 +128,9 @@ function buildSampleDraft(
     safetyPassed: audit.passed,
     provider: "template",
     threadContextUsed: false,
+    threadReplyCount: null,
+    includeLink,
+    customAngleApplied: trimmedAngle || null,
     freeRepliesRemaining: null,
     isPro: false,
   };
@@ -154,6 +178,8 @@ export function LandingShell() {
     useState<UnlockedPublicLead | null>(null);
   const [activeReplyTone, setActiveReplyTone] =
     useState<ReplyTone>("helpful_peer");
+  const [activeIncludeLink, setActiveIncludeLink] = useState(false);
+  const [activeCustomAngle, setActiveCustomAngle] = useState("");
   const [cachedDrafts, setCachedDrafts] = useState<
     Record<string, ReplyDraftResponse>
   >({});
@@ -380,12 +406,26 @@ export function LandingShell() {
     }
   };
 
+  const getDraftCacheKey = (
+    leadId: string,
+    tone: ReplyTone,
+    includeLink: boolean,
+    angle: string
+  ) => `${leadId}:${tone}:${includeLink ? "1" : "0"}:${angle.trim()}`;
+
   const fetchLiveReplyDraft = async (
     lead: UnlockedPublicLead,
     tone: ReplyTone,
-    options?: { forceRegenerate?: boolean }
+    options?: {
+      forceRegenerate?: boolean;
+      includeLink?: boolean;
+      customAngle?: string;
+    }
   ) => {
-    const cacheKey = `${lead.id}:${tone}`;
+    const includeLink = options?.includeLink ?? activeIncludeLink;
+    const customAngle = options?.customAngle ?? activeCustomAngle;
+    const cacheKey = getDraftCacheKey(lead.id, tone, includeLink, customAngle);
+
     if (!options?.forceRegenerate && cachedDrafts[cacheKey]) {
       setQuotaBlocked(false);
       setReplyError(null);
@@ -409,6 +449,8 @@ export function LandingShell() {
           scanId: scanData?.scanId,
           leadId: lead.id,
           tone,
+          includeLink,
+          customAngle: customAngle.trim() || undefined,
           lead: {
             platform: lead.platform,
             community: lead.community,
@@ -416,7 +458,9 @@ export function LandingShell() {
             snippet: lead.snippet,
             url: lead.url,
             intentType: lead.intentType,
+            buyerStage: lead.buyerStage,
             matchReason: lead.matchReason,
+            replyAngle: lead.replyAngle,
           },
           profile: scanData?.profile,
         }),
@@ -471,31 +515,96 @@ export function LandingShell() {
   const handleOpenReplyStudio = (lead: UnlockedPublicLead) => {
     const isSample = lead.id.startsWith("sample-");
     const mode: "live" | "sample" = isSample ? "sample" : "live";
+    const defaultLink = defaultIncludeLinkForPlatform(lead.platform);
 
     setActiveReplyLead(lead);
     setDrawerMode(mode);
     setActiveReplyTone("helpful_peer");
+    setActiveIncludeLink(defaultLink);
+    setActiveCustomAngle("");
     setDrawerOpen(true);
     setReplyError(null);
 
     if (mode === "sample") {
       setQuotaBlocked(false);
       setIsGeneratingDraft(false);
-      const cacheKey = `${lead.id}:helpful_peer`;
+      const cacheKey = getDraftCacheKey(lead.id, "helpful_peer", defaultLink, "");
       if (!cachedDrafts[cacheKey]) {
-        const draft = buildSampleDraft(lead, sampleVariantByLead[lead.id] ?? 0);
+        const draft = buildSampleDraft(
+          lead,
+          sampleVariantByLead[lead.id] ?? 0,
+          defaultLink,
+          ""
+        );
         setCachedDrafts((prev) => ({ ...prev, [cacheKey]: draft }));
       }
       return;
     }
 
-    void fetchLiveReplyDraft(lead, "helpful_peer");
+    void fetchLiveReplyDraft(lead, "helpful_peer", {
+      includeLink: defaultLink,
+      customAngle: "",
+    });
   };
 
   const handleSelectTone = (tone: ReplyTone) => {
     setActiveReplyTone(tone);
     if (!activeReplyLead || drawerMode === "sample") return;
     void fetchLiveReplyDraft(activeReplyLead, tone);
+  };
+
+  const handleToggleIncludeLink = (nextIncludeLink: boolean) => {
+    setActiveIncludeLink(nextIncludeLink);
+    if (!activeReplyLead) return;
+
+    if (drawerMode === "sample") {
+      const cacheKey = getDraftCacheKey(
+        activeReplyLead.id,
+        activeReplyTone,
+        nextIncludeLink,
+        activeCustomAngle
+      );
+      const draft = buildSampleDraft(
+        activeReplyLead,
+        sampleVariantByLead[activeReplyLead.id] ?? 0,
+        nextIncludeLink,
+        activeCustomAngle
+      );
+      setCachedDrafts((prev) => ({ ...prev, [cacheKey]: draft }));
+      return;
+    }
+
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      includeLink: nextIncludeLink,
+      customAngle: activeCustomAngle,
+    });
+  };
+
+  const handleApplyCustomAngle = (nextAngle: string) => {
+    setActiveCustomAngle(nextAngle);
+    if (!activeReplyLead) return;
+
+    if (drawerMode === "sample") {
+      const cacheKey = getDraftCacheKey(
+        activeReplyLead.id,
+        activeReplyTone,
+        activeIncludeLink,
+        nextAngle
+      );
+      const draft = buildSampleDraft(
+        activeReplyLead,
+        sampleVariantByLead[activeReplyLead.id] ?? 0,
+        activeIncludeLink,
+        nextAngle
+      );
+      setCachedDrafts((prev) => ({ ...prev, [cacheKey]: draft }));
+      return;
+    }
+
+    void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
+      includeLink: activeIncludeLink,
+      customAngle: nextAngle,
+    });
   };
 
   const handleRegenerateReply = () => {
@@ -507,16 +616,29 @@ export function LandingShell() {
         ...prev,
         [activeReplyLead.id]: nextVariant,
       }));
-      const draft = buildSampleDraft(activeReplyLead, nextVariant);
+      const draft = buildSampleDraft(
+        activeReplyLead,
+        nextVariant,
+        activeIncludeLink,
+        activeCustomAngle
+      );
+      const cacheKey = getDraftCacheKey(
+        activeReplyLead.id,
+        activeReplyTone,
+        activeIncludeLink,
+        activeCustomAngle
+      );
       setCachedDrafts((prev) => ({
         ...prev,
-        [`${activeReplyLead.id}:${activeReplyTone}`]: draft,
+        [cacheKey]: draft,
       }));
       return;
     }
 
     void fetchLiveReplyDraft(activeReplyLead, activeReplyTone, {
       forceRegenerate: true,
+      includeLink: activeIncludeLink,
+      customAngle: activeCustomAngle,
     });
   };
 
@@ -650,7 +772,14 @@ export function LandingShell() {
       : (scanData?.profile ?? SAMPLE_PROFILE);
 
   const activeDraft = activeReplyLead
-    ? (cachedDrafts[`${activeReplyLead.id}:${activeReplyTone}`] ?? null)
+    ? (cachedDrafts[
+        getDraftCacheKey(
+          activeReplyLead.id,
+          activeReplyTone,
+          activeIncludeLink,
+          activeCustomAngle
+        )
+      ] ?? null)
     : null;
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
@@ -710,6 +839,8 @@ export function LandingShell() {
         lead={activeReplyLead}
         profile={currentProfile}
         activeTone={activeReplyTone}
+        includeLink={activeIncludeLink}
+        customAngle={activeCustomAngle}
         draft={activeDraft}
         isLoading={isGeneratingDraft}
         quotaBlocked={quotaBlocked}
@@ -723,6 +854,8 @@ export function LandingShell() {
           activeReplyLead ? savingLeadId === activeReplyLead.id : false
         }
         onSelectTone={handleSelectTone}
+        onToggleIncludeLink={handleToggleIncludeLink}
+        onApplyCustomAngle={handleApplyCustomAngle}
         onRegenerate={handleRegenerateReply}
         onRetry={handleRetryReply}
         onSaveAndMarkReplied={(replyText) => {

@@ -1,9 +1,11 @@
 import { callStructuredJson, type LlmTraceContext } from "./llm.ts";
 import {
+  defaultIncludeLinkForPlatform,
   evaluateReplySafety,
   stripEmojisAndDingbats,
 } from "./reply-safety.ts";
 import type {
+  BuyerStage,
   IntentType,
   Platform,
   ReplyProfileSummary,
@@ -19,7 +21,9 @@ export interface ReplyLeadContext {
   snippet: string;
   url: string;
   intentType: IntentType;
+  buyerStage?: BuyerStage;
   matchReason: string;
+  replyAngle?: string | null;
 }
 
 export interface GenerateReplyInput {
@@ -27,6 +31,8 @@ export interface GenerateReplyInput {
   lead: ReplyLeadContext;
   tone: ReplyTone;
   threadContext?: string | null;
+  includeLink?: boolean;
+  customAngle?: string | null;
   trace?: Omit<LlmTraceContext, "name">;
 }
 
@@ -38,6 +44,8 @@ export interface GeneratedReplyResult {
   safetyPassed: boolean;
   provider: "gemini" | "openai" | "template";
   threadContextUsed: boolean;
+  includeLink: boolean;
+  customAngleApplied: string | null;
 }
 
 const PLATFORM_PROMPTS: Record<Platform, string> = {
@@ -139,12 +147,24 @@ function buildCompetitorList(
   return ["established enterprise suites", "lighter self-hosted tools"];
 }
 
-function buildTemplateReply({
-  profile,
-  lead,
-  tone,
-}: GenerateReplyInput): string {
+function sanitizeCustomAngle(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = stripEmojisAndDingbats(raw).replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, 160);
+}
+
+function buildTemplateReply(
+  input: GenerateReplyInput,
+  resolved: { includeLink: boolean; customAngleApplied: string | null }
+): string {
+  const { profile, lead, tone } = input;
+  const { includeLink, customAngleApplied } = resolved;
   const productName = profile.productName;
+  const domainMention = includeLink ? ` (${profile.host})` : "";
+  const angleSentence = customAngleApplied
+    ? ` In particular, consider ${customAngleApplied.replace(/\.+$/, "")}.`
+    : "";
   const lowerCategory = profile.category.toLowerCase();
   const [compA, compB] = buildCompetitorList(profile.competitors, productName);
   const topic = cleanTopicSnippet(lead.title, profile.category);
@@ -155,20 +175,23 @@ function buildTemplateReply({
 
   if (lead.platform === "x" || lead.platform === "bluesky") {
     const cap = lead.platform === "bluesky" ? 285 : 260;
+    const shortAngle = customAngleApplied
+      ? ` Worth checking: ${customAngleApplied.replace(/\.+$/, "")}.`
+      : "";
     if (tone === "founder_story") {
       return clampToChars(
-        `Full disclosure, I work on ${productName}. Teams running into friction on ${lowerCategory} usually get relief once workflows are ${lowerOneLiner}. Happy to share trade-offs if helpful.`,
+        `Full disclosure, I work on ${productName}${domainMention}. Teams running into friction on ${lowerCategory} usually get relief once workflows are ${lowerOneLiner}.${shortAngle} Happy to share trade-offs if helpful.`,
         cap
       );
     }
     if (tone === "soft_mention") {
       return clampToChars(
-        `If you are evaluating ${lowerCategory} options right now, comparing ${compA}, ${compB}, and ${productName} side by side usually makes the trade-offs clear quickly.`,
+        `If you are evaluating ${lowerCategory} options right now, comparing ${compA}, ${compB}, and ${productName}${domainMention} side by side usually makes the trade-offs clear.${shortAngle}`,
         cap
       );
     }
     return clampToChars(
-      `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName} is worth a quick look.`,
+      `If you are sorting out ${lowerCategory} friction around "${topic}", map out the core workflow bottlenecks first. When teams want something leaner than ${compA}, ${productName}${domainMention} is worth a look.${shortAngle}`,
       cap
     );
   }
@@ -178,8 +201,8 @@ function buildTemplateReply({
       lead.platform === "hn" ||
       lead.platform === "github" ||
       lead.platform === "stackoverflow"
-        ? `If your team already relies heavily on deep custom ${compA} plugins, migrating probably is not worth the switching cost. If speed and simpler defaults matter more right now, happy to answer technical questions about how we built it.`
-        : `If you already depend on heavy custom ${compA} extensions, staying put might still make sense. Otherwise, happy to walk through what changed once we stripped out the setup overhead.`;
+        ? `If your team already relies heavily on deep custom ${compA} plugins, migrating probably is not worth the switching cost. If speed and simpler defaults matter more right now, happy to answer technical questions about how we built it${domainMention}.${angleSentence}`
+        : `If you already depend on heavy custom ${compA} extensions, staying put might still make sense. Otherwise, happy to walk through what changed once we stripped out the setup overhead${domainMention}.${angleSentence}`;
 
     return [
       `Full disclosure, I work on ${productName}, so take this with appropriate context.`,
@@ -191,8 +214,8 @@ function buildTemplateReply({
   if (tone === "soft_mention") {
     return [
       `Most teams weighing "${topic}" end up choosing based on team size and how much maintenance they want to own:`,
-      `- ${compA}: strongest when you already have dedicated admin bandwidth and complex legacy workflows.\n- ${compB}: solid middle ground if your team already lives inside its ecosystem.\n- ${productName}: built for teams prioritizing ${lowerOneLiner} without heavy setup.`,
-      `Listing the two workflows you cannot compromise on before running a short trial usually settles the choice within a week.`,
+      `- ${compA}: strongest when you already have dedicated admin bandwidth and complex legacy workflows.\n- ${compB}: solid middle ground if your team already lives inside its ecosystem.\n- ${productName}${domainMention}: built for teams prioritizing ${lowerOneLiner} without heavy setup.`,
+      `Listing the two workflows you cannot compromise on before running a short trial usually settles the choice within a week.${angleSentence}`,
     ].join("\n\n");
   }
 
@@ -200,8 +223,8 @@ function buildTemplateReply({
     lead.platform === "hn" ||
     lead.platform === "github" ||
     lead.platform === "stackoverflow"
-      ? `Most frustration around "${topic}" comes from tools optimizing for configuration breadth over daily latency. Auditing how many steps your team actually repeats every day helps narrow the shortlist fast. If you want a leaner option alongside ${compA}, ${productName} focuses on ${lowerOneLiner} without extra bloat.`
-      : `A practical way to evaluate options for "${topic}" is to test your two messiest daily workflows first instead of comparing feature matrices. Teams often outgrow ${compA} because routine actions start taking too many clicks. If you want a lighter alternative to test alongside your shortlist, ${productName} is built around ${lowerOneLiner}.`;
+      ? `Most frustration around "${topic}" comes from tools optimizing for configuration breadth over daily latency. Auditing how many steps your team actually repeats every day helps narrow the shortlist fast. If you want a leaner option alongside ${compA}, ${productName}${domainMention} focuses on ${lowerOneLiner} without extra bloat.${angleSentence}`
+      : `A practical way to evaluate options for "${topic}" is to test your two messiest daily workflows first instead of comparing feature matrices. Teams often outgrow ${compA} because routine actions start taking too many clicks. If you want a lighter alternative to test alongside your shortlist, ${productName}${domainMention} is built around ${lowerOneLiner}.${angleSentence}`;
 
   return [
     `Having seen a few teams work through a similar ${lead.community} thread recently, the biggest trap is migrating before isolating where the current workflow slows people down.`,
@@ -214,13 +237,24 @@ export async function generateRuleSafeReply(
 ): Promise<GeneratedReplyResult> {
   const { profile, lead, tone, threadContext } = input;
   const hasThreadContext = Boolean(threadContext && threadContext.trim());
+  const includeLink =
+    typeof input.includeLink === "boolean"
+      ? input.includeLink
+      : defaultIncludeLinkForPlatform(lead.platform);
+  const customAngleApplied = sanitizeCustomAngle(input.customAngle);
 
   const systemPrompt = [
     "You are an experienced founder and practitioner writing an authentic, rule-safe reply to a live buyer thread.",
     PLATFORM_PROMPTS[lead.platform],
     getToneInstruction(tone, profile.productName),
     hasThreadContext
-      ? "When threadContext is provided, reference specific concrete details from the post and avoid repeating points existing replies already covered."
+      ? "If existing replies are provided, do NOT repeat advice already covered—add a distinct angle or acknowledge what others noted."
+      : "",
+    includeLink
+      ? `You may mention the clean bare domain (${profile.host}) naturally near the end—never in the opening sentence and never with utm_ parameters.`
+      : `Strictly forbid any URLs, http://, https://, or domain links—mention ${profile.productName} only by name.`,
+    customAngleApplied
+      ? `Founder steering note (weave naturally without sounding salesy): ${customAngleApplied}`
       : "",
     "Strict safety rules:",
     "- ZERO emojis or Unicode dingbats anywhere.",
@@ -235,20 +269,30 @@ export async function generateRuleSafeReply(
   const userPrompt = JSON.stringify({
     product: {
       name: profile.productName,
+      host: profile.host,
       oneLiner: profile.oneLiner,
       category: profile.category,
       competitors: profile.competitors,
+      ...(profile.targetIcp ? { targetIcp: profile.targetIcp } : {}),
+      ...(profile.pricingSignal ? { pricingSignal: profile.pricingSignal } : {}),
+      ...(profile.differentiators?.length
+        ? { differentiators: profile.differentiators }
+        : {}),
     },
     thread: {
       platform: lead.platform,
       community: lead.community,
       intentType: lead.intentType,
+      ...(lead.buyerStage ? { buyerStage: lead.buyerStage } : {}),
       title: lead.title.slice(0, 180),
       snippet: lead.snippet.slice(0, 420),
       matchReason: lead.matchReason,
+      ...(lead.replyAngle ? { replyAngle: lead.replyAngle } : {}),
       ...(hasThreadContext ? { threadContext } : {}),
     },
     tone,
+    includeLink,
+    ...(customAngleApplied ? { customAngle: customAngleApplied } : {}),
   });
 
   const llmResult = await callStructuredJson<{ replyText?: string }>(
@@ -271,20 +315,26 @@ export async function generateRuleSafeReply(
   }
 
   if (!replyText) {
-    replyText = cleanGeneratedText(buildTemplateReply(input), lead.platform);
+    replyText = cleanGeneratedText(
+      buildTemplateReply(input, { includeLink, customAngleApplied }),
+      lead.platform
+    );
     provider = "template";
   }
 
-  let audit = evaluateReplySafety(replyText, lead.platform, profile.productName);
+  let audit = evaluateReplySafety(replyText, lead.platform, profile.productName, {
+    includeLink,
+  });
   if (!audit.passed && provider !== "template") {
     const fallbackText = cleanGeneratedText(
-      buildTemplateReply(input),
+      buildTemplateReply(input, { includeLink, customAngleApplied }),
       lead.platform
     );
     const fallbackAudit = evaluateReplySafety(
       fallbackText,
       lead.platform,
-      profile.productName
+      profile.productName,
+      { includeLink }
     );
     if (fallbackAudit.passed) {
       replyText = fallbackText;
@@ -301,5 +351,7 @@ export async function generateRuleSafeReply(
     safetyPassed: audit.passed,
     provider,
     threadContextUsed: hasThreadContext,
+    includeLink,
+    customAngleApplied,
   };
 }

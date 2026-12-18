@@ -102,6 +102,7 @@ export interface OutreachDraftPayload {
 
 export type ResearchMessageKind =
   | "clarification"
+  | "chat"
   | "brief"
   | "draft"
   | "followup"
@@ -122,6 +123,7 @@ export interface ResearchChatMessage {
   trace?: ResearchMessageTrace | null;
   steps?: ResearchTraceStep[];
   draft?: OutreachDraftPayload | null;
+  artifactDossier?: LeadDossier | null;
   createdAt: string;
 }
 
@@ -144,6 +146,7 @@ export interface DossierHistoryRecord {
 }
 
 export type ResearchAgentStreamEvent =
+  | { type: "mode"; mode: "chat" | "research"; targetLabel?: string }
   | { type: "step"; step: ResearchTraceStep }
   | { type: "dossier"; dossier: LeadDossier }
   | { type: "message"; message: ResearchChatMessage }

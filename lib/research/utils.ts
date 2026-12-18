@@ -35,11 +35,37 @@ export function buildStructuredOutreachDraft(
 
   if (channel === "cold_email") {
     const lines = clean.split("\n");
-    const firstLine = lines[0]?.trim() ?? "";
-    const subjectMatch = firstLine.match(/^Subject:\s*(.+)$/i);
-    if (subjectMatch?.[1]) {
-      subject = subjectMatch[1].trim();
-      body = lines.slice(1).join("\n").trim();
+    const subjectIdx = lines.findIndex((line) =>
+      /^(?:\*\*)?Subject(?:\*\*)?:\s*(.+)$/i.test(line.trim())
+    );
+    if (subjectIdx >= 0 && subjectIdx <= 2) {
+      const subjectMatch = lines[subjectIdx]
+        .trim()
+        .match(/^(?:\*\*)?Subject(?:\*\*)?:\s*(.+)$/i);
+      if (subjectMatch?.[1]) {
+        const rawSubject = subjectMatch[1].replace(/^\*\*|\*\*$/g, "").trim();
+        const remainingBody = lines
+          .filter((_, idx) => idx !== subjectIdx)
+          .join("\n")
+          .replace(/^\s+/, "")
+          .trim();
+        if (remainingBody) {
+          subject = rawSubject;
+          body = remainingBody;
+        } else {
+          // Handle single-line LLM output like "Subject: Quick question Hi Despina, ..."
+          const greetingSplit = rawSubject.match(
+            /^(.{3,90}?)\s+((?:Hi|Hey|Hello|Dear)\s+[A-Z][\s\S]+)$/
+          );
+          if (greetingSplit?.[1] && greetingSplit?.[2]) {
+            subject = greetingSplit[1].trim();
+            body = greetingSplit[2].trim();
+          } else {
+            subject = rawSubject;
+            body = "";
+          }
+        }
+      }
     }
   }
 

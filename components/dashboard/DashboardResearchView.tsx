@@ -14,6 +14,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   FacebookIcon,
+  FindLeadsMark,
   GitHubIcon,
   GlobeIcon,
   InstagramIcon,
@@ -25,6 +26,7 @@ import {
   SpotifyIcon,
   TrashIcon,
   UserSearchIcon,
+  XCloseIcon,
   XIcon,
   YouTubeIcon,
 } from "@/components/icons/PlatformIcons";
@@ -41,7 +43,6 @@ import type {
 import {
   buildStructuredOutreachDraft,
   detectResearchInputPreview,
-  extractExecutiveBriefOnly,
   formatEmailStatusLabel,
   formatSafeDossierTitle,
   isFreeEmailDomain,
@@ -60,6 +61,10 @@ interface DashboardResearchViewProps {
   messages: ResearchChatMessage[];
   activeSteps: ResearchTraceStep[];
   isStreaming: boolean;
+  isSending?: boolean;
+  isArtifactOpen?: boolean;
+  onOpenArtifact?: (dossier: LeadDossier) => void;
+  onCloseArtifact?: () => void;
   outreachBusy: boolean;
   streamError: { message: string; code?: string } | null;
   savedUrls: Set<string>;
@@ -86,8 +91,8 @@ const LAUNCHPAD_EXAMPLES = [
     query: "https://linkedin.com/in/peer-richelsen",
   },
   {
-    label: "@levelsio",
-    query: "@levelsio",
+    label: "Despina Tsitsibeou, 8x Social",
+    query: "Despina Tsitsibeou, 8x Social",
   },
   {
     label: "Guillermo Rauch at Vercel",
@@ -218,11 +223,6 @@ function getDossierDisplayName(dossier: LeadDossier): string {
   return formatSafeDossierTitle(dossier);
 }
 
-function getFirstName(name: string): string {
-  const clean = name.trim().replace(/^@+/, "");
-  return clean.split(/\s+/)[0] || "contact";
-}
-
 function getInitials(name: string): string {
   const clean = name.replace(/^@+/, "").trim();
   if (!clean) return "FL";
@@ -324,7 +324,6 @@ function resolveDraftFromMessage(
 }
 
 export function DashboardResearchView({
-  isPro,
   dossiers,
   activeDossier,
   activeDossierId,
@@ -334,6 +333,10 @@ export function DashboardResearchView({
   messages,
   activeSteps,
   isStreaming,
+  isSending = false,
+  isArtifactOpen = false,
+  onOpenArtifact,
+  onCloseArtifact,
   outreachBusy,
   streamError,
   savedUrls,
@@ -353,9 +356,6 @@ export function DashboardResearchView({
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [expandedTraceKey, setExpandedTraceKey] = useState<string | null>(null);
   const [expandedEmailsKey, setExpandedEmailsKey] = useState<string | null>(null);
-  const [lastCompletedDuration, setLastCompletedDuration] = useState<
-    number | null
-  >(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const composerInput =
@@ -369,14 +369,15 @@ export function DashboardResearchView({
   };
 
   const streamStartRef = useRef<number | null>(null);
-  const copilotEndRef = useRef<HTMLDivElement | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
   const historyMenuRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isBusy = isSending || isStreaming;
+  const isEmptyState =
+    messages.length === 0 && !activeDossier && !isArtifactOpen && !isBusy;
   const currentScopeKey = activeDossierId ?? "live";
-  const traceExpanded = expandedTraceKey === currentScopeKey;
   const showOtherEmails = expandedEmailsKey === currentScopeKey;
-  const isModeA = !activeDossier && !isStreaming && messages.length === 0;
 
   const launchpadPreview = useMemo(
     () => detectResearchInputPreview(launchpadInput),
@@ -399,21 +400,15 @@ export function DashboardResearchView({
       }, 100);
       return () => window.clearInterval(timer);
     }
-
-    if (streamStartRef.current !== null) {
-      const elapsed = Math.max(
-        0.4,
-        (Date.now() - streamStartRef.current) / 1000
-      );
-      streamStartRef.current = null;
-      const doneTimer = window.setTimeout(() => {
-        setLastCompletedDuration(elapsed);
-        setElapsedSeconds(0);
-      }, 0);
-      return () => window.clearTimeout(doneTimer);
-    }
+    streamStartRef.current = null;
     return undefined;
   }, [isStreaming]);
+
+  useEffect(() => {
+    if (!isEmptyState) {
+      threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, isStreaming, isSending, outreachBusy, isEmptyState]);
 
   useEffect(() => {
     if (!historyMenuOpen) return;
@@ -444,14 +439,14 @@ export function DashboardResearchView({
   const handleLaunchpadSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = launchpadInput.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed || isBusy) return;
     setLaunchpadInput("");
     onSubmitPrompt(trimmed);
   };
 
   const handleComposerSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (isStreaming) {
+    if (isBusy) {
       onStopResearch?.();
       return;
     }
@@ -483,11 +478,7 @@ export function DashboardResearchView({
   const profileLinks = useMemo(() => {
     if (!activeDossier) return [];
     const companyHostNorm = normalizeHostUrl(activeDossier.companyDomain);
-    const items: Array<{
-      id: string;
-      label: string;
-      href: string;
-    }> = [];
+    const items: Array<{ id: string; label: string; href: string }> = [];
 
     if (activeDossier.socials.linkedin) {
       items.push({
@@ -563,8 +554,6 @@ export function DashboardResearchView({
   const activeRefreshPrompt = useMemo(() => {
     const matched = dossiers.find((d) => d.id === activeDossierId);
     if (matched?.inputQuery) return matched.inputQuery;
-    const firstUserMsg = messages.find((m) => m.role === "user")?.content;
-    if (firstUserMsg) return firstUserMsg;
     if (activeDossier) {
       return (
         [
@@ -576,52 +565,8 @@ export function DashboardResearchView({
       );
     }
     return "";
-  }, [activeDossier, activeDossierId, dossiers, messages]);
+  }, [activeDossier, activeDossierId, dossiers]);
 
-  // Separate primary brief (owned by Left Editorial Dossier) from Co-Pilot thread (drafts + follow-ups + clarifications)
-  const briefMessage = useMemo(() => {
-    if (!activeDossier) return null;
-    const explicit = [...messages]
-      .reverse()
-      .find((m) => m.role === "assistant" && m.kind === "brief");
-    if (explicit) return explicit;
-    return (
-      messages.find(
-        (m) =>
-          m.role === "assistant" &&
-          m.kind !== "clarification" &&
-          m.kind !== "not_found" &&
-          m.kind !== "draft" &&
-          !resolveDraftFromMessage(m)
-      ) ?? null
-    );
-  }, [activeDossier, messages]);
-
-  const copilotMessages = useMemo(() => {
-    if (!activeDossier) return messages;
-    const briefId = briefMessage?.id ?? null;
-    const briefUserIdx = briefId
-      ? messages.findIndex((m) => m.id === briefId) - 1
-      : -1;
-    const briefUserId =
-      briefUserIdx >= 0 && messages[briefUserIdx]?.role === "user"
-        ? messages[briefUserIdx].id
-        : null;
-
-    return messages.filter((m) => m.id !== briefId && m.id !== briefUserId);
-  }, [activeDossier, briefMessage, messages]);
-
-  const hasAnyDraft = copilotMessages.some((m) =>
-    Boolean(resolveDraftFromMessage(m))
-  );
-
-  useEffect(() => {
-    if (!isModeA && copilotMessages.length > 0) {
-      copilotEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [copilotMessages.length, outreachBusy, isModeA]);
-
-  // Clean sources list (filter out noisy "Domain registry" entries unless zero other sources exist)
   const cleanSources = useMemo(() => {
     const raw = activeDossier?.sources ?? [];
     const nonRdap = raw.filter(
@@ -630,7 +575,6 @@ export function DashboardResearchView({
     return (nonRdap.length > 0 ? nonRdap : raw).slice(0, 8);
   }, [activeDossier?.sources]);
 
-  // Conversation starters combining outreachHooks (max 3) + unique recentSignals
   const conversationStarters = useMemo(() => {
     if (!activeDossier) return [];
     const items: Array<{
@@ -646,13 +590,8 @@ export function DashboardResearchView({
       const key = hook.toLowerCase().slice(0, 32);
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push({
-        id: `hook-${items.length}`,
-        text: hook,
-        anglePrompt: hook,
-      });
+      items.push({ id: `hook-${items.length}`, text: hook, anglePrompt: hook });
     }
-
     for (const sig of activeDossier.recentSignals.slice(0, 3)) {
       if (items.length >= 4) break;
       const key = sig.text.toLowerCase().slice(0, 32);
@@ -666,365 +605,12 @@ export function DashboardResearchView({
         anglePrompt: `Reference their recent ${sig.source} post/appearance: "${sig.text}"`,
       });
     }
-
     return items;
   }, [activeDossier]);
 
-  const composerStartsNew = looksLikeNewResearchTarget(composerInput);
-
-  // =========================================================================
-  // MODE A: CENTERED RESEARCH LAUNCHPAD (Preserved intact!)
-  // =========================================================================
-  if (isModeA) {
-    const singleRecent = dossiers.length === 1;
-    const dossierGridClass =
-      dossiers.length === 2
-        ? "grid grid-cols-1 gap-3 sm:grid-cols-2"
-        : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
-
-    return (
-      <div className="relative min-h-[calc(100vh-56px)] overflow-hidden px-4 py-8 sm:px-8 sm:py-12">
-        <DashboardRadarArt />
-
-        <div className="relative mx-auto flex max-w-[780px] flex-col items-center pt-4 text-center sm:pt-8">
-          <div className="inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-white/[0.08] bg-[#111114]/90 px-3.5 py-1.5 text-[11.5px] font-medium text-zinc-300">
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
-              />
-              <span>Lead Research Agent</span>
-            </span>
-            <span aria-hidden="true" className="h-3 w-px bg-white/[0.12]" />
-            <span className="inline-flex items-center gap-1.5 text-zinc-400">
-              <LinkedInIcon className="h-3 w-3" />
-              <XIcon tone="light" className="h-3 w-3" />
-              <GitHubIcon className="h-3 w-3 text-zinc-200" />
-              <GlobeIcon className="h-3 w-3 text-zinc-400" />
-            </span>
-            <span aria-hidden="true" className="h-3 w-px bg-white/[0.12]" />
-            <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-              {isPro ? "100 verified lookups/mo" : "1 free trial lookup"}
-            </span>
-          </div>
-
-          <h1 className="fl-silver-text mt-5 text-balance text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] sm:text-[42px]">
-            Research any buyer in seconds.
-          </h1>
-          <p className="mt-3 max-w-[560px] text-balance text-[14px] leading-relaxed text-zinc-400">
-            Drop a LinkedIn URL, X handle, name + company, or product domain to
-            verify work and direct emails, map social profiles, and draft
-            tailored outreach.
-          </p>
-
-          {streamError && (
-            <div className="mt-5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-3 text-left text-[13px] text-amber-200">
-              <span>{streamError.message}</span>
-              {isUpgradeError && (
-                <button
-                  type="button"
-                  onClick={onUpgradeCheckout}
-                  className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
-                >
-                  <LockIcon className="h-3 w-3" />
-                  <span>Upgrade to Pro</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          <form
-            onSubmit={handleLaunchpadSubmit}
-            className="mt-6 w-full max-w-[720px]"
-          >
-            <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.10] bg-[#0E0E11] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)] transition-colors focus-within:border-[#10B981]/50 sm:flex-row sm:items-center sm:rounded-full">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5 pr-2 py-1 sm:py-0">
-                <OmniboxLeadingIcon preview={launchpadPreview} />
-                <input
-                  type="text"
-                  value={launchpadInput}
-                  onChange={(e) => setLaunchpadInput(e.target.value)}
-                  placeholder="Paste LinkedIn URL, @handle, or name + company (e.g. Peer Richelsen at cal.com)"
-                  aria-label="Research target prompt"
-                  className="w-full min-w-0 bg-transparent text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none"
-                />
-                {launchpadPreview.label && (
-                  <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300 sm:inline-flex">
-                    <span>{launchpadPreview.label}</span>
-                  </span>
-                )}
-              </div>
-              <button
-                type="submit"
-                disabled={!launchpadInput.trim() || isStreaming}
-                className={
-                  launchpadInput.trim()
-                    ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-[13.5px] font-semibold text-[#04140D] sm:rounded-full"
-                    : "inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.07] px-5 py-2.5 text-[13.5px] font-medium text-zinc-400 sm:rounded-full"
-                }
-              >
-                <span>Research</span>
-                <ArrowRightIcon className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </form>
-
-          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-            {LAUNCHPAD_EXAMPLES.map((item) => (
-              <button
-                key={item.query}
-                type="button"
-                onClick={() => onSubmitPrompt(item.query)}
-                className="fl-sweep [--sweep-bg:#FAFAFA] group inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1.5 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/30 hover:text-[#09090B]"
-              >
-                <span>{item.label}</span>
-                <ArrowUpRightIcon className="h-3 w-3 text-zinc-500 transition-colors group-hover:text-[#09090B]" />
-              </button>
-            ))}
-          </div>
-
-          {dossiers.length > 0 ? (
-            <div className="mt-10 w-full text-left">
-              <div className="mb-3 flex items-center justify-between px-1">
-                <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">
-                  Recent Dossiers
-                </span>
-                <span className="font-mono text-[11px] tabular-nums text-zinc-500">
-                  {dossiers.length} saved
-                </span>
-              </div>
-
-              {singleRecent ? (
-                (() => {
-                  const record = dossiers[0];
-                  const name = getDossierDisplayName(record.dossier);
-                  const bestStatus =
-                    record.dossier.bestEmail?.status ?? "none";
-                  const dotClass =
-                    bestStatus === "verified"
-                      ? "bg-[#10B981]"
-                      : bestStatus === "public"
-                        ? "bg-white"
-                        : bestStatus === "catch_all"
-                          ? "bg-amber-400"
-                          : "bg-zinc-600";
-
-                  return (
-                    <div className="group relative flex w-full max-w-[780px] items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0E0E11] px-4 py-3.5 transition-colors hover:border-white/[0.16] hover:bg-[#111114]">
-                      <button
-                        type="button"
-                        onClick={() => onSelectDossier(record)}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left focus:outline-none"
-                      >
-                        <div className="relative h-10 w-10 shrink-0">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1C1C22] to-[#121216] font-mono text-[12px] font-semibold text-white">
-                            {getInitials(name)}
-                          </div>
-                          {record.dossier.companyDomain && (
-                            <div className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#0E0E11] ring-2 ring-[#0E0E11]">
-                              <SiteFavicon
-                                urlOrDomain={record.dossier.companyDomain}
-                                className="h-3 w-3"
-                              />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="truncate text-[14px] font-semibold text-zinc-100 group-hover:text-white">
-                              {name}
-                            </p>
-                            {record.dossier.companyDomain && (
-                              <span className="font-mono text-[11px] text-zinc-500">
-                                {record.dossier.companyDomain}
-                              </span>
-                            )}
-                          </div>
-                          <p className="truncate text-[12px] text-zinc-400">
-                            {[
-                              record.dossier.headline,
-                              record.dossier.companyName,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ") ||
-                              record.dossier.companyDomain ||
-                              record.inputQuery}
-                          </p>
-                        </div>
-                        <div className="hidden shrink-0 items-center gap-4 sm:flex">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] text-zinc-300">
-                            <span
-                              aria-hidden="true"
-                              className={`h-1.5 w-1.5 rounded-full ${dotClass}`}
-                            />
-                            <span>
-                              {record.dossier.bestEmail?.email ??
-                                "Social routes"}
-                            </span>
-                          </span>
-                          <span className="font-mono text-[11px] text-zinc-500">
-                            {formatRelativeDate(record.updatedAt)}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-300 group-hover:text-[#10B981]">
-                            <span>Open</span>
-                            <ArrowRightIcon className="h-3.5 w-3.5" />
-                          </span>
-                        </div>
-                      </button>
-
-                      {onDeleteDossier && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void onDeleteDossier(record.id);
-                          }}
-                          title="Delete dossier"
-                          aria-label={`Delete dossier ${name}`}
-                          className="shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-600 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
-                        >
-                          <TrashIcon className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })()
-              ) : (
-                <div className={dossierGridClass}>
-                  {dossiers.slice(0, 9).map((record) => {
-                    const name = getDossierDisplayName(record.dossier);
-                    const bestStatus =
-                      record.dossier.bestEmail?.status ?? "none";
-                    const dotClass =
-                      bestStatus === "verified"
-                        ? "bg-[#10B981]"
-                        : bestStatus === "public"
-                          ? "bg-white"
-                          : bestStatus === "catch_all"
-                            ? "bg-amber-400"
-                            : "bg-zinc-600";
-
-                    return (
-                      <div
-                        key={record.id}
-                        className="group relative flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectDossier(record)}
-                          className="block w-full cursor-pointer text-left focus:outline-none"
-                        >
-                          <div className="flex items-start gap-2.5 pr-6">
-                            <div className="relative h-8 w-8 shrink-0">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#141418] font-mono text-[11px] font-semibold text-zinc-200">
-                                {getInitials(name)}
-                              </div>
-                              {record.dossier.companyDomain && (
-                                <div className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#0E0E11] ring-1 ring-[#0E0E11]">
-                                  <SiteFavicon
-                                    urlOrDomain={record.dossier.companyDomain}
-                                    className="h-2.5 w-2.5"
-                                  />
-                                </div>
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[13.5px] font-semibold text-zinc-100 group-hover:text-white">
-                                {name}
-                              </p>
-                              <p className="truncate text-[11.5px] text-zinc-400">
-                                {[
-                                  record.dossier.headline,
-                                  record.dossier.companyName,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") ||
-                                  record.dossier.companyDomain ||
-                                  record.inputQuery}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="mt-3.5 flex items-center justify-between border-t border-white/[0.06] pt-2.5">
-                            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-zinc-400">
-                              <span
-                                aria-hidden="true"
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
-                              />
-                              <span className="truncate">
-                                {record.dossier.bestEmail?.email ??
-                                  "Social routes"}
-                              </span>
-                            </span>
-                            <span className="ml-2 shrink-0 font-mono text-[10.5px] text-zinc-500">
-                              {formatRelativeDate(record.updatedAt)}
-                            </span>
-                          </div>
-                        </button>
-
-                        {onDeleteDossier && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void onDeleteDossier(record.id);
-                            }}
-                            title="Delete dossier"
-                            aria-label={`Delete dossier ${name}`}
-                            className="absolute right-3 top-3 cursor-pointer rounded-md p-1 text-zinc-600 opacity-0 transition-all hover:bg-white/[0.06] hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
-                          >
-                            <TrashIcon className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="mt-10 grid w-full grid-cols-1 divide-y divide-white/[0.07] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0E0E11]/90 text-left sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-              <div className="p-4">
-                <p className="text-[12.5px] font-medium text-zinc-100">
-                  Cross-Profile Mapping
-                </p>
-                <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
-                  Links public LinkedIn, X, GitHub repositories, and personal
-                  sites into one contact sheet.
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-[12.5px] font-medium text-zinc-100">
-                  Live Mailbox Verification
-                </p>
-                <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
-                  Separates direct addresses from company work domains with live
-                  delivery status.
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-[12.5px] font-medium text-zinc-100">
-                  Grounded Outreach Cards
-                </p>
-                <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
-                  Drafts subject lines, cold emails, and social notes anchored in
-                  real product and bio facts.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // MODE B: EDITORIAL CONTACT DOSSIER (LEFT 62%) + OUTREACH CO-PILOT (RIGHT 38%)
-  // =========================================================================
   const activeTargetLabel = activeDossier
     ? getDossierDisplayName(activeDossier)
-    : activeTargetLabelOverride || "New Research";
-  const firstName = activeDossier ? getFirstName(activeTargetLabel) : "contact";
+    : activeTargetLabelOverride || "Target";
 
   const doneCount = activeSteps.filter((s) => s.status === "done").length;
   const laserPercent = isStreaming
@@ -1037,78 +623,27 @@ export function DashboardResearchView({
           : 92
     : 100;
 
-  const briefTrace = briefMessage?.trace ?? null;
-  const briefDurationSec = briefTrace
-    ? (briefTrace.durationMs / 1000).toFixed(1)
-    : lastCompletedDuration !== null
-      ? lastCompletedDuration.toFixed(1)
-      : null;
-
-  const copilotStarterPrompts = activeDossier
-    ? [
-        {
-          label: "Draft a 55-word cold email",
-          action: () =>
-            void onDraftOutreach(
-              "cold_email",
-              "Keep it strictly under 55 words, peer-to-peer, one low-friction question."
-            ),
-        },
-        {
-          label: "Write a LinkedIn connection note",
-          action: () => void onDraftOutreach("linkedin_note"),
-        },
-        {
-          label: `Summarize what ${
-            activeDossier.companyDomain ||
-            activeDossier.companyName ||
-            "their company"
-          } sells`,
-          action: () =>
-            onSubmitPrompt(
-              `Summarize what ${
-                activeDossier.companyDomain ||
-                activeDossier.companyName ||
-                activeTargetLabel
-              } sells and who buys it.`
-            ),
-        },
-        {
-          label: "Find who else leads growth there",
-          action: () =>
-            onSubmitPrompt(
-              `Who else at ${
-                activeDossier.companyName ||
-                activeDossier.companyDomain ||
-                "this company"
-              } would be a relevant peer contact?`
-            ),
-        },
-      ]
-    : [];
-
-  return (
-    <div className="min-h-[calc(100vh-56px)] bg-[#09090B]">
-      {/* Top Calm Utility Bar */}
-      <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 pb-4 pt-5 sm:px-8">
-        <div className="flex min-w-0 items-center gap-2.5 text-[13px]">
-          <button
-            type="button"
-            onClick={onNewResearch}
-            className="shrink-0 cursor-pointer text-zinc-400 transition-colors hover:text-zinc-100"
-          >
-            All Research
-          </button>
-          <span aria-hidden="true" className="text-zinc-600">
-            /
+  const renderTopBar = () => (
+    <div className="shrink-0 border-b border-white/[0.06] bg-[#09090B]/95 px-5 py-3 sm:px-7">
+      <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="text-[13.5px] font-semibold tracking-tight text-zinc-100">
+            Lead Research
           </span>
-          <span className="truncate font-medium text-zinc-100">
-            {activeTargetLabel}
-          </span>
-          {activeDossier?.companyName && (
-            <span className="hidden truncate text-zinc-500 sm:inline">
-              · {activeDossier.companyName}
-            </span>
+          {!isEmptyState && activeDossier && !isArtifactOpen && (
+            <button
+              type="button"
+              onClick={() => onOpenArtifact?.(activeDossier)}
+              className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#111114] px-2.5 py-0.5 text-[11.5px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white sm:inline-flex"
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+              />
+              <span className="max-w-[160px] truncate">
+                {getDossierDisplayName(activeDossier)}
+              </span>
+            </button>
           )}
         </div>
 
@@ -1127,12 +662,13 @@ export function DashboardResearchView({
               {historyMenuOpen && (
                 <div className="absolute right-0 z-30 mt-2 w-[300px] overflow-hidden rounded-xl border border-white/[0.10] bg-[#111114] shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
                   <div className="border-b border-white/[0.07] px-3 py-2 text-[10.5px] font-medium uppercase tracking-[0.1em] text-zinc-500">
-                    Saved Lookups
+                    Saved Dossiers
                   </div>
                   <div className="max-h-[300px] overflow-y-auto py-1">
                     {dossiers.map((record) => {
                       const label = getDossierDisplayName(record.dossier);
-                      const isCurrent = record.id === activeDossierId;
+                      const isCurrent =
+                        record.id === activeDossierId && isArtifactOpen;
                       return (
                         <div
                           key={record.id}
@@ -1179,221 +715,925 @@ export function DashboardResearchView({
             </div>
           )}
 
+          {!isEmptyState && (
+            <button
+              type="button"
+              onClick={onNewResearch}
+              className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-1.5 text-[12px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+            >
+              <span>+ New Chat</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderComposer = (className = "") => (
+    <form onSubmit={handleComposerSubmit} className={className}>
+      <div className="flex items-center gap-2 rounded-2xl border border-white/[0.10] bg-[#111114] p-2 shadow-[0_16px_40px_rgba(0,0,0,0.45)] transition-colors focus-within:border-[#10B981]/50">
+        <OmniboxLeadingIcon preview={composerPreview} />
+        <input
+          ref={composerInputRef}
+          type="text"
+          value={composerInput}
+          disabled={isBusy}
+          onChange={(e) => setComposerInput(e.target.value)}
+          placeholder={
+            isStreaming
+              ? `Researching ${activeTargetLabel}...`
+              : isSending
+                ? "Thinking..."
+                : "Message FindLeads, ask a follow-up, or paste a LinkedIn URL..."
+          }
+          aria-label="Message Lead Research Agent"
+          className="min-w-0 flex-1 bg-transparent py-1 text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
+        />
+        {!isBusy && composerPreview.label && (
+          <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300 sm:inline-flex">
+            {composerPreview.label}
+          </span>
+        )}
+        {isBusy ? (
           <button
-            type="button"
-            onClick={onNewResearch}
-            className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-1.5 text-[12px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+            type="submit"
+            className="fl-sweep [--sweep-bg:#1F1F26] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.14] bg-[#0E0E11] px-3.5 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.24]"
           >
-            <span>+ New Research</span>
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-[2px] bg-zinc-200"
+            />
+            <span>Stop</span>
           </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!composerInput.trim()}
+            className={
+              composerInput.trim()
+                ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-[12.5px] font-semibold text-[#04140D]"
+                : "inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-400"
+            }
+          >
+            <span>Send</span>
+            <ArrowRightIcon className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
+  const renderLiveProgressCard = () => (
+    <div className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.10] bg-[#0D0D10]">
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="relative flex h-2 w-2 shrink-0 items-center justify-center"
+          >
+            <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981]/60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
+          </span>
+          <span className="truncate text-[13px] font-medium text-zinc-100">
+            Researching {activeTargetLabel}...
+          </span>
+        </div>
+        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-zinc-400">
+          {elapsedSeconds.toFixed(1)}s
+        </span>
+      </div>
+
+      <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
+        <div
+          className="relative h-full overflow-hidden bg-[#10B981] transition-[width] duration-500 ease-out"
+          style={{ width: `${laserPercent}%` }}
+        >
+          <div className="fl-scan-beam absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent" />
         </div>
       </div>
 
-      {/* Inline Error Banner */}
-      {streamError && (
-        <div className="mx-auto max-w-[1240px] px-5 pt-4 sm:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-2.5 text-[12.5px] text-amber-200">
-            <span>{streamError.message}</span>
-            {isUpgradeError && (
-              <button
-                type="button"
-                onClick={onUpgradeCheckout}
-                className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-semibold text-[#04140D]"
-              >
-                <LockIcon className="h-3 w-3" />
-                <span>Upgrade to Pro</span>
-              </button>
-            )}
+      <div className="relative space-y-2 p-4">
+        <div
+          aria-hidden="true"
+          className="absolute bottom-6 left-[25px] top-6 w-px bg-white/[0.10]"
+        />
+        {PIPELINE_STEPS.map((stage, idx) => {
+          const matched = activeSteps.find(
+            (s) =>
+              s.id === stage.id ||
+              s.label
+                .toLowerCase()
+                .includes(stage.label.slice(0, 12).toLowerCase())
+          );
+          const isDone =
+            matched?.status === "done" || matched?.status === "skipped";
+          const firstIncompleteIdx = PIPELINE_STEPS.findIndex((candidate) => {
+            const m = activeSteps.find(
+              (s) =>
+                s.id === candidate.id ||
+                s.label
+                  .toLowerCase()
+                  .includes(candidate.label.slice(0, 12).toLowerCase())
+            );
+            return !m || m.status === "running";
+          });
+          const isActive =
+            !isDone &&
+            (matched?.status === "running" || idx === firstIncompleteIdx);
+
+          return (
+            <div
+              key={stage.id}
+              className="relative flex items-start justify-between gap-3 py-1"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="relative z-10 mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[#0D0D10]">
+                  {isDone ? (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981] text-[#04140D]">
+                      <CheckIcon className="h-2.5 w-2.5" />
+                    </span>
+                  ) : isActive ? (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full border border-[#10B981]/60 bg-[#0D0D10]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#10B981]" />
+                    </span>
+                  ) : (
+                    <span className="h-2.5 w-2.5 rounded-full border border-white/[0.18] bg-[#0D0D10]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p
+                    className={`text-[12.5px] leading-tight ${
+                      isDone
+                        ? "font-medium text-zinc-100"
+                        : isActive
+                          ? "font-medium text-white"
+                          : "text-zinc-500"
+                    }`}
+                  >
+                    {matched?.label || stage.label}
+                  </p>
+                  {isActive && (
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      {matched?.detail || stage.activeSubLabel}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {isDone && matched?.detail && (
+                <span className="fl-step-enter max-w-[190px] shrink-0 truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-zinc-300">
+                  {matched.detail}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderThreadMessages = () => (
+    <div className="space-y-5">
+      {messages.map((msg) => {
+        if (msg.role === "user") {
+          return (
+            <div key={msg.id} className="flex justify-end">
+              <div className="max-w-[84%] break-words [overflow-wrap:anywhere] rounded-2xl border border-white/[0.08] bg-[#16161B] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-100">
+                {msg.content}
+              </div>
+            </div>
+          );
+        }
+
+        const msgTrace = msg.trace ?? null;
+        const isTraceOpen = expandedTraceKey === `msg-${msg.id}`;
+        const artifact = msg.artifactDossier ?? null;
+        const isViewingThisArtifact =
+          isArtifactOpen &&
+          artifact &&
+          activeDossier?.cacheKey === artifact.cacheKey;
+
+        const structuredDraft = resolveDraftFromMessage(msg);
+        if (structuredDraft) {
+          const fullCopyText = structuredDraft.subject
+            ? `Subject: ${structuredDraft.subject}\n\n${structuredDraft.body}`
+            : structuredDraft.body;
+          const mailtoHref =
+            structuredDraft.channel === "cold_email" && bestEmailAddress
+              ? `mailto:${encodeURIComponent(bestEmailAddress)}?${
+                  structuredDraft.subject
+                    ? `subject=${encodeURIComponent(
+                        structuredDraft.subject
+                      )}&`
+                    : ""
+                }body=${encodeURIComponent(structuredDraft.body)}`
+              : null;
+          const countLabel =
+            structuredDraft.channel === "cold_email"
+              ? `${structuredDraft.wordCount} words`
+              : `${structuredDraft.charCount} / 280 chars`;
+
+          return (
+            <div
+              key={msg.id}
+              className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111114]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <MailIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                  <span className="text-[12.5px] font-semibold text-white">
+                    <ChannelLabel channel={structuredDraft.channel} />
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                    {countLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(`draft-${msg.id}`, fullCopyText)
+                    }
+                    className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
+                  >
+                    {copiedKey === `draft-${msg.id}` ? (
+                      <>
+                        <CheckIcon className="h-3 w-3 text-[#10B981]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon className="h-3 w-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  {mailtoHref && (
+                    <a
+                      href={mailtoHref}
+                      title="Open Mail"
+                      aria-label="Open Mail"
+                      className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-white/[0.10] bg-[#0D0D10] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
+                    >
+                      <ExternalLinkIcon className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {structuredDraft.subject && (
+                <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0D0D10]/50 px-4 py-2 text-[12px]">
+                  <div className="min-w-0 flex-1">
+                    <span className="mr-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-zinc-500">
+                      Subject
+                    </span>
+                    <span className="font-medium text-zinc-100">
+                      {structuredDraft.subject}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(
+                        `subject-${msg.id}`,
+                        structuredDraft.subject!
+                      )
+                    }
+                    className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                  >
+                    {copiedKey === `subject-${msg.id}` ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              )}
+
+              <div className="whitespace-pre-wrap px-4 py-3.5 text-[14px] leading-[1.68] text-zinc-100">
+                {structuredDraft.body}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] px-4 py-2.5">
+                {DRAFT_REFINEMENT_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    disabled={isBusy || outreachBusy}
+                    onClick={() => onSubmitPrompt(chip.prompt)}
+                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>{chip.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        }
+
+        // Open, effortless editorial assistant turn (like ChatGPT / Claude!)
+        return (
+          <div key={msg.id} className="fl-step-enter flex items-start gap-3">
+            <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111114]">
+              <FindLeadsMark className="h-3.5 w-3.5" />
+            </div>
+
+            <div className="min-w-0 flex-1 space-y-3">
+              {/* Collapsible trace bar ONLY for research / not_found turns */}
+              {msgTrace && msgTrace.steps.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedTraceKey((prev) =>
+                        prev === `msg-${msg.id}` ? null : `msg-${msg.id}`
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-zinc-500 transition-colors hover:text-zinc-300"
+                  >
+                    {msgTrace.found ? (
+                      <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full bg-amber-400"
+                      />
+                    )}
+                    <span>
+                      {msgTrace.found
+                        ? `Researched ${
+                            artifact ? getDossierDisplayName(artifact) : "target"
+                          } · ${msgTrace.sourceCount} ${
+                            msgTrace.sourceCount === 1 ? "source" : "sources"
+                          } · ${(msgTrace.durationMs / 1000).toFixed(1)}s`
+                        : `No verified match · 0 sources · ${(
+                            msgTrace.durationMs / 1000
+                          ).toFixed(1)}s`}
+                    </span>
+                    <ChevronDownIcon
+                      className={`h-3 w-3 transition-transform duration-200 ${
+                        isTraceOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {isTraceOpen && (
+                    <div className="mt-2 space-y-1.5 border-l border-white/[0.08] pl-3">
+                      {msgTrace.steps.map((step) => (
+                        <div
+                          key={step.id}
+                          className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <CheckIcon className="h-3 w-3 shrink-0 text-[#10B981]" />
+                            <span>{step.label}</span>
+                          </span>
+                          {step.detail && (
+                            <span className="max-w-[200px] truncate text-[10.5px] text-zinc-500">
+                              {step.detail}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Clickable Claude-style Dossier Artifact Card */}
+              {artifact && (
+                <button
+                  type="button"
+                  onClick={() => onOpenArtifact?.(artifact)}
+                  className={`group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
+                    isViewingThisArtifact
+                      ? "border-white/[0.22] bg-[#141418]"
+                      : "border-white/[0.10] bg-[#111114] hover:border-white/[0.20] hover:bg-[#141418]"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="relative h-9 w-9 shrink-0">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[11.5px] font-semibold text-white">
+                        {getInitials(getDossierDisplayName(artifact))}
+                      </div>
+                      {artifact.companyDomain && (
+                        <div className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#111114] ring-2 ring-[#111114]">
+                          <SiteFavicon
+                            urlOrDomain={artifact.companyDomain}
+                            className="h-3 w-3"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-[13.5px] font-semibold text-white">
+                        {getDossierDisplayName(artifact)}
+                      </p>
+                      <p className="truncate text-[11.5px] text-zinc-400">
+                        {[artifact.headline, artifact.companyName]
+                          .filter(Boolean)
+                          .join(" · ") || artifact.companyDomain}
+                      </p>
+                      {artifact.bestEmail && (
+                        <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-300">
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              artifact.bestEmail.status === "verified"
+                                ? "bg-[#10B981]"
+                                : artifact.bestEmail.status === "public"
+                                  ? "bg-white"
+                                  : artifact.bestEmail.status === "catch_all"
+                                    ? "bg-amber-400"
+                                    : "bg-zinc-400"
+                            }`}
+                          />
+                          <span className="truncate">
+                            {artifact.bestEmail.email}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <span className="shrink-0 rounded-full border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 group-hover:text-white">
+                    {isViewingThisArtifact ? "Viewing" : "Open Dossier ->"}
+                  </span>
+                </button>
+              )}
+
+              {/* Open Conversational Assistant Text */}
+              <div className="text-[15px] leading-[1.72] text-zinc-200">
+                <ResearchMarkdown content={msg.content} />
+              </div>
+
+              {/* Sleek Quick-Reply Chips ONLY after a resolved dossier brief */}
+              {artifact && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={outreachBusy || isBusy}
+                    onClick={() => void onDraftOutreach("cold_email")}
+                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>Draft Cold Email</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={outreachBusy || isBusy}
+                    onClick={() => void onDraftOutreach("linkedin_note")}
+                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>LinkedIn Note</span>
+                  </button>
+                  {artifact.socials.x && (
+                    <button
+                      type="button"
+                      disabled={outreachBusy || isBusy}
+                      onClick={() => void onDraftOutreach("x_dm")}
+                      className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>X DM</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      onSubmitPrompt(
+                        `Prepare a crisp pre-call brief for ${getDossierDisplayName(
+                          artifact
+                        )}: 3 talking points, likely priorities, and 3 sharp discovery questions.`
+                      )
+                    }
+                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>Pre-Call Brief</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Live Inline Research Progress Card (ONLY during research_lead!) */}
+      {isStreaming && renderLiveProgressCard()}
+
+      {/* Subtle Chat Thinking Indicator (NO right panel opened!) */}
+      {isSending && !isStreaming && (
+        <div className="flex items-center gap-3">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111114]">
+            <FindLeadsMark className="h-3.5 w-3.5" />
+          </div>
+          <div className="flex items-center gap-1.5 py-2">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" />
+            <span
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-500"
+              style={{ animationDelay: "150ms" }}
+            />
+            <span
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-600"
+              style={{ animationDelay: "300ms" }}
+            />
           </div>
         </div>
       )}
 
-      {/* Main 12-Column Asymmetric Grid: Editorial Dossier (Left) + Co-Pilot (Right) */}
-      <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-start gap-8 px-5 py-6 sm:px-8 min-[900px]:grid-cols-12">
-        {/* =============================================================== */}
-        {/* LEFT STAGE: OPEN EDITORIAL CONTACT DOSSIER (No outer box!)       */}
-        {/* =============================================================== */}
-        <section className="space-y-7 min-[900px]:col-span-7 xl:col-span-8">
-          {isStreaming && !activeDossier ? (
-            // Calm Open Live Telemetry Stage
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <div
-                    aria-hidden="true"
-                    className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-[#0D0D10]"
-                  >
-                    <div
-                      className="fl-radar-sweep-mini absolute inset-0 rounded-full"
-                      style={{
-                        background:
-                          "conic-gradient(from 0deg, transparent 0deg, rgba(16,185,129,0.5) 75deg, transparent 85deg)",
-                      }}
-                    />
-                    <div className="relative z-10 h-2 w-2 rounded-full bg-[#10B981]" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="truncate text-[20px] font-semibold tracking-[-0.02em] text-white sm:text-[22px]">
-                      Researching {activeTargetLabel}
-                    </h2>
-                    <p className="font-mono text-[11.5px] text-zinc-400">
-                      Live multi-source lookup · {elapsedSeconds.toFixed(1)}s
-                    </p>
-                  </div>
-                </div>
+      {outreachBusy && (
+        <div className="space-y-2 rounded-2xl border border-white/[0.07] bg-[#111114] p-4">
+          <div className="fl-shimmer-sweep h-3 w-24 rounded bg-white/[0.05]" />
+          <div className="fl-shimmer-sweep h-3.5 w-full rounded bg-white/[0.04]" />
+          <div className="fl-shimmer-sweep h-3.5 w-4/5 rounded bg-white/[0.04]" />
+        </div>
+      )}
 
-                {onStopResearch && (
+      <div ref={threadEndRef} />
+    </div>
+  );
+
+  // =========================================================================
+  // STATE 1: CENTERED EMPTY LAUNCHPAD
+  // =========================================================================
+  if (isEmptyState) {
+    const singleRecent = dossiers.length === 1;
+    const dossierGridClass =
+      dossiers.length === 2
+        ? "grid grid-cols-1 gap-3 sm:grid-cols-2"
+        : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+
+    return (
+      <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[#09090B]">
+        {renderTopBar()}
+        <div className="relative flex-1 overflow-hidden px-4 py-10 sm:px-8 sm:py-14">
+          <DashboardRadarArt />
+
+          <div className="relative mx-auto flex max-w-[740px] flex-col items-center pt-4 text-center sm:pt-8">
+            <h1 className="fl-silver-text text-balance text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] sm:text-[42px]">
+              Who are we researching today?
+            </h1>
+            <p className="mt-3 max-w-[540px] text-balance text-[14.5px] leading-relaxed text-zinc-400">
+              Ask a question, paste a LinkedIn URL or handle, or drop a name and
+              company to assemble a verified contact dossier.
+            </p>
+
+            {streamError && (
+              <div className="mt-5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-3 text-left text-[13px] text-amber-200">
+                <span>{streamError.message}</span>
+                {isUpgradeError && (
                   <button
                     type="button"
-                    onClick={onStopResearch}
-                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111114] px-3.5 py-1.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22]"
+                    onClick={onUpgradeCheckout}
+                    className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="h-2 w-2 rounded-[2px] bg-zinc-200"
-                    />
-                    <span>Stop</span>
+                    <LockIcon className="h-3 w-3" />
+                    <span>Upgrade to Pro</span>
                   </button>
                 )}
               </div>
+            )}
 
-              {/* Laser Progress Track */}
-              <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-white/[0.06]">
-                <div
-                  className="relative h-full overflow-hidden bg-[#10B981] transition-[width] duration-500 ease-out"
-                  style={{ width: `${laserPercent}%` }}
+            <form
+              onSubmit={handleLaunchpadSubmit}
+              className="mt-7 w-full max-w-[700px]"
+            >
+              <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.10] bg-[#0E0E11] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)] transition-colors focus-within:border-[#10B981]/50 sm:flex-row sm:items-center sm:rounded-full">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5 pr-2 py-1 sm:py-0">
+                  <OmniboxLeadingIcon preview={launchpadPreview} />
+                  <input
+                    type="text"
+                    value={launchpadInput}
+                    onChange={(e) => setLaunchpadInput(e.target.value)}
+                    placeholder="Ask anything, paste LinkedIn URL, or type Name, Company..."
+                    aria-label="Research target or chat message"
+                    className="w-full min-w-0 bg-transparent text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none"
+                  />
+                  {launchpadPreview.label && (
+                    <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300 sm:inline-flex">
+                      <span>{launchpadPreview.label}</span>
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={!launchpadInput.trim()}
+                  className={
+                    launchpadInput.trim()
+                      ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-[13.5px] font-semibold text-[#04140D] sm:rounded-full"
+                      : "inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.07] px-5 py-2.5 text-[13.5px] font-medium text-zinc-400 sm:rounded-full"
+                  }
                 >
-                  <div className="fl-scan-beam absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent" />
-                </div>
+                  <span>Send</span>
+                  <ArrowRightIcon className="h-3.5 w-3.5" />
+                </button>
               </div>
+            </form>
 
-              {/* Connected Vertical 4-Step Trace */}
-              <div className="relative space-y-3 py-1">
-                <div
-                  aria-hidden="true"
-                  className="absolute bottom-5 left-[9px] top-5 w-px bg-white/[0.10]"
-                />
-                {PIPELINE_STEPS.map((stage, idx) => {
-                  const matched = activeSteps.find(
-                    (s) =>
-                      s.id === stage.id ||
-                      s.label
-                        .toLowerCase()
-                        .includes(stage.label.slice(0, 12).toLowerCase())
-                  );
-                  const isDone =
-                    matched?.status === "done" || matched?.status === "skipped";
-                  const firstIncompleteIdx = PIPELINE_STEPS.findIndex(
-                    (candidate) => {
-                      const m = activeSteps.find(
-                        (s) =>
-                          s.id === candidate.id ||
-                          s.label
-                            .toLowerCase()
-                            .includes(candidate.label.slice(0, 12).toLowerCase())
-                      );
-                      return !m || m.status === "running";
-                    }
-                  );
-                  const isActive =
-                    !isDone &&
-                    (matched?.status === "running" ||
-                      idx === firstIncompleteIdx);
+            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+              {LAUNCHPAD_EXAMPLES.map((item) => (
+                <button
+                  key={item.query}
+                  type="button"
+                  onClick={() => onSubmitPrompt(item.query)}
+                  className="fl-sweep [--sweep-bg:#FAFAFA] group inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1.5 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/30 hover:text-[#09090B]"
+                >
+                  <span>{item.label}</span>
+                  <ArrowUpRightIcon className="h-3 w-3 text-zinc-500 transition-colors group-hover:text-[#09090B]" />
+                </button>
+              ))}
+            </div>
 
-                  return (
-                    <div
-                      key={stage.id}
-                      className="relative flex items-start justify-between gap-4 py-1"
-                    >
-                      <div className="flex min-w-0 items-start gap-3.5">
-                        <div className="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#09090B]">
-                          {isDone ? (
-                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981] text-[#04140D]">
-                              <CheckIcon className="h-2.5 w-2.5" />
-                            </span>
-                          ) : isActive ? (
-                            <span className="flex h-4 w-4 items-center justify-center rounded-full border border-[#10B981]/60 bg-[#09090B]">
-                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#10B981]" />
-                            </span>
-                          ) : (
-                            <span className="h-3 w-3 rounded-full border border-white/[0.16] bg-[#09090B]" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            className={`text-[13.5px] leading-tight ${
-                              isDone
-                                ? "font-medium text-zinc-100"
-                                : isActive
-                                  ? "font-medium text-white"
-                                  : "text-zinc-500"
-                            }`}
-                          >
-                            {idx + 1}. {matched?.label || stage.label}
-                          </p>
-                          {isActive && (
-                            <p className="mt-1 text-[12px] text-zinc-400">
-                              {matched?.detail || stage.activeSubLabel}
+            {dossiers.length > 0 && (
+              <div className="mt-10 w-full text-left">
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">
+                    Recent Dossiers
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                    {dossiers.length} saved
+                  </span>
+                </div>
+
+                {singleRecent ? (
+                  (() => {
+                    const record = dossiers[0];
+                    const name = getDossierDisplayName(record.dossier);
+                    return (
+                      <div className="group relative flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0E0E11] px-4 py-3.5 transition-colors hover:border-white/[0.16] hover:bg-[#111114]">
+                        <button
+                          type="button"
+                          onClick={() => onSelectDossier(record)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left"
+                        >
+                          <div className="relative h-10 w-10 shrink-0">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1C1C22] to-[#121216] font-mono text-[12px] font-semibold text-white">
+                              {getInitials(name)}
+                            </div>
+                            {record.dossier.companyDomain && (
+                              <div className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#0E0E11] ring-2 ring-[#0E0E11]">
+                                <SiteFavicon
+                                  urlOrDomain={record.dossier.companyDomain}
+                                  className="h-3 w-3"
+                                />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[14px] font-semibold text-white">
+                              {name}
                             </p>
+                            <p className="truncate text-[12px] text-zinc-400">
+                              {[
+                                record.dossier.headline,
+                                record.dossier.companyName,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || record.dossier.companyDomain}
+                            </p>
+                          </div>
+                          <span className="hidden shrink-0 font-mono text-[11px] text-zinc-500 sm:inline">
+                            {formatRelativeDate(record.updatedAt)}
+                          </span>
+                        </button>
+                        {onDeleteDossier && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onDeleteDossier(record.id);
+                            }}
+                            title="Delete dossier"
+                            aria-label={`Delete dossier ${name}`}
+                            className="shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-600 hover:bg-white/[0.06] hover:text-zinc-200"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className={dossierGridClass}>
+                    {dossiers.slice(0, 6).map((record) => {
+                      const name = getDossierDisplayName(record.dossier);
+                      return (
+                        <div
+                          key={record.id}
+                          className="group relative rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSelectDossier(record)}
+                            className="block w-full cursor-pointer text-left"
+                          >
+                            <div className="flex items-start gap-2.5 pr-6">
+                              <div className="relative h-8 w-8 shrink-0">
+                                <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#141418] font-mono text-[11px] font-semibold text-zinc-200">
+                                  {getInitials(name)}
+                                </div>
+                                {record.dossier.companyDomain && (
+                                  <div className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#0E0E11]">
+                                    <SiteFavicon
+                                      urlOrDomain={record.dossier.companyDomain}
+                                      className="h-2.5 w-2.5"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-[13.5px] font-semibold text-zinc-100">
+                                  {name}
+                                </p>
+                                <p className="truncate text-[11.5px] text-zinc-400">
+                                  {[
+                                    record.dossier.headline,
+                                    record.dossier.companyName,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ") ||
+                                    record.dossier.companyDomain}
+                                </p>
+                              </div>
+                            </div>
+                          </button>
+                          {onDeleteDossier && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onDeleteDossier(record.id);
+                              }}
+                              title="Delete dossier"
+                              aria-label={`Delete dossier ${name}`}
+                              className="absolute right-3 top-3 cursor-pointer rounded-md p-1 text-zinc-600 opacity-0 hover:bg-white/[0.06] hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
+                            >
+                              <TrashIcon className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
-                      </div>
-                      {isDone && matched?.detail && (
-                        <span className="fl-step-enter max-w-[240px] shrink-0 truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
-                          {matched.detail}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-              {/* Subtle Editorial Shimmer Placeholders */}
-              <div className="space-y-5 border-t border-white/[0.06] pt-6">
-                <div className="fl-shimmer-sweep h-[76px] w-full rounded-2xl border border-white/[0.06] bg-[#0F0F13]" />
-                <div className="space-y-2.5">
-                  <div className="fl-shimmer-sweep h-3.5 w-3/4 rounded bg-white/[0.04]" />
-                  <div className="fl-shimmer-sweep h-3.5 w-full rounded bg-white/[0.03]" />
-                  <div className="fl-shimmer-sweep h-3.5 w-2/3 rounded bg-white/[0.03]" />
+  // =========================================================================
+  // STATE 2: CENTERED SINGLE-COLUMN CHAT (No right panel, pure ChatGPT/Claude!)
+  // =========================================================================
+  if (!isArtifactOpen) {
+    return (
+      <div className="flex h-[calc(100vh-56px)] flex-col bg-[#09090B] lg:h-screen">
+        {renderTopBar()}
+
+        {streamError && (
+          <div className="mx-auto w-full max-w-[760px] px-4 pt-3 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-2.5 text-[12.5px] text-amber-200">
+              <span>{streamError.message}</span>
+              {isUpgradeError && (
+                <button
+                  type="button"
+                  onClick={onUpgradeCheckout}
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-semibold text-[#04140D]"
+                >
+                  <LockIcon className="h-3 w-3" />
+                  <span>Upgrade to Pro</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="mx-auto w-full max-w-[760px]">
+            {renderThreadMessages()}
+          </div>
+        </div>
+
+        <div className="shrink-0 bg-gradient-to-t from-[#09090B] via-[#09090B] to-transparent px-4 pb-5 pt-2 sm:px-6">
+          {renderComposer("mx-auto w-full max-w-[760px]")}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STATE 3: CLAUDE ARTIFACTS SPLIT VIEW (Left Chat + Right Dossier Panel)
+  // =========================================================================
+  return (
+    <div className="flex h-[calc(100vh-56px)] flex-col bg-[#09090B] lg:h-screen">
+      {renderTopBar()}
+
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto min-[900px]:grid-cols-12 min-[900px]:overflow-hidden">
+        {/* LEFT COLUMN: Continuous Conversation Thread */}
+        <section className="flex min-h-[420px] flex-col border-white/[0.07] min-[900px]:col-span-6 min-[900px]:min-h-0 min-[900px]:overflow-hidden min-[900px]:border-r">
+          {streamError && (
+            <div className="px-5 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-2.5 text-[12.5px] text-amber-200">
+                <span>{streamError.message}</span>
+                {isUpgradeError && (
+                  <button
+                    type="button"
+                    onClick={onUpgradeCheckout}
+                    className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-semibold text-[#04140D]"
+                  >
+                    <LockIcon className="h-3 w-3" />
+                    <span>Upgrade to Pro</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 sm:px-6">
+            {renderThreadMessages()}
+          </div>
+
+          <div className="shrink-0 border-t border-white/[0.06] bg-[#09090B] px-4 py-3 sm:px-5">
+            {renderComposer()}
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN: Collapsible Contact Dossier Artifact Panel */}
+        <aside className="flex min-h-[420px] flex-col bg-[#0B0B0E]/60 min-[900px]:col-span-6 min-[900px]:min-h-0 min-[900px]:overflow-hidden">
+          {/* Artifact Panel Header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-6 py-3.5">
+            <div className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isStreaming ? "animate-pulse bg-[#10B981]" : "bg-[#10B981]"
+                }`}
+              />
+              <span className="text-[12.5px] font-semibold text-zinc-100">
+                Contact Dossier
+              </span>
+              <span className="text-[11.5px] text-zinc-500">
+                · {isStreaming ? "Locking on..." : "Verified"}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {activeDossier && (
+                <button
+                  type="button"
+                  disabled={isBusy || !activeRefreshPrompt}
+                  onClick={() =>
+                    onSubmitPrompt(activeRefreshPrompt, { forceRefresh: true })
+                  }
+                  title="Re-run live lookup"
+                  aria-label="Re-run live lookup"
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-white/[0.08] bg-[#111114] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onCloseArtifact?.()}
+                title="Close dossier panel"
+                aria-label="Close dossier panel"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-white/[0.08] bg-[#111114] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
+              >
+                <XCloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable Editorial Dossier Body */}
+          <div className="flex-1 min-h-0 space-y-6 overflow-y-auto px-6 py-6">
+            {isStreaming && !activeDossier ? (
+              <div className="space-y-6">
+                <div className="space-y-1.5">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                    Assembling dossier
+                  </p>
+                  <h2 className="text-[22px] font-semibold tracking-tight text-white">
+                    {activeTargetLabel}
+                  </h2>
+                </div>
+                <div className="fl-shimmer-sweep h-[76px] rounded-2xl border border-white/[0.06] bg-[#0F0F13]" />
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="fl-shimmer-sweep h-20 rounded-xl border border-white/[0.06] bg-[#0F0F13]" />
+                  <div className="fl-shimmer-sweep h-20 rounded-xl border border-white/[0.06] bg-[#0F0F13]" />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <div className="fl-shimmer-sweep h-7 w-28 rounded-full bg-white/[0.04]" />
+                  <div className="fl-shimmer-sweep h-7 w-36 rounded-full bg-white/[0.04]" />
+                  <div className="fl-shimmer-sweep h-7 w-24 rounded-full bg-white/[0.04]" />
                 </div>
               </div>
-            </div>
-          ) : !activeDossier ? (
-            // Clean Open Ready / Recovery State
-            <div className="py-10 sm:py-14">
-              <div className="max-w-[540px] space-y-4">
-                <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-500">
-                  Contact Dossier
-                </p>
-                <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-white sm:text-[28px]">
-                  Drop a verified target to assemble a dossier.
-                </h2>
-                <p className="text-[14.5px] leading-relaxed text-zinc-400">
-                  Paste an exact LinkedIn{" "}
-                  <code className="rounded border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[12px] text-zinc-200">
-                    /in/
-                  </code>{" "}
-                  URL, an X handle, a domain, or{" "}
-                  <code className="rounded border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[12px] text-zinc-200">
-                    Name, Company
-                  </code>{" "}
-                  in the Co-Pilot composer on the right.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* ── BLOCK 1: EDITORIAL PERSON HERO (Unboxed) ── */}
-              <div className="space-y-4">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex min-w-0 items-start gap-4">
-                    {/* 52px Dual Monogram Avatar + Docked Company Favicon */}
+            ) : activeDossier ? (
+              <>
+                {/* 1. Person Hero */}
+                <div className="space-y-4">
+                  <div className="flex items-start gap-4">
                     <div className="relative h-[52px] w-[52px] shrink-0">
-                      <div className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[17px] font-semibold tracking-tight text-white">
-                        {getInitials(activeTargetLabel)}
+                      <div className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[17px] font-semibold text-white">
+                        {getInitials(getDossierDisplayName(activeDossier))}
                       </div>
                       {activeDossier.companyDomain && (
-                        <div className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/[0.10] bg-[#09090B] ring-2 ring-[#09090B]">
+                        <div className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/[0.10] bg-[#0B0B0E] ring-2 ring-[#0B0B0E]">
                           <SiteFavicon
                             urlOrDomain={activeDossier.companyDomain}
                             className="h-3.5 w-3.5"
@@ -1403,753 +1643,307 @@ export function DashboardResearchView({
                     </div>
 
                     <div className="min-w-0">
-                      <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-0.03em] text-white sm:text-[28px]">
-                        {activeTargetLabel}
-                      </h1>
+                      <h2 className="text-[24px] font-semibold leading-tight tracking-[-0.025em] text-white">
+                        {getDossierDisplayName(activeDossier)}
+                      </h2>
                       {(activeDossier.headline ||
                         activeDossier.companyName) && (
-                        <p className="mt-1 text-[14.5px] leading-snug text-zinc-300">
+                        <p className="mt-1 text-[14px] text-zinc-300">
                           {activeDossier.headline ||
                             activeDossier.companyName}
                         </p>
                       )}
                       {activeDossier.location && (
-                        <p className="mt-1 text-[12.5px] text-zinc-500">
+                        <p className="mt-0.5 text-[12px] text-zinc-500">
                           {activeDossier.location}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  {/* Hero Actions: Save to Pipeline + Icon-only Refresh */}
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isSaved || isSaving || !anchorUrl}
-                      onClick={() => void onSaveToPipeline(activeDossier)}
-                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#111114] px-3.5 py-2 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-default disabled:opacity-75"
-                    >
-                      {isSaved ? (
-                        <>
-                          <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                          <span>Saved</span>
-                        </>
-                      ) : (
-                        <>
-                          <BookmarkIcon className="h-3.5 w-3.5" />
-                          <span>
-                            {isSaving ? "Saving..." : "Save to Pipeline"}
-                          </span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isStreaming || !activeRefreshPrompt}
-                      onClick={() =>
-                        onSubmitPrompt(activeRefreshPrompt, {
-                          forceRefresh: true,
-                        })
-                      }
-                      title="Re-run live lookup"
-                      aria-label="Re-run live lookup"
-                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-lg border border-white/[0.08] bg-[#111114] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <RefreshIcon className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Inline Personal Social & Company Row */}
-                {(profileLinks.length > 0 || activeDossier.companyDomain) && (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    {profileLinks.map((profile) => (
-                      <a
-                        key={profile.id}
-                        href={profile.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={profile.href}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F0F13] px-3 py-1 text-[12px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        {profile.id === "linkedin" ? (
-                          <LinkedInIcon className="h-3 w-3" />
-                        ) : profile.id === "x" ? (
-                          <XIcon tone="light" className="h-3 w-3" />
-                        ) : profile.id === "github" ? (
-                          <GitHubIcon className="h-3 w-3 text-zinc-200" />
-                        ) : profile.id === "instagram" ? (
-                          <InstagramIcon className="h-3 w-3 text-zinc-200" />
-                        ) : profile.id === "facebook" ? (
-                          <FacebookIcon className="h-3 w-3 text-zinc-200" />
-                        ) : profile.id === "reddit" ? (
-                          <RedditIcon className="h-3 w-3" />
-                        ) : profile.id === "bluesky" ? (
-                          <BlueskyIcon className="h-3 w-3" />
-                        ) : (
-                          <GlobeIcon className="h-3 w-3 text-zinc-300" />
-                        )}
-                        <span>{profile.label}</span>
-                      </a>
-                    ))}
-
-                    {profileLinks.length > 0 && activeDossier.companyDomain && (
-                      <span
-                        aria-hidden="true"
-                        className="mx-0.5 h-3.5 w-px bg-white/[0.10]"
-                      />
-                    )}
-
-                    {activeDossier.companyDomain && (
-                      <a
-                        href={`https://${activeDossier.companyDomain}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F0F13] px-3 py-1 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        <SiteFavicon
-                          urlOrDomain={activeDossier.companyDomain}
-                          className="h-3.5 w-3.5"
-                        />
-                        <span>{activeDossier.companyDomain}</span>
-                      </a>
-                    )}
-
-                    {activeDossier.companySocials?.x && (
-                      <a
-                        href={activeDossier.companySocials.x}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Company X"
-                        aria-label="Company X"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.07] bg-[#0F0F13] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        <XIcon tone="light" className="h-3 w-3" />
-                      </a>
-                    )}
-                    {activeDossier.companySocials?.instagram && (
-                      <a
-                        href={activeDossier.companySocials.instagram}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Company Instagram"
-                        aria-label="Company Instagram"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.07] bg-[#0F0F13] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        <InstagramIcon className="h-3 w-3" />
-                      </a>
-                    )}
-                    {activeDossier.companySocials?.facebook && (
-                      <a
-                        href={activeDossier.companySocials.facebook}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Company Facebook"
-                        aria-label="Company Facebook"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.07] bg-[#0F0F13] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        <FacebookIcon className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* ── BLOCK 2: UNMISSABLE PRIMARY CONTACT BAR (Single Hero Card) ── */}
-              <div className="rounded-2xl border border-white/[0.10] bg-[#0F0F13] p-4 shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)] sm:p-5">
-                {bestEmailAddress ? (
-                  <>
-                    <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-zinc-500">
-                            {getEmailRoleLabel(bestEmailAddress)}
-                          </span>
-                          {activeDossier.bestEmail && (
-                            <EmailVerificationReadout
-                              status={activeDossier.bestEmail.status}
-                            />
-                          )}
-                        </div>
-                        <p className="mt-1.5 select-all break-all font-mono text-[17px] font-medium tracking-[-0.01em] text-white sm:text-[18px]">
-                          {bestEmailAddress}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyText("best-email", bestEmailAddress)
-                          }
-                          className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#16161B] px-3.5 py-2 text-[12.5px] font-medium text-zinc-100 transition-colors hover:text-[#09090B]"
-                        >
-                          {copiedKey === "best-email" ? (
-                            <>
-                              <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <CopyIcon className="h-3.5 w-3.5" />
-                              <span>Copy Email</span>
-                            </>
-                          )}
-                        </button>
-
+                  {/* Inline Personal & Company Pills */}
+                  {(profileLinks.length > 0 || activeDossier.companyDomain) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {profileLinks.map((profile) => (
                         <a
-                          href={`mailto:${encodeURIComponent(bestEmailAddress)}`}
-                          title="Open in mail client"
-                          aria-label={`Open mail for ${bestEmailAddress}`}
-                          className="fl-sweep [--sweep-bg:#1F1F26] inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg border border-white/[0.10] bg-[#16161B] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
+                          key={profile.id}
+                          href={profile.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={profile.href}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1 text-[12px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
                         >
-                          <MailIcon className="h-4 w-4" />
+                          {profile.id === "linkedin" ? (
+                            <LinkedInIcon className="h-3 w-3" />
+                          ) : profile.id === "x" ? (
+                            <XIcon tone="light" className="h-3 w-3" />
+                          ) : profile.id === "github" ? (
+                            <GitHubIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "instagram" ? (
+                            <InstagramIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "facebook" ? (
+                            <FacebookIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "reddit" ? (
+                            <RedditIcon className="h-3 w-3" />
+                          ) : profile.id === "bluesky" ? (
+                            <BlueskyIcon className="h-3 w-3" />
+                          ) : (
+                            <GlobeIcon className="h-3 w-3 text-zinc-300" />
+                          )}
+                          <span>{profile.label}</span>
                         </a>
+                      ))}
 
-                        {secondaryEmails.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedEmailsKey((prev) =>
-                                prev === currentScopeKey
-                                  ? null
-                                  : currentScopeKey
-                              )
-                            }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] bg-transparent px-2.5 py-2 text-[12px] font-medium text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-100"
-                          >
-                            <span>+{secondaryEmails.length} more</span>
-                            <ChevronDownIcon
-                              className={`h-3 w-3 transition-transform ${
-                                showOtherEmails ? "rotate-180" : ""
-                              }`}
-                            />
-                          </button>
+                      {profileLinks.length > 0 &&
+                        activeDossier.companyDomain && (
+                          <span
+                            aria-hidden="true"
+                            className="mx-0.5 h-3.5 w-px bg-white/[0.10]"
+                          />
                         )}
-                      </div>
+
+                      {activeDossier.companyDomain && (
+                        <a
+                          href={`https://${activeDossier.companyDomain}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                        >
+                          <SiteFavicon
+                            urlOrDomain={activeDossier.companyDomain}
+                            className="h-3.5 w-3.5"
+                          />
+                          <span>{activeDossier.companyDomain}</span>
+                        </a>
+                      )}
                     </div>
-
-                    {showOtherEmails && secondaryEmails.length > 0 && (
-                      <div className="mt-4 space-y-1.5 border-t border-white/[0.07] pt-3.5">
-                        {secondaryEmails.map((candidate) => (
-                          <div
-                            key={candidate.email}
-                            className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.03]"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                              <span className="truncate font-mono text-[12.5px] text-zinc-200">
-                                {candidate.email}
-                              </span>
-                              <EmailVerificationReadout
-                                status={candidate.status}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyText(
-                                  `alt-${candidate.email}`,
-                                  candidate.email
-                                )
-                              }
-                              className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                            >
-                              {copiedKey === `alt-${candidate.email}`
-                                ? "Copied"
-                                : "Copy"}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="flex items-center gap-3 text-[13.5px] text-zinc-400">
-                    <MailIcon className="h-4 w-4 shrink-0 text-zinc-500" />
-                    <span>
-                      No direct mailbox confirmed yet — reach out via{" "}
-                      {profileLinks[0]?.label || "their social profile"} above.
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* ── BLOCK 3: EXECUTIVE BRIEF (Pure Open Typography) ── */}
-              <div className="space-y-3">
-                <div className="max-w-[68ch] text-[14.5px] leading-[1.72] text-zinc-200 sm:text-[15px]">
-                  <ResearchMarkdown
-                    content={extractExecutiveBriefOnly(
-                      briefMessage?.content || activeDossier.bioSummary
-                    )}
-                  />
+                  )}
                 </div>
 
-                {(briefTrace || briefDurationSec) && (
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTraceKey((prev) =>
-                          prev === currentScopeKey ? null : currentScopeKey
-                        )
-                      }
-                      className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-zinc-500 transition-colors hover:text-zinc-300"
-                    >
-                      <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
-                      <span>
-                        Verified across {cleanSources.length}{" "}
-                        {cleanSources.length === 1 ? "source" : "sources"}
-                        {briefDurationSec ? ` in ${briefDurationSec}s` : ""} ·
-                        View steps
-                      </span>
-                      <ChevronDownIcon
-                        className={`h-3 w-3 transition-transform duration-200 ${
-                          traceExpanded ? "rotate-180" : ""
-                        }`}
-                      />
-                    </button>
-
-                    {traceExpanded && (
-                      <div className="mt-2.5 max-w-[540px] space-y-1.5 border-l border-white/[0.08] pl-3.5">
-                        {(
-                          briefTrace?.steps ??
-                          PIPELINE_STEPS.map(
-                            (s): ResearchTraceStep => ({
-                              id: s.id,
-                              label: s.label,
-                              status: "done",
-                            })
-                          )
-                        ).map(
-                          (step) => (
-                            <div
-                              key={step.id}
-                              className="flex items-center justify-between gap-3 text-[12px] text-zinc-400"
-                            >
-                              <span className="inline-flex items-center gap-2">
-                                <CheckIcon className="h-3 w-3 shrink-0 text-[#10B981]" />
-                                <span>{step.label}</span>
-                              </span>
-                              {step.detail && (
-                                <span className="max-w-[200px] truncate text-[11px] text-zinc-500">
-                                  {step.detail}
-                                </span>
-                              )}
-                            </div>
-                          )
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* ── BLOCK 4: CONVERSATION STARTERS & RECENT ACTIVITY ── */}
-              {conversationStarters.length > 0 && (
-                <div className="space-y-3 border-t border-white/[0.06] pt-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-zinc-500">
-                      Conversation Starters
-                    </h2>
-                    <span className="text-[11.5px] text-zinc-500">
-                      Click any angle to draft in Co-Pilot
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {conversationStarters.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={outreachBusy || isStreaming}
-                        onClick={() =>
-                          void onDraftOutreach("cold_email", item.anglePrompt)
-                        }
-                        className="group flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 text-left transition-all hover:border-white/[0.18] hover:bg-[#121217] disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <div className="space-y-2">
-                          {item.source && (
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                              <MediaSourceIcon
-                                source={item.source}
-                                url={item.url}
-                              />
-                              <span>{item.source}</span>
+                {/* 2. Unmissable Primary Contact Bar */}
+                <div className="rounded-2xl border border-white/[0.10] bg-[#111114] p-4">
+                  {bestEmailAddress ? (
+                    <>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-zinc-500">
+                              {getEmailRoleLabel(bestEmailAddress)}
                             </span>
-                          )}
-                          <p className="text-[13.5px] leading-[1.55] text-zinc-200 group-hover:text-white">
-                            {item.text}
+                            {activeDossier.bestEmail && (
+                              <EmailVerificationReadout
+                                status={activeDossier.bestEmail.status}
+                              />
+                            )}
+                          </div>
+                          <p className="mt-1 select-all break-all font-mono text-[17px] font-medium text-white">
+                            {bestEmailAddress}
                           </p>
                         </div>
 
-                        <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-zinc-500 transition-colors group-hover:text-[#10B981]">
-                          <span>Draft email with this</span>
-                          <ArrowRightIcon className="h-3 w-3" />
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText("best-email", bestEmailAddress)
+                            }
+                            className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#16161B] px-3 py-1.5 text-[12px] font-medium text-zinc-100 transition-colors hover:text-[#09090B]"
+                          >
+                            {copiedKey === "best-email" ? (
+                              <>
+                                <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <CopyIcon className="h-3.5 w-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
 
-              {/* ── BLOCK 5: VERIFIED SOURCES (Quiet Footer Row) ── */}
-              {cleanSources.length > 0 && (
-                <div className="space-y-2.5 border-t border-white/[0.06] pt-5">
-                  <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
-                    Sources
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {cleanSources.map((source) => (
-                      <a
-                        key={source.url}
-                        href={source.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-white/[0.07] bg-transparent px-3 py-1 text-[11.5px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-200"
-                      >
-                        <MediaSourceIcon
-                          source={source.kind}
-                          url={source.url}
-                        />
-                        <span className="truncate">{source.title}</span>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </section>
+                          <a
+                            href={`mailto:${encodeURIComponent(
+                              bestEmailAddress
+                            )}`}
+                            title="Open in mail client"
+                            aria-label={`Open mail for ${bestEmailAddress}`}
+                            className="inline-flex h-[32px] w-[32px] items-center justify-center rounded-lg border border-white/[0.10] bg-[#16161B] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
+                          >
+                            <MailIcon className="h-3.5 w-3.5" />
+                          </a>
 
-        {/* =============================================================== */}
-        {/* RIGHT RAIL: STICKY OUTREACH & FOLLOW-UP CO-PILOT                 */}
-        {/* =============================================================== */}
-        <aside className="min-[900px]:sticky min-[900px]:top-6 min-[900px]:col-span-5 xl:col-span-4">
-          <div className="flex min-h-[540px] flex-col overflow-hidden rounded-[20px] border border-white/[0.09] bg-[#0D0D10] min-[900px]:h-[calc(100vh-148px)]">
-            {/* Co-Pilot Header + 1-Click Channel Strip */}
-            <div className="shrink-0 border-b border-white/[0.07] px-4 py-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      outreachBusy || isStreaming
-                        ? "animate-pulse bg-[#10B981]"
-                        : "bg-[#10B981]"
-                    }`}
-                  />
-                  <span className="text-[13px] font-semibold text-zinc-100">
-                    Outreach Co-Pilot
-                  </span>
-                </div>
-                <span className="truncate text-[11.5px] text-zinc-500">
-                  {activeDossier ? `for ${firstName}` : "Standby"}
-                </span>
-              </div>
+                          {secondaryEmails.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedEmailsKey((prev) =>
+                                  prev === currentScopeKey
+                                    ? null
+                                    : currentScopeKey
+                                )
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-400 hover:border-white/[0.16] hover:text-white"
+                            >
+                              <span>+{secondaryEmails.length} more</span>
+                              <ChevronDownIcon
+                                className={`h-3 w-3 transition-transform ${
+                                  showOtherEmails ? "rotate-180" : ""
+                                }`}
+                              />
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
-              {activeDossier && (
-                <div className="mt-3 grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={outreachBusy || isStreaming}
-                    onClick={() => void onDraftOutreach("cold_email")}
-                    className={
-                      !hasAnyDraft
-                        ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
-                        : "fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                    }
-                  >
-                    <MailIcon className="h-3.5 w-3.5" />
-                    <span>{outreachBusy ? "Drafting..." : "Cold Email"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={outreachBusy || isStreaming}
-                    onClick={() => void onDraftOutreach("linkedin_note")}
-                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <LinkedInIcon className="h-3.5 w-3.5" />
-                    <span>LinkedIn Note</span>
-                  </button>
-
-                  {activeDossier.socials.x ? (
-                    <button
-                      type="button"
-                      disabled={outreachBusy || isStreaming}
-                      onClick={() => void onDraftOutreach("x_dm")}
-                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <XIcon tone="light" className="h-3 w-3" />
-                      <span>X DM</span>
-                    </button>
+                      {showOtherEmails && secondaryEmails.length > 0 && (
+                        <div className="mt-3 space-y-1.5 border-t border-white/[0.07] pt-3">
+                          {secondaryEmails.map((candidate) => (
+                            <div
+                              key={candidate.email}
+                              className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-white/[0.03]"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span className="truncate font-mono text-[12px] text-zinc-200">
+                                  {candidate.email}
+                                </span>
+                                <EmailVerificationReadout
+                                  status={candidate.status}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyText(
+                                    `alt-${candidate.email}`,
+                                    candidate.email
+                                  )
+                                }
+                                className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                              >
+                                {copiedKey === `alt-${candidate.email}`
+                                  ? "Copied"
+                                  : "Copy"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() =>
-                        onSubmitPrompt(
-                          `Audit ${
-                            activeDossier.companyDomain ||
-                            activeDossier.companyName ||
-                            activeTargetLabel
-                          } positioning and suggest a sharper outbound angle.`
-                        )
-                      }
-                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span>Audit Company</span>
-                    </button>
+                    <p className="text-[13px] text-zinc-400">
+                      No direct mailbox confirmed yet — use LinkedIn or X above.
+                    </p>
                   )}
-
-                  <button
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={() =>
-                      onSubmitPrompt(
-                        `Prepare a crisp pre-call brief for ${activeTargetLabel}: 3 talking points, likely priorities, and 3 sharp discovery questions grounded in this dossier.`
-                      )
-                    }
-                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span>Pre-Call Brief</span>
-                  </button>
                 </div>
-              )}
-            </div>
 
-            {/* Co-Pilot Thread Body */}
-            <div className="flex-1 min-h-0 space-y-3.5 overflow-y-auto px-4 py-4">
-              {copilotMessages.length === 0 && !outreachBusy ? (
-                <div className="flex h-full flex-col justify-center space-y-4">
-                  <p className="text-[13px] leading-relaxed text-zinc-400">
-                    {activeDossier
-                      ? `Generate a tailored message for ${firstName}, or click any conversation starter in the dossier.`
-                      : "Start a conversation or drop a new prospect target below."}
-                  </p>
-                  {copilotStarterPrompts.length > 0 && (
-                    <div className="space-y-2">
-                      {copilotStarterPrompts.map((item) => (
+                {/* 3. Conversation Starters */}
+                {conversationStarters.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                      Conversation Starters
+                    </p>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {conversationStarters.map((item) => (
                         <button
-                          key={item.label}
+                          key={item.id}
                           type="button"
-                          onClick={item.action}
-                          className="fl-sweep [--sweep-bg:#18181D] flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#111114] px-3.5 py-2.5 text-left text-[12.5px] text-zinc-300 transition-colors hover:border-white/[0.16] hover:text-white"
+                          disabled={outreachBusy || isBusy}
+                          onClick={() =>
+                            void onDraftOutreach("cold_email", item.anglePrompt)
+                          }
+                          className="group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#111114] p-3.5 text-left transition-all hover:border-white/[0.18] hover:bg-[#141418] disabled:cursor-not-allowed disabled:opacity-60"
                         >
-                          <span className="truncate">{item.label}</span>
-                          <ArrowRightIcon className="h-3 w-3 shrink-0 text-zinc-500" />
+                          <div className="space-y-1.5">
+                            {item.source && (
+                              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-zinc-400">
+                                <MediaSourceIcon
+                                  source={item.source}
+                                  url={item.url}
+                                />
+                                <span>{item.source}</span>
+                              </span>
+                            )}
+                            <p className="text-[12.5px] leading-relaxed text-zinc-200 group-hover:text-white">
+                              {item.text}
+                            </p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 group-hover:text-[#10B981]">
+                            <span>Draft email</span>
+                            <ArrowRightIcon className="h-3 w-3" />
+                          </span>
                         </button>
                       ))}
                     </div>
-                  )}
-                </div>
-              ) : (
-                copilotMessages.map((msg) => {
-                  if (msg.role === "user") {
-                    return (
-                      <div key={msg.id} className="flex justify-end">
-                        <div className="max-w-[88%] break-words [overflow-wrap:anywhere] rounded-2xl border border-white/[0.08] bg-[#16161B] px-3.5 py-2 text-[12.5px] leading-relaxed text-zinc-100">
-                          {msg.content}
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  const structuredDraft = resolveDraftFromMessage(msg);
-                  if (structuredDraft) {
-                    const fullCopyText = structuredDraft.subject
-                      ? `Subject: ${structuredDraft.subject}\n\n${structuredDraft.body}`
-                      : structuredDraft.body;
-                    const mailtoHref =
-                      structuredDraft.channel === "cold_email" &&
-                      bestEmailAddress
-                        ? `mailto:${encodeURIComponent(bestEmailAddress)}?${
-                            structuredDraft.subject
-                              ? `subject=${encodeURIComponent(
-                                  structuredDraft.subject
-                                )}&`
-                              : ""
-                          }body=${encodeURIComponent(structuredDraft.body)}`
-                        : null;
-                    const countLabel =
-                      structuredDraft.channel === "cold_email"
-                        ? `${structuredDraft.wordCount} words`
-                        : `${structuredDraft.charCount} / 280 chars`;
-
-                    return (
-                      <div
-                        key={msg.id}
-                        className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.09] bg-[#121216]"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-3.5 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[12px] font-semibold text-white">
-                              <ChannelLabel channel={structuredDraft.channel} />
-                            </span>
-                            <span className="font-mono text-[10.5px] tabular-nums text-zinc-500">
-                              {countLabel}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyText(`draft-${msg.id}`, fullCopyText)
-                              }
-                              className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:text-[#09090B]"
-                            >
-                              {copiedKey === `draft-${msg.id}` ? (
-                                <>
-                                  <CheckIcon className="h-3 w-3 text-[#10B981]" />
-                                  <span>Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <CopyIcon className="h-3 w-3" />
-                                  <span>Copy Draft</span>
-                                </>
-                              )}
-                            </button>
-                            {mailtoHref && (
-                              <a
-                                href={mailtoHref}
-                                title="Open Mail"
-                                aria-label="Open Mail"
-                                className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-white/[0.10] bg-[#0D0D10] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
-                              >
-                                <ExternalLinkIcon className="h-3 w-3" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-
-                        {structuredDraft.subject && (
-                          <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0D0D10]/50 px-3.5 py-2 text-[12px]">
-                            <div className="min-w-0 flex-1">
-                              <span className="mr-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-zinc-500">
-                                Subject
-                              </span>
-                              <span className="font-medium text-zinc-100">
-                                {structuredDraft.subject}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyText(
-                                  `subject-${msg.id}`,
-                                  structuredDraft.subject!
-                                )
-                              }
-                              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-                            >
-                              {copiedKey === `subject-${msg.id}`
-                                ? "Copied"
-                                : "Copy"}
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="whitespace-pre-wrap px-3.5 py-3.5 text-[13.5px] leading-[1.65] text-zinc-100">
-                          {structuredDraft.body}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] px-3.5 py-2">
-                          {DRAFT_REFINEMENT_CHIPS.map((chip) => (
-                            <button
-                              key={chip.label}
-                              type="button"
-                              disabled={isStreaming || outreachBusy}
-                              onClick={() => onSubmitPrompt(chip.prompt)}
-                              className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <span>{chip.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`fl-step-enter rounded-2xl border p-3.5 text-[13px] leading-relaxed ${
-                        msg.kind === "not_found"
-                          ? "border-amber-500/25 bg-[#141210] text-zinc-200"
-                          : "border-white/[0.08] bg-[#121216] text-zinc-200"
-                      }`}
-                    >
-                      <ResearchMarkdown content={msg.content} />
-                    </div>
-                  );
-                })
-              )}
-
-              {outreachBusy && (
-                <div className="space-y-2 rounded-2xl border border-white/[0.07] bg-[#121216] p-3.5">
-                  <div className="fl-shimmer-sweep h-3 w-24 rounded bg-white/[0.05]" />
-                  <div className="fl-shimmer-sweep h-3.5 w-full rounded bg-white/[0.04]" />
-                  <div className="fl-shimmer-sweep h-3.5 w-4/5 rounded bg-white/[0.04]" />
-                </div>
-              )}
-
-              <div ref={copilotEndRef} />
-            </div>
-
-            {/* Single Clean Smart Composer */}
-            <form
-              onSubmit={handleComposerSubmit}
-              className="shrink-0 border-t border-white/[0.07] bg-[#09090B] p-3"
-            >
-              <div className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#121216] p-1.5 transition-colors focus-within:border-[#10B981]/50">
-                <OmniboxLeadingIcon preview={composerPreview} />
-                <input
-                  ref={composerInputRef}
-                  type="text"
-                  value={composerInput}
-                  disabled={isStreaming}
-                  onChange={(e) => setComposerInput(e.target.value)}
-                  placeholder={
-                    isStreaming
-                      ? "Researching live sources..."
-                      : activeDossier
-                        ? `Ask about ${firstName}, tweak a draft, or paste a URL...`
-                        : "Paste LinkedIn URL, @handle, or Name, Company..."
-                  }
-                  aria-label="Co-Pilot message or new research prompt"
-                  className="min-w-0 flex-1 bg-transparent py-1 text-[13px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
-                />
-                {isStreaming ? (
-                  <button
-                    type="submit"
-                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0E0E11] px-3 py-1.5 text-[12px] font-medium text-zinc-200"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-2 w-2 rounded-[2px] bg-zinc-200"
-                    />
-                    <span>Stop</span>
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={!composerInput.trim()}
-                    className={
-                      composerInput.trim()
-                        ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-[#04140D]"
-                        : "inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-400"
-                    }
-                  >
-                    <span>{composerStartsNew ? "Lookup" : "Send"}</span>
-                    <ArrowRightIcon className="h-3 w-3" />
-                  </button>
+                  </div>
                 )}
+
+                {/* 4. Verified Sources */}
+                {cleanSources.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                      Sources
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {cleanSources.map((source) => (
+                        <a
+                          key={source.url}
+                          href={source.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex max-w-[230px] items-center gap-1.5 rounded-full border border-white/[0.07] px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-200"
+                        >
+                          <MediaSourceIcon
+                            source={source.kind}
+                            url={source.url}
+                          />
+                          <span className="truncate">{source.title}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="py-12 text-center text-[13px] text-zinc-500">
+                No verified contact loaded yet.
               </div>
-            </form>
+            )}
           </div>
+
+          {/* Pinned Artifact Footer */}
+          {activeDossier && (
+            <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-white/[0.07] bg-[#0B0B0E] px-6 py-3.5">
+              <button
+                type="button"
+                disabled={outreachBusy || isBusy}
+                onClick={() => void onDraftOutreach("cold_email")}
+                className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <MailIcon className="h-3.5 w-3.5" />
+                <span>{outreachBusy ? "Drafting..." : "Draft Cold Email"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSaved || isSaving || !anchorUrl}
+                onClick={() => void onSaveToPipeline(activeDossier)}
+                className="fl-sweep [--sweep-bg:#1F1F26] inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#141418] px-3.5 py-2 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-default disabled:opacity-75"
+              >
+                {isSaved ? (
+                  <>
+                    <CheckIcon className="h-3.5 w-3.5 text-[#10B981]" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkIcon className="h-3.5 w-3.5" />
+                    <span>{isSaving ? "Saving..." : "Save to Pipeline"}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </div>

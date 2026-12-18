@@ -3,9 +3,11 @@ import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import {
   buildDossierCacheKey,
+  runConversationalChatTurn,
   runLeadFollowUpTurn,
   runLeadResearchWaterfall,
 } from "@/lib/research/agent";
+import { routeAgentTurn } from "@/lib/research/router";
 import {
   countDossiersInLast30Days,
   findFreshDossierByCacheKey,
@@ -13,17 +15,17 @@ import {
   upsertDossierForUser,
 } from "@/lib/research/store";
 import { parseEntityHints } from "@/lib/research/tools";
-import { hasVerifiedSubstance } from "@/lib/research/utils";
 import type {
   ResearchAgentStreamEvent,
   ResearchChatMessage,
   ResearchLeadContext,
 } from "@/lib/research/types";
+import { hasVerifiedSubstance } from "@/lib/research/utils";
 
 export const dynamic = "force-dynamic";
 
 const BURST_WINDOW_MS = 15 * 60 * 1000;
-const MAX_BURST_REQUESTS = 10;
+const MAX_BURST_REQUESTS = 18;
 
 const globalForRate = globalThis as typeof globalThis & {
   __findLeadsResearchBurst?: Map<string, number[]>;
@@ -34,9 +36,9 @@ function checkResearchBurstLimit(userId: string): boolean {
     globalForRate.__findLeadsResearchBurst = new Map();
   }
   const now = Date.now();
-  const timestamps = (globalForRate.__findLeadsResearchBurst.get(userId) ?? []).filter(
-    (ts) => now - ts < BURST_WINDOW_MS
-  );
+  const timestamps = (
+    globalForRate.__findLeadsResearchBurst.get(userId) ?? []
+  ).filter((ts) => now - ts < BURST_WINDOW_MS);
   if (timestamps.length >= MAX_BURST_REQUESTS) {
     globalForRate.__findLeadsResearchBurst.set(userId, timestamps);
     return false;
@@ -68,7 +70,7 @@ export async function POST(request: Request) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (!prompt || prompt.length > 500) {
     return NextResponse.json(
-      { error: "Enter a person name + company, handle, or LinkedIn URL." },
+      { error: "Enter a message, name + company, handle, or LinkedIn URL." },
       { status: 400, headers: { "Cache-Control": "no-store" } }
     );
   }
@@ -82,11 +84,23 @@ export async function POST(request: Request) {
     body.leadContext && typeof body.leadContext === "object"
       ? (body.leadContext as ResearchLeadContext)
       : undefined;
+  const clientHistory = Array.isArray(body.history)
+    ? body.history
+        .filter(
+          (item): item is { role: "user" | "assistant"; content: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            (item.role === "user" || item.role === "assistant") &&
+            typeof item.content === "string"
+        )
+        .slice(-8)
+    : [];
 
   if (!checkResearchBurstLimit(ctx.user.id)) {
     return NextResponse.json(
       {
-        error: "Rate limit reached. Please wait a few minutes before running another lookup.",
+        error:
+          "Rate limit reached. Please wait a few minutes before sending another request.",
         code: "RATE_LIMITED",
       },
       { status: 429, headers: { "Cache-Control": "no-store" } }
@@ -119,90 +133,160 @@ export async function POST(request: Request) {
           createdAt: new Date().toISOString(),
         };
 
-        // Case A: Follow-up turn on an existing saved dossier
-        if (dossierId && !forceRefresh) {
-          const existing = await getDossierById(userId, dossierId);
-          if (existing) {
-            const followUpStartedAt = Date.now();
-            const followUp = await runLeadFollowUpTurn({
-              prompt,
-              dossier: existing.dossier,
-              brandVoice,
-              history: existing.messages.map((m) => ({
+        const existing = dossierId
+          ? await getDossierById(userId, dossierId)
+          : null;
+        const historyForRouter =
+          clientHistory.length > 0
+            ? clientHistory
+            : (existing?.messages ?? []).map((m) => ({
                 role: m.role,
                 content: m.content,
-              })),
+              }));
+
+        // Explicit forceRefresh skips router and immediately re-runs research
+        const decision = forceRefresh
+          ? {
+              action: "research_lead" as const,
+              targetQuery: prompt,
+              displayLabel: parseEntityHints(prompt, leadContext).displayLabel,
+            }
+          : await routeAgentTurn({
+              prompt,
+              history: historyForRouter,
+              activeDossier: existing?.dossier ?? null,
+              leadContext,
               trace: {
-                name: "lead_research_followup",
+                name: "route_agent_turn",
                 traceId,
-                sessionId: existing.id,
+                sessionId: existing?.id ?? traceId,
                 distinctId: userId,
               },
             });
 
-            if (!followUp.switchToNewResearch) {
-              for (const step of followUp.steps) {
-                send({ type: "step", step });
-              }
-              const assistantMsg: ResearchChatMessage = {
-                id: crypto.randomUUID(),
-                role: "assistant",
-                content: followUp.reply,
-                kind: followUp.draft ? "draft" : "followup",
-                trace:
-                  followUp.steps.length > 0
-                    ? {
-                        steps: followUp.steps,
-                        durationMs: Math.max(200, Date.now() - followUpStartedAt),
-                        sourceCount: followUp.steps.length,
-                        found: true,
-                      }
-                    : null,
-                steps: followUp.steps,
-                ...(followUp.draft ? { draft: followUp.draft } : {}),
-                createdAt: new Date().toISOString(),
-              };
-              const saved = await upsertDossierForUser(
-                userId,
-                existing.inputQuery,
-                existing.dossier,
-                [...existing.messages, userMessage, assistantMsg]
-              );
-              send({ type: "dossier", dossier: saved.dossier });
-              send({ type: "message", message: assistantMsg });
-              send({ type: "done", dossierId: saved.id, cached: false });
-              return;
-            }
-          }
-        }
-
-        // Case B: Fresh research (with 30-day cache check unless forceRefresh)
-        const hints = parseEntityHints(prompt, leadContext);
-        if (hints.ambiguousPrompt) {
+        // ── 1. Natural Conversational Chat (NO steps, NO dossier panel, NO quota) ──
+        if (decision.action === "chat") {
+          send({ type: "mode", mode: "chat" });
+          const replyText = await runConversationalChatTurn({
+            prompt,
+            history: historyForRouter,
+            activeDossier: existing?.dossier ?? null,
+            brandVoice,
+            trace: {
+              name: "conversational_chat_turn",
+              traceId,
+              sessionId: existing?.id ?? traceId,
+              distinctId: userId,
+            },
+          });
           const assistantMsg: ResearchChatMessage = {
             id: crypto.randomUUID(),
             role: "assistant",
-            kind: "clarification",
+            kind: "chat",
             trace: null,
-            content:
-              hints.clarifyingQuestion ??
-              "Share a full name + company, a LinkedIn /in/ URL, an @handle, or a domain.",
+            content: replyText,
             createdAt: new Date().toISOString(),
           };
           send({ type: "message", message: assistantMsg });
-          send({ type: "done", dossierId: null, cached: false });
+          send({
+            type: "done",
+            dossierId: existing?.id ?? null,
+            cached: false,
+          });
           return;
         }
 
+        // ── 2. Draft Outreach or Inspect Active Website (stays in chat thread!) ──
+        if (
+          (decision.action === "draft_outreach" ||
+            decision.action === "inspect_website") &&
+          existing
+        ) {
+          send({ type: "mode", mode: "chat" });
+          const followUpStartedAt = Date.now();
+          const followUp = await runLeadFollowUpTurn({
+            prompt:
+              decision.action === "draft_outreach"
+                ? `${decision.channel.replace("_", " ")}: ${decision.instructions}`
+                : decision.question,
+            dossier: existing.dossier,
+            brandVoice,
+            history: historyForRouter,
+            trace: {
+              name: "lead_research_followup",
+              traceId,
+              sessionId: existing.id,
+              distinctId: userId,
+            },
+          });
+
+          const assistantMsg: ResearchChatMessage = {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            kind: followUp.draft ? "draft" : "followup",
+            trace:
+              followUp.steps.length > 0
+                ? {
+                    steps: followUp.steps,
+                    durationMs: Math.max(200, Date.now() - followUpStartedAt),
+                    sourceCount: followUp.steps.length,
+                    found: true,
+                  }
+                : null,
+            content: followUp.reply,
+            ...(followUp.draft ? { draft: followUp.draft } : {}),
+            createdAt: new Date().toISOString(),
+          };
+          const saved = await upsertDossierForUser(
+            userId,
+            existing.inputQuery,
+            existing.dossier,
+            [...existing.messages, userMessage, assistantMsg]
+          );
+          send({ type: "dossier", dossier: saved.dossier });
+          send({ type: "message", message: assistantMsg });
+          send({ type: "done", dossierId: saved.id, cached: false });
+          return;
+        }
+
+        // ── 3. Research Lead (opens Artifact Panel + inline progress card!) ──
+        let targetQuery =
+          decision.action === "research_lead" ? decision.targetQuery : prompt;
+        if (decision.action === "research_lead") {
+          const lowerTarget = targetQuery.toLowerCase();
+          if (
+            decision.fullName &&
+            decision.companyName &&
+            !lowerTarget.includes(decision.companyName.toLowerCase())
+          ) {
+            targetQuery = `${decision.fullName}, ${decision.companyName}`;
+          } else {
+            const promptHints = parseEntityHints(prompt, leadContext);
+            const targetHints = parseEntityHints(targetQuery, leadContext);
+            if (
+              promptHints.nameHint &&
+              promptHints.companyHint &&
+              !targetHints.companyHint
+            ) {
+              targetQuery = prompt;
+            }
+          }
+        }
+        const hints = parseEntityHints(targetQuery, leadContext);
+        const targetLabel =
+          decision.action === "research_lead"
+            ? decision.displayLabel
+            : hints.displayLabel;
+
+        send({ type: "mode", mode: "research", targetLabel });
+
         const cacheKey = buildDossierCacheKey(hints, leadContext?.author);
         if (!forceRefresh) {
-          const cachedRecord = await findFreshDossierByCacheKey(userId, cacheKey);
-          if (cachedRecord) {
-            const cacheNotice = `Loaded recent dossier for ${
-              cachedRecord.dossier.fullName ||
-              cachedRecord.dossier.companyDomain ||
-              "this contact"
-            }. ${cachedRecord.dossier.bioSummary}`;
+          const cachedRecord = await findFreshDossierByCacheKey(
+            userId,
+            cacheKey
+          );
+          if (cachedRecord && hasVerifiedSubstance(cachedRecord.dossier)) {
             const cacheSteps = [
               {
                 id: "cache",
@@ -215,30 +299,28 @@ export async function POST(request: Request) {
               id: crypto.randomUUID(),
               role: "assistant",
               kind: "brief",
-              content: cacheNotice,
+              content: `Pulled up the saved dossier for **${
+                cachedRecord.dossier.fullName ||
+                cachedRecord.dossier.companyDomain ||
+                "this contact"
+              }**. ${cachedRecord.dossier.bioSummary}`,
               trace: {
                 steps: cacheSteps,
                 durationMs: 120,
                 sourceCount: cachedRecord.dossier.sources.length,
                 found: true,
               },
-              steps: cacheSteps,
+              artifactDossier: cachedRecord.dossier,
               createdAt: new Date().toISOString(),
             };
-            const updated = await upsertDossierForUser(
-              userId,
-              cachedRecord.inputQuery,
-              cachedRecord.dossier,
-              [...cachedRecord.messages, userMessage, assistantMsg]
-            );
-            send({ type: "dossier", dossier: updated.dossier });
+            send({ type: "dossier", dossier: cachedRecord.dossier });
             send({ type: "message", message: assistantMsg });
-            send({ type: "done", dossierId: updated.id, cached: true });
+            send({ type: "done", dossierId: cachedRecord.id, cached: true });
             return;
           }
         }
 
-        // Plan quota check before running live waterfall (Free gets 1 lifetime trial; Pro gets 100 / 30d)
+        // Plan quota check before running live waterfall
         const counts = await countDossiersInLast30Days(userId);
         if (!isPro && counts.totalLifetime >= 1 && !forceRefresh) {
           send({
@@ -261,7 +343,7 @@ export async function POST(request: Request) {
 
         const waterfallStartedAt = Date.now();
         const result = await runLeadResearchWaterfall({
-          input: { prompt, leadContext, forceRefresh },
+          input: { prompt: targetQuery, leadContext, forceRefresh },
           onStep: (step) => send({ type: "step", step }),
           trace: {
             name: "lead_research_waterfall",
@@ -279,7 +361,7 @@ export async function POST(request: Request) {
           const assistantMsg: ResearchChatMessage = {
             id: crypto.randomUUID(),
             role: "assistant",
-            kind: "clarification",
+            kind: "chat",
             trace: null,
             content: result.assistantMessage,
             createdAt: new Date().toISOString(),
@@ -289,12 +371,8 @@ export async function POST(request: Request) {
           return;
         }
 
-        // Strict zero-pollution guard: NEVER save empty 0-source dossiers or charge quota!
+        // Strict zero-pollution guard: never save empty 0-source dossiers or charge quota
         if (!hasVerifiedSubstance(result.dossier)) {
-          const notFoundLabel =
-            hints.nameHint && hints.companyHint
-              ? `${hints.nameHint} at ${hints.companyHint}`
-              : hints.displayLabel;
           const assistantMsg: ResearchChatMessage = {
             id: crypto.randomUUID(),
             role: "assistant",
@@ -305,8 +383,7 @@ export async function POST(request: Request) {
               sourceCount: 0,
               found: false,
             },
-            steps: result.steps,
-            content: `I couldn't find verified public records for **${notFoundLabel}** yet. Try pasting their exact LinkedIn \`/in/\` URL, X \`@handle\`, or website domain directly so I can lock onto the right profile.`,
+            content: `I couldn't find verified public records for **${targetLabel}** yet. Try pasting their LinkedIn \`/in/\` URL, X \`@handle\`, or website domain directly so I can lock onto the right profile.`,
             createdAt: new Date().toISOString(),
           };
           send({ type: "message", message: assistantMsg });
@@ -325,24 +402,28 @@ export async function POST(request: Request) {
             sourceCount: result.dossier.sources.length,
             found: true,
           },
-          steps: result.steps,
+          artifactDossier: result.dossier,
           createdAt: new Date().toISOString(),
         };
 
         const saved = await upsertDossierForUser(
           userId,
-          prompt,
+          targetQuery,
           result.dossier,
           [userMessage, assistantMsg]
         );
 
         send({ type: "dossier", dossier: saved.dossier });
-        send({ type: "message", message: assistantMsg });
+        send({
+          type: "message",
+          message: { ...assistantMsg, artifactDossier: saved.dossier },
+        });
         send({ type: "done", dossierId: saved.id, cached: false });
       } catch {
         send({
           type: "error",
-          error: "Unable to complete contact research right now. Please try again.",
+          error:
+            "Unable to complete contact research right now. Please try again.",
         });
       } finally {
         if (!closed) {

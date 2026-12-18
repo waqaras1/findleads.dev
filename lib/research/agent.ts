@@ -1565,3 +1565,80 @@ export async function runLeadFollowUpTurn(params: {
     draft: draftChannel ? buildStructuredOutreachDraft(draftChannel, reply) : null,
   };
 }
+
+export async function runConversationalChatTurn(params: {
+  prompt: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  activeDossier?: LeadDossier | null;
+  brandVoice?: BrandVoiceProfile | null;
+  trace?: LlmTraceContext;
+}): Promise<string> {
+  const { prompt, history, activeDossier, brandVoice, trace } = params;
+  const trimmed = prompt.trim();
+
+  const systemPrompt = [
+    "You are FindLeads.dev's AI Lead Research & Outreach Partner.",
+    "Talk like a sharp, warm, concise collaborator (like ChatGPT or Claude) — natural, direct, zero robotic canned boilerplate.",
+    "Do NOT repeat templates like 'I can look up any buyer, founder, or operator...'.",
+    "Answer casual greetings warmly in 1-2 short sentences and naturally invite a name, company, LinkedIn URL, or question.",
+    "Answer sales, cold email, deliverability (e.g., catch-all emails, SMTP verification), and outreach strategy questions genuinely well using crisp Markdown when helpful.",
+    activeDossier
+      ? "When answering questions about the active dossier, stick strictly to the provided verified facts — never invent emails, roles, or URLs."
+      : "",
+    "ZERO emojis or hype clichés ('game-changer', 'synergy', 'revolutionize').",
+    brandVoice?.persona ? `Sender voice context: ${brandVoice.persona}` : "",
+    'Return valid JSON only: {"reply":"..."}',
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const userPrompt = JSON.stringify({
+    message: trimmed,
+    activeDossier: activeDossier
+      ? {
+          fullName: activeDossier.fullName,
+          headline: activeDossier.headline,
+          companyName: activeDossier.companyName,
+          companyDomain: activeDossier.companyDomain,
+          location: activeDossier.location,
+          bestEmail: activeDossier.bestEmail
+            ? {
+                email: activeDossier.bestEmail.email,
+                status: activeDossier.bestEmail.status,
+              }
+            : null,
+          bioSummary: activeDossier.bioSummary,
+          outreachHooks: activeDossier.outreachHooks,
+          recentSignals: activeDossier.recentSignals.slice(0, 3),
+        }
+      : null,
+    recentHistory: history.slice(-6),
+  });
+
+  try {
+    const llmRes = await callStructuredJson<{ reply?: string }>(
+      systemPrompt,
+      userPrompt,
+      7_500,
+      trace && { ...trace, name: "conversational_chat_turn" },
+      { tier: "reply" }
+    );
+    const reply =
+      typeof llmRes?.data?.reply === "string"
+        ? stripEmojis(llmRes.data.reply)
+        : "";
+    if (reply.length >= 2) {
+      return reply;
+    }
+  } catch {
+    // Fall back safely to natural response below
+  }
+
+  if (/^(?:hi|hello|hey|yo|sup|whats?\s+up|what's\s+up)/i.test(trimmed)) {
+    return "Hey! Good to see you. Who are we looking into today, or want to sharpen an outreach angle?";
+  }
+  if (/^thanks?|^thank\s+you/i.test(trimmed)) {
+    return "Anytime. Let me know who you want to pull up next or if you want to tweak a draft.";
+  }
+  return "Tell me what you're working on — I can research a prospect, verify their email, or help tighten your outreach copy.";
+}

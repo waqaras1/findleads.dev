@@ -46,6 +46,7 @@ import {
   isConversationalGreetingOrHelp,
   parseEntityHints,
 } from "./tools.ts";
+import { fallbackRouteTurn } from "./router.ts";
 import type { LeadDossier } from "./types.ts";
 
 test("parseEntityHints extracts LinkedIn, X, GitHub, Reddit, domains, and detects ambiguous single-word prompts", () => {
@@ -857,4 +858,82 @@ test("sanitizeLeadHeadline rejects company homepage slogans and preserves Linked
     "**Despina Tsitsibeou** leads campaigns at **8x Social**.\n\n**Key Findings**\n- **Primary contact:** `despina@8x.social` (pattern)\n- **Active presence:** LinkedIn"
   );
   assert.equal(proseOnly, "**Despina Tsitsibeou** leads campaigns at **8x Social**.");
+});
+
+test("fallbackRouteTurn routes casual chat, research requests, and outreach edits cleanly", () => {
+  for (const chatPrompt of [
+    "hi",
+    "whats up",
+    "how are you?",
+    "what does catch-all mean?",
+    "thanks!",
+    "ok cool",
+  ]) {
+    const decision = fallbackRouteTurn({ prompt: chatPrompt });
+    assert.equal(decision.action, "chat", `expected chat for: ${chatPrompt}`);
+  }
+
+  const liDecision = fallbackRouteTurn({
+    prompt: "https://www.linkedin.com/in/jordanmazer/",
+  });
+  assert.equal(liDecision.action, "research_lead");
+
+  const nameCompanyDecision = fallbackRouteTurn({
+    prompt: "Despina Tsitsibeou, 8x Social",
+  });
+  assert.equal(nameCompanyDecision.action, "research_lead");
+  if (nameCompanyDecision.action === "research_lead") {
+    assert.equal(nameCompanyDecision.fullName, "Despina Tsitsibeou");
+    assert.equal(nameCompanyDecision.companyName, "8x Social");
+  }
+
+  const researchVerbDecision = fallbackRouteTurn({
+    prompt: "research Despina Tsitsibeou at 8x Social",
+  });
+  assert.equal(researchVerbDecision.action, "research_lead");
+
+  const activeDossier: LeadDossier = {
+    cacheKey: "v5:li:despina",
+    fullName: "Despina Tsitsibeou",
+    headline: "Head of Campaigns @ 8x Social",
+    companyName: "8x Social",
+    companyDomain: "8x.social",
+    location: "Utrecht, Netherlands",
+    bioSummary: "Leads campaigns at 8x Social.",
+    emails: [],
+    bestEmail: null,
+    socials: {},
+    recentSignals: [],
+    outreachHooks: [],
+    sources: [],
+    updatedAt: "2026-12-19T00:00:00.000Z",
+  };
+
+  const draftDecision = fallbackRouteTurn({
+    prompt: "make that email shorter",
+    activeDossier,
+  });
+  assert.equal(draftDecision.action, "draft_outreach");
+  if (draftDecision.action === "draft_outreach") {
+    assert.equal(draftDecision.channel, "cold_email");
+  }
+
+  const linkedinDraft = fallbackRouteTurn({
+    prompt: "write a linkedin note for her",
+    activeDossier,
+  });
+  assert.equal(linkedinDraft.action, "draft_outreach");
+  if (linkedinDraft.action === "draft_outreach") {
+    assert.equal(linkedinDraft.channel, "linkedin_note");
+  }
+
+  const singleLineEmail = buildStructuredOutreachDraft(
+    "cold_email",
+    "Subject: 8x Social operations Hi Despina, loved your work at 8x Social. Worth a quick chat?"
+  );
+  assert.equal(singleLineEmail.subject, "8x Social operations");
+  assert.equal(
+    singleLineEmail.body,
+    "Hi Despina, loved your work at 8x Social. Worth a quick chat?"
+  );
 });

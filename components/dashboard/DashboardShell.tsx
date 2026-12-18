@@ -41,7 +41,6 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
-import { classifyPromptForUi } from "@/lib/research/utils";
 import type {
   DossierHistoryRecord,
   LeadDossier,
@@ -163,6 +162,8 @@ export function DashboardShell({
   >([]);
   const [researchSteps, setResearchSteps] = useState<ResearchTraceStep[]>([]);
   const [researchStreaming, setResearchStreaming] = useState(false);
+  const [researchSending, setResearchSending] = useState(false);
+  const [isArtifactOpen, setIsArtifactOpen] = useState(false);
   const [researchTargetLabel, setResearchTargetLabel] = useState<string | null>(
     null
   );
@@ -1205,12 +1206,6 @@ export function DashboardShell({
       if (!cleanPrompt) return;
 
       setResearchComposerInput("");
-      const uiPromptInfo = classifyPromptForUi(cleanPrompt);
-      if (!uiPromptInfo.isGreeting) {
-        setResearchTargetLabel(uiPromptInfo.label);
-      } else {
-        setResearchTargetLabel(null);
-      }
 
       researchAbortRef.current?.abort();
       const controller = new AbortController();
@@ -1223,12 +1218,16 @@ export function DashboardShell({
         createdAt: new Date().toISOString(),
       };
 
+      const historyPayload = researchMessages.slice(-8).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
       setResearchMessages((prev) => [...prev, optimisticUserMsg]);
       setResearchSteps([]);
       setResearchError(null);
-      if (!uiPromptInfo.isGreeting) {
-        setResearchStreaming(true);
-      }
+      setResearchSending(true);
+      setResearchStreaming(false);
 
       let completedDossierId: string | null = options?.dossierId ?? null;
 
@@ -1239,6 +1238,7 @@ export function DashboardShell({
           signal: controller.signal,
           body: JSON.stringify({
             prompt: cleanPrompt,
+            history: historyPayload,
             ...(options?.dossierId ? { dossierId: options.dossierId } : {}),
             ...(options?.leadContext ? { leadContext: options.leadContext } : {}),
             ...(options?.forceRefresh ? { forceRefresh: true } : {}),
@@ -1252,9 +1252,10 @@ export function DashboardShell({
           };
           setResearchError({
             message:
-              errData.error || "Unable to complete contact research right now.",
+              errData.error || "Unable to complete your request right now.",
             code: errData.code,
           });
+          setResearchSending(false);
           setResearchStreaming(false);
           return;
         }
@@ -1272,7 +1273,15 @@ export function DashboardShell({
             return;
           }
 
-          if (event.type === "step") {
+          if (event.type === "mode") {
+            if (event.mode === "research") {
+              setResearchStreaming(true);
+              setIsArtifactOpen(true);
+              setResearchTargetLabel(event.targetLabel || null);
+            } else {
+              setResearchStreaming(false);
+            }
+          } else if (event.type === "step") {
             setResearchSteps((prev) => {
               const idx = prev.findIndex((s) => s.id === event.step.id);
               if (idx >= 0) {
@@ -1320,14 +1329,15 @@ export function DashboardShell({
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
         setResearchError({
-          message: "Unable to complete contact research right now.",
+          message: "Unable to complete your request right now.",
         });
       } finally {
+        setResearchSending(false);
         setResearchStreaming(false);
         setResearchSteps([]);
       }
     },
-    [fetchDossiers]
+    [fetchDossiers, researchMessages]
   );
 
   const handleFindContactFromLead = (lead: UnlockedPublicLead) => {
@@ -2041,6 +2051,14 @@ export function DashboardShell({
               messages={researchMessages}
               activeSteps={researchSteps}
               isStreaming={researchStreaming}
+              isSending={researchSending}
+              isArtifactOpen={isArtifactOpen}
+              onOpenArtifact={(dossier) => {
+                setActiveDossier(dossier);
+                if (dossier.id) setActiveDossierId(dossier.id);
+                setIsArtifactOpen(true);
+              }}
+              onCloseArtifact={() => setIsArtifactOpen(false)}
               outreachBusy={outreachBusy}
               streamError={researchError}
               savedUrls={savedUrls}
@@ -2059,10 +2077,13 @@ export function DashboardShell({
                 setResearchError(null);
                 setResearchComposerInput("");
                 setResearchTargetLabel(null);
+                setIsArtifactOpen(true);
               }}
               onNewResearch={() => {
                 researchAbortRef.current?.abort();
+                setResearchSending(false);
                 setResearchStreaming(false);
+                setIsArtifactOpen(false);
                 setResearchTargetLabel(null);
                 setResearchComposerInput("");
                 setActiveDossierId(null);
@@ -2076,6 +2097,7 @@ export function DashboardShell({
               onSaveToPipeline={handleSaveDossierToPipeline}
               onStopResearch={() => {
                 researchAbortRef.current?.abort();
+                setResearchSending(false);
                 setResearchStreaming(false);
                 setResearchSteps([]);
               }}

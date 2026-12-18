@@ -65,7 +65,7 @@ export async function GET(request: Request) {
         ? session.subscription
         : session.subscription?.id ?? null;
 
-    await admin.from("profiles").upsert(
+    const { error: upsertError } = await admin.from("profiles").upsert(
       {
         id: userCtx.user.id,
         email: userCtx.user.email || null,
@@ -76,6 +76,14 @@ export async function GET(request: Request) {
       },
       { onConflict: "id" }
     );
+
+    if (upsertError) {
+      console.error("[stripe/verify-session] profile upsert failed:", upsertError);
+      return NextResponse.json(
+        { error: "Unable to update Pro plan in database. Ensure supabase/schema.sql has been applied." },
+        { status: 500, headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
     return NextResponse.json(
       { upgraded: true, plan: "pro" },

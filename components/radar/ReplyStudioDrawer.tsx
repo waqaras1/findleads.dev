@@ -13,7 +13,6 @@ import {
   LockIcon,
   RedditIcon,
   RefreshIcon,
-  ShieldCheckIcon,
   XCloseIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
@@ -26,9 +25,17 @@ import type {
   Platform,
   ReplyDraftResponse,
   ReplyProfileSummary,
+  ReplySafetyCheck,
   ReplyTone,
   UnlockedPublicLead,
 } from "@/lib/radar/types";
+
+const PLAIN_CHECK_LABELS: Record<ReplySafetyCheck["id"], string> = {
+  no_cliches: "Sounds human",
+  link_safe: "No promo links",
+  length_fit: "Right length",
+  value_first: "Helpful opener",
+};
 
 function renderPlatformIcon(platform: Platform): ReactNode {
   switch (platform) {
@@ -139,11 +146,11 @@ export function ReplyStudioDrawer({
 
   let quotaLabel = "1 free draft";
   if (isPro) {
-    quotaLabel = "Pro Unlimited";
+    quotaLabel = "Pro";
   } else if (mode === "sample") {
-    quotaLabel = "Sample Preview";
+    quotaLabel = "Example";
   } else if (freeRepliesRemaining === 0) {
-    quotaLabel = "0/1 free left";
+    quotaLabel = "0 of 1 free draft left";
   }
 
   const handleToneClick = (toneId: ReplyTone, proOnly: boolean) => {
@@ -231,14 +238,12 @@ export function ReplyStudioDrawer({
               Reply Studio
             </h2>
             <span
-              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] ${
-                isPro
-                  ? "border-emerald-500/30 bg-emerald-500/[0.10] text-emerald-300"
+              className={`text-[11.5px] font-medium ${
+                !isPro && freeRepliesRemaining === 0 && mode === "live"
+                  ? "text-amber-300"
                   : mode === "sample"
-                    ? "border-white/[0.10] bg-white/[0.04] text-zinc-400"
-                    : freeRepliesRemaining === 0
-                      ? "border-amber-500/30 bg-amber-500/[0.10] text-amber-300"
-                      : "border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-300"
+                    ? "text-zinc-500"
+                    : "text-zinc-400"
               }`}
             >
               {quotaLabel}
@@ -258,30 +263,36 @@ export function ReplyStudioDrawer({
 
         {mode === "sample" && (
           <div className="border-b border-white/[0.06] bg-[#111114] px-4 py-2 text-[11.5px] text-zinc-400 sm:px-5">
-            Sample preview — paste your URL above to draft replies for real live buyers.
+            Example draft — paste your URL above to draft replies for real live buyers.
           </div>
         )}
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
           <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
                   {renderPlatformIcon(lead.platform)}
                 </span>
                 <span className="font-mono text-[11.5px] text-zinc-400">
                   {lead.community} · {lead.postedAt}
                 </span>
-                <span
-                  className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
-                    lead.score >= 8.5
-                      ? "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300"
-                      : "border-amber-500/25 bg-amber-500/[0.10] text-amber-300"
-                  }`}
-                >
-                  {lead.score.toFixed(1)}
+                <span className="text-zinc-700" aria-hidden="true">
+                  ·
                 </span>
-                <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] font-medium tabular-nums text-zinc-200">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      lead.score >= 8.5 ? "bg-[#10B981]" : "bg-amber-400"
+                    }`}
+                  />
+                  <span>{lead.score.toFixed(1)}</span>
+                </span>
+                <span className="text-zinc-700" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-[11.5px] font-medium text-zinc-400">
                   {lead.intentType}
                 </span>
               </div>
@@ -372,9 +383,9 @@ export function ReplyStudioDrawer({
 
           {quotaBlocked ? (
             <div className="rounded-2xl border border-amber-500/30 bg-[#111114] p-5">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.10] px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-                <LockIcon className="h-3 w-3" />
-                <span>Free Draft Limit Reached</span>
+              <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-amber-300">
+                <LockIcon className="h-3.5 w-3.5" />
+                <span>Free draft limit reached</span>
               </div>
               <h3 className="mt-3 text-base font-semibold text-white">
                 You used your 1 free Reply Studio draft
@@ -404,8 +415,8 @@ export function ReplyStudioDrawer({
             </div>
           ) : isLoading ? (
             <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#111114] p-4">
-              <p className="font-mono text-xs text-emerald-300">
-                Drafting rule-safe reply for {lead.community}...
+              <p className="text-xs text-zinc-300">
+                Drafting reply for {lead.community}...
               </p>
               <div className="space-y-2">
                 <span className="block h-3.5 w-11/12 animate-pulse rounded bg-white/[0.05]" />
@@ -431,7 +442,7 @@ export function ReplyStudioDrawer({
             <div className="space-y-3">
               <div>
                 <label htmlFor="reply-composer-textarea" className="sr-only">
-                  Editable rule-safe reply draft
+                  Editable reply draft
                 </label>
                 <textarea
                   id="reply-composer-textarea"
@@ -441,67 +452,43 @@ export function ReplyStudioDrawer({
                     setEditedDrafts((prev) => ({ ...prev, [editKey]: value }));
                     if (copiedKey === draftStateKey) setCopiedKey(null);
                   }}
-                  className="min-h-[190px] w-full resize-y rounded-xl border border-white/[0.11] bg-[#09090B] p-4 text-[14px] leading-[1.65] text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+                  className="min-h-[205px] w-full resize-y rounded-xl border border-white/[0.11] bg-[#09090B] p-4 text-[14px] leading-[1.65] text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
                 />
 
-                <div className="mt-1.5 flex items-center justify-between gap-2 px-0.5 font-mono text-[11px]">
-                  <span className="text-zinc-500">
-                    {draft?.provider === "gemini"
-                      ? "Gemini 2.5 Flash"
-                      : draft?.provider === "openai"
-                        ? "GPT-4o Mini"
-                        : "Rule-Safe Studio"}
-                  </span>
-                  <span
-                    className={
-                      charCountExceedsX ? "text-amber-300" : "text-zinc-400"
-                    }
-                  >
-                    {liveSafety.wordCount} words ·{" "}
-                    {lead.platform === "x"
-                      ? `${liveSafety.charCount}/280 chars`
-                      : `${liveSafety.charCount} chars`}
-                  </span>
-                </div>
-              </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                    {liveSafety.checks.map((check) => (
+                      <span
+                        key={check.id}
+                        title={check.detail}
+                        className={`inline-flex items-center gap-1.5 text-[11.5px] ${
+                          check.passed ? "text-zinc-400" : "text-amber-300"
+                        }`}
+                      >
+                        {check.passed ? (
+                          <CheckIcon className="h-[13px] w-[13px] shrink-0 text-emerald-400" />
+                        ) : (
+                          <AlertCircleIcon className="h-[13px] w-[13px] shrink-0 text-amber-400" />
+                        )}
+                        <span>{PLAIN_CHECK_LABELS[check.id]}</span>
+                      </span>
+                    ))}
+                  </div>
 
-              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#111114] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-zinc-300">
-                    Rule-Safe Anti-Ban Audit
-                  </span>
                   <span
-                    className={`font-mono text-[10.5px] ${
-                      liveSafety.passed ? "text-emerald-400" : "text-amber-300"
+                    className={`font-mono text-[11px] tabular-nums ${
+                      charCountExceedsX ? "text-amber-300" : "text-zinc-500"
                     }`}
                   >
-                    {liveSafety.passed ? "4/4 passed" : `${4 - failedChecks.length}/4 passed`}
+                    {liveSafety.wordCount}w ·{" "}
+                    {lead.platform === "x"
+                      ? `${liveSafety.charCount}/280c`
+                      : `${liveSafety.charCount}c`}
                   </span>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {liveSafety.checks.map((check) => (
-                    <span
-                      key={check.id}
-                      title={check.detail}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                        check.passed
-                          ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-300"
-                          : "border-amber-500/35 bg-amber-500/[0.10] text-amber-300"
-                      }`}
-                    >
-                      {check.passed ? (
-                        <ShieldCheckIcon className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <AlertCircleIcon className="h-3 w-3 shrink-0" />
-                      )}
-                      <span>{check.label}</span>
-                    </span>
-                  ))}
                 </div>
 
                 {failedChecks.length > 0 && (
-                  <div className="space-y-1 pt-0.5">
+                  <div className="mt-2.5 space-y-1">
                     {failedChecks.map((check) => (
                       <p
                         key={check.id}
@@ -535,11 +522,11 @@ export function ReplyStudioDrawer({
                     ? onSaveAndMarkReplied(composerText)
                     : onOpenUpgrade()
                 }
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/[0.10] px-3 py-1 text-[11.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-500/[0.18] disabled:opacity-60"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-60"
               >
                 <BookmarkIcon
                   filled={isSavedPipeline}
-                  className="h-3 w-3"
+                  className={`h-3 w-3 ${isSavedPipeline ? "text-[#10B981]" : ""}`}
                 />
                 <span>
                   {isSavingPipeline

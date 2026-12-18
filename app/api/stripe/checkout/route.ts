@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type Stripe from "stripe";
 import { getCurrentUserContext } from "@/lib/auth/plan";
 import { getAppUrl, getStripeClient } from "@/lib/stripe";
 import { createServiceRoleClient } from "@/lib/supabase/server";
@@ -90,6 +91,7 @@ export async function POST(request: Request) {
                 name: "FindLeads.dev Pro",
                 description:
                   "All live buyer threads unredacted, unlimited scans, all 3 Reply Studio tones, and Saved Pipeline.",
+                tax_code: "txcd_10103001",
               },
               recurring: {
                 interval: "month" as const,
@@ -101,7 +103,7 @@ export async function POST(request: Request) {
         ];
 
     const scanQuery = scanId ? `&scanId=${encodeURIComponent(scanId)}` : "";
-    const session = await stripe.checkout.sessions.create({
+    const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: "subscription",
       customer: customerId,
       client_reference_id: userCtx.user.id,
@@ -117,7 +119,25 @@ export async function POST(request: Request) {
       },
       success_url: `${appUrl}/?upgraded=true${scanQuery}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/?checkout_canceled=true${scanQuery}#pricing`,
-    });
+    };
+
+    let session: Stripe.Checkout.Session;
+    try {
+      session = await stripe.checkout.sessions.create(sessionParams);
+    } catch (checkoutError) {
+      const message =
+        checkoutError instanceof Error
+          ? checkoutError.message
+          : String(checkoutError);
+      if (/managed_payments|tax code|tax_code/i.test(message)) {
+        session = await stripe.checkout.sessions.create({
+          ...sessionParams,
+          managed_payments: { enabled: false },
+        });
+      } else {
+        throw checkoutError;
+      }
+    }
 
     if (!session.url) {
       return NextResponse.json(
@@ -130,7 +150,8 @@ export async function POST(request: Request) {
       { url: session.url },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
-  } catch {
+  } catch (error) {
+    console.error("[stripe/checkout] failed:", error);
     return NextResponse.json(
       { error: "Unable to initialize Stripe Checkout session." },
       { status: 500, headers: { "Cache-Control": "no-store" } }

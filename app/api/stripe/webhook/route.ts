@@ -1,6 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { mapSubscriptionStatusToPlan } from "@/lib/radar/billing";
+import { captureServerEvent } from "@/lib/analytics/server";
+import { flushPostHogLogs, postHogLog } from "@/lib/analytics/logs";
 import { getStripeClient } from "@/lib/stripe";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 
@@ -47,6 +49,10 @@ export async function POST(request: Request) {
 
   try {
     const nowIso = new Date().toISOString();
+    postHogLog("info", "stripe webhook event received", {
+      stripe_event_type: event.type,
+    });
+    after(flushPostHogLogs);
 
     if (event.type === "checkout.session.completed") {
       const session = event.data.object as Stripe.Checkout.Session;
@@ -58,6 +64,9 @@ export async function POST(request: Request) {
       const subscriptionId = extractId(session.subscription);
 
       if (userId) {
+        await captureServerEvent(userId, "subscription_started", {
+          subscriptionId,
+        });
         await admin.from("profiles").upsert(
           {
             id: userId,
@@ -110,6 +119,9 @@ export async function POST(request: Request) {
       const customerId = extractId(subscription.customer);
 
       if (userId) {
+        await captureServerEvent(userId, "subscription_canceled", {
+          subscriptionId: subscription.id,
+        });
         await admin
           .from("profiles")
           .update({
@@ -138,6 +150,10 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ received: true }, { status: 200 });
   } catch {
+    postHogLog("error", "stripe webhook event processing failed", {
+      stripe_event_type: event.type,
+    });
+    after(flushPostHogLogs);
     return NextResponse.json(
       { error: "Failed to process Stripe webhook event." },
       { status: 500 }

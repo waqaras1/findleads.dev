@@ -1,4 +1,4 @@
-import { callStructuredJson } from "@/lib/radar/llm";
+import { callStructuredJson, type LlmTraceContext } from "@/lib/radar/llm";
 import type { ScrapedPage } from "@/lib/radar/scrape";
 import type { ProductProfile } from "@/lib/radar/types";
 
@@ -227,7 +227,10 @@ function sanitizeStringArray(
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
-export async function extractProductProfile(scraped: ScrapedPage): Promise<{
+export async function extractProductProfile(
+  scraped: ScrapedPage,
+  trace?: Omit<LlmTraceContext, "name">
+): Promise<{
   profile: ProductProfile;
   llm: "gemini" | "openai" | "heuristic";
 }> {
@@ -258,7 +261,8 @@ export async function extractProductProfile(scraped: ScrapedPage): Promise<{
   const llmResult = await callStructuredJson<LlmProfilePayload>(
     systemPrompt,
     userPrompt,
-    10_000
+    10_000,
+    trace && { ...trace, name: "extract_product_profile" }
   );
 
   if (!llmResult) {

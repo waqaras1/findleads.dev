@@ -30,9 +30,9 @@ const SAMPLE_PRESETS = [
 ] as const;
 
 const MICRO_PROOF_ITEMS = [
-  "Zero login required",
-  "Real live threads (zero mock data)",
-  "Top 3 leads unlocked free",
+  "No signup needed",
+  "Real live threads",
+  "First 3 leads free",
 ] as const;
 
 const LEFT_SQUIRCLE_ITEMS: SquircleItem[] = [
@@ -234,14 +234,20 @@ export function HeroSection({
             <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
           </span>
           <span className="whitespace-nowrap font-medium text-zinc-200">
-            Live Buying-Intent Radar
+            Live buyer search
           </span>
           <span
             className="h-3 w-px shrink-0 bg-white/[0.12]"
             aria-hidden="true"
           />
-          <span className="whitespace-nowrap font-mono text-[10px] text-zinc-500 sm:text-[11px]">
-            Reddit · X · LinkedIn · HN
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5"
+            aria-label="Reddit, X, LinkedIn, and Hacker News"
+          >
+            <RedditIcon className="h-3.5 w-3.5" />
+            <XIcon tone="light" className="h-3.5 w-3.5" />
+            <LinkedInIcon className="h-3.5 w-3.5" />
+            <HackerNewsIcon className="h-3.5 w-3.5" />
           </span>
         </div>
 
@@ -284,7 +290,7 @@ export function HeroSection({
           className="fl-rise-in mx-auto mt-3.5 max-w-[540px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
         >
           Paste any product URL to surface live buyer threads across Reddit, X,
-          LinkedIn, and HN — with rule-safe replies drafted in 20 seconds.
+          LinkedIn, and HN — with natural replies drafted in 20 seconds.
         </p>
 
         <form

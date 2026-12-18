@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { trackEvent } from "@/lib/analytics/posthog";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
 interface AuthCredentialsFormProps {
@@ -61,6 +62,7 @@ export function AuthCredentialsForm({
 
         if (data.session) {
           await onSuccess();
+          trackEvent("user_signed_up");
           setSubmitting(false);
           return;
         }
@@ -85,6 +87,7 @@ export function AuthCredentialsForm({
       }
 
       await onSuccess();
+      trackEvent("user_signed_in");
       setSubmitting(false);
     } catch {
       setErrorMessage("Unable to reach authentication service. Try again.");

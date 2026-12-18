@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { FindLeadsMark } from "@/components/icons/PlatformIcons";
+import {
+  FindLeadsMark,
+  HackerNewsIcon,
+  LinkedInIcon,
+  RedditIcon,
+  XIcon,
+} from "@/components/icons/PlatformIcons";
 
 interface FooterProps {
   onOpenAuth?: () => void;
@@ -9,9 +15,9 @@ interface FooterProps {
 
 export function Footer({ onOpenAuth }: FooterProps) {
   return (
-    <footer className="relative z-10 mt-20 border-t border-white/[0.07] py-10">
-      <div className="mx-auto flex max-w-[1040px] flex-col gap-6 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div className="space-y-1.5">
+    <footer className="relative z-10 mt-12 border-t border-white/[0.07] py-10">
+      <div className="mx-auto flex max-w-[1040px] flex-col gap-5 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/"
             className="inline-flex items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
@@ -22,48 +28,50 @@ export function Footer({ onOpenAuth }: FooterProps) {
               <span className="font-mono font-normal text-zinc-500">.dev</span>
             </span>
           </Link>
-          <p className="text-xs text-zinc-500">
-            Multi-platform buying-intent radar for indie founders &amp; lean SaaS
-            teams.
-          </p>
-        </div>
 
-        <div className="flex flex-col items-start gap-2.5 sm:items-end">
-          <nav
-            aria-label="Footer"
-            className="flex flex-wrap items-center gap-5 text-xs text-zinc-400"
+          <span className="h-3.5 w-px bg-white/[0.10]" aria-hidden="true" />
+
+          <div
+            className="flex items-center gap-2"
+            aria-label="Supported platforms: Reddit, X, LinkedIn, and Hacker News"
           >
-            <a href="#radar" className="transition-colors hover:text-white">
-              Live Radar
-            </a>
-            <a
-              href="#reply-studio"
-              className="transition-colors hover:text-white"
-            >
-              Reply Studio
-            </a>
-            <a href="#pricing" className="transition-colors hover:text-white">
-              Pricing
-            </a>
-            {onOpenAuth ? (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="cursor-pointer transition-colors hover:text-white"
-              >
-                Sign in
-              </button>
-            ) : (
-              <Link href="/login" className="transition-colors hover:text-white">
-                Sign in
-              </Link>
-            )}
-          </nav>
-
-          <p className="font-mono text-[11px] text-zinc-500">
-            Real-time Serper + HN Algolia · Stripe Test Mode enabled
-          </p>
+            <RedditIcon className="h-3.5 w-3.5" />
+            <XIcon tone="light" className="h-3.5 w-3.5" />
+            <LinkedInIcon className="h-3.5 w-3.5" />
+            <HackerNewsIcon className="h-3.5 w-3.5" />
+          </div>
         </div>
+
+        <nav
+          aria-label="Footer"
+          className="flex flex-wrap items-center gap-5 text-xs text-zinc-400"
+        >
+          <a href="#radar" className="transition-colors hover:text-white">
+            Live Radar
+          </a>
+          <a
+            href="#reply-studio"
+            className="transition-colors hover:text-white"
+          >
+            Reply Studio
+          </a>
+          <a href="#pricing" className="transition-colors hover:text-white">
+            Pricing
+          </a>
+          {onOpenAuth ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="cursor-pointer transition-colors hover:text-white"
+            >
+              Sign in
+            </button>
+          ) : (
+            <Link href="/login" className="transition-colors hover:text-white">
+              Sign in
+            </Link>
+          )}
+        </nav>
       </div>
     </footer>
   );

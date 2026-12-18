@@ -1,9 +1,9 @@
-import { decodeHtmlEntities } from "@/lib/radar/scrape";
+import { decodeHtmlEntities } from "./scrape.ts";
 import type {
   Platform,
   ProductProfile,
   RawCandidatePost,
-} from "@/lib/radar/types";
+} from "./types.ts";
 
 const FETCH_TIMEOUT_MS = 6_500;
 const MAX_CANDIDATES = 18;
@@ -149,6 +149,97 @@ function canonicalizeUrl(rawUrl: string): string | null {
   }
 }
 
+export function unwrapSearchResultUrl(rawUrl: string): string | null {
+  let current = rawUrl.trim();
+  if (!current) return null;
+
+  for (let hop = 0; hop < 2; hop += 1) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      return null;
+    }
+
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleWrapper =
+      (host === "google.com" || host.endsWith(".google.com")) &&
+      (parsed.pathname === "/goto" || parsed.pathname === "/url");
+
+    if (!isGoogleWrapper) {
+      return canonicalizeUrl(parsed.toString());
+    }
+
+    const candidateParam =
+      parsed.searchParams.get("url") ??
+      parsed.searchParams.get("q") ??
+      parsed.searchParams.get("uddg");
+
+    if (!candidateParam) break;
+
+    let decoded = candidateParam.trim();
+    if (!/^https?:\/\//i.test(decoded)) {
+      try {
+        decoded = decodeURIComponent(decoded).trim();
+      } catch {
+        break;
+      }
+    }
+
+    if (!/^https?:\/\//i.test(decoded)) {
+      break;
+    }
+    current = decoded;
+  }
+
+  return canonicalizeUrl(current);
+}
+
+export function matchesExpectedPlatform(
+  url: string,
+  platform: Exclude<Platform, "hn">
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const path = parsed.pathname.toLowerCase();
+
+  if (platform === "reddit") {
+    const isRedditHost =
+      host === "reddit.com" || host.endsWith(".reddit.com");
+    return isRedditHost && path.includes("/comments/");
+  }
+
+  if (platform === "x") {
+    const isXHost =
+      host === "x.com" ||
+      host.endsWith(".x.com") ||
+      host === "twitter.com" ||
+      host.endsWith(".twitter.com");
+    return isXHost && path.includes("/status/");
+  }
+
+  const isLinkedInHost =
+    host === "linkedin.com" || host.endsWith(".linkedin.com");
+  return (
+    isLinkedInHost &&
+    (path.includes("/posts/") || path.includes("/feed/update/"))
+  );
+}
+
 function getDedupeKey(canonicalUrl: string): string {
   try {
     const parsed = new URL(canonicalUrl);
@@ -219,8 +310,13 @@ function serperResultsToCandidates(
   const out: RawCandidatePost[] = [];
 
   for (const item of results) {
-    const link = item.link?.trim();
-    if (!link) continue;
+    const rawLink = item.link?.trim();
+    if (!rawLink) continue;
+
+    const link = unwrapSearchResultUrl(rawLink);
+    if (!link || !matchesExpectedPlatform(link, platform)) {
+      continue;
+    }
 
     const title = (item.title ?? "").replace(/\s+/g, " ").trim();
     const snippet = (item.snippet ?? "").replace(/\s+/g, " ").trim();
@@ -271,7 +367,7 @@ async function fetchSerperPlatform(
   if (trimmedQueries.length === 0) return [];
 
   const tasks = trimmedQueries.map(async (rawQuery, idx) => {
-    const fullQuery = `${prefix} ${rawQuery}`;
+    const fullQuery = `${prefix} (${rawQuery})`;
     let organic = await querySerper(apiKey, fullQuery, "qdr:m");
     if (organic.length < 2 && (idx === trimmedQueries.length - 1 || platform === "linkedin")) {
       organic = await querySerper(apiKey, fullQuery, "qdr:y");

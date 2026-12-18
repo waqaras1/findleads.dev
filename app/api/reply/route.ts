@@ -206,7 +206,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { isPro } = await getCurrentUserContext();
+    const { isPro, user } = await getCurrentUserContext();
     const ip = getClientIp(request);
     const cookieCount = parseFreeReplyCookie(request.headers.get("cookie"));
     const usedCount = isPro ? 0 : Math.max(cookieCount, getIpUsedCount(ip));
@@ -319,6 +319,15 @@ export async function POST(request: Request) {
       profile: resolvedProfile,
       lead: resolvedLead,
       tone,
+      trace: {
+        traceId: crypto.randomUUID(),
+        sessionId:
+          typeof body.scanId === "string" &&
+          /^[A-Za-z0-9\-_~.@()!':|]{1,128}$/.test(body.scanId.trim())
+            ? body.scanId.trim()
+            : null,
+        distinctId: user?.id,
+      },
     });
 
     const nextUsed = isPro ? 0 : usedCount + 1;

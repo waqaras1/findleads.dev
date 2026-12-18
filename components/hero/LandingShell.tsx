@@ -218,7 +218,7 @@ export function LandingShell() {
       setAlertPlatforms(me.alertPlatforms);
 
       if (me.user) {
-        identifyUser(me.user.id, { plan: me.plan });
+        identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
       }
 
       if (me.isPro) {
@@ -617,6 +617,7 @@ export function LandingShell() {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    trackEvent("user_signed_out");
     resetAnalyticsUser();
     setUser(null);
     setIsPro(false);

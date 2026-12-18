@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  matchesExpectedPlatform,
+  unwrapSearchResultUrl,
+} from "./fetchers.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
   isBlockedSsrfHost,
@@ -120,4 +124,77 @@ test("applyServerPaywall returns all leads unlocked for Pro users", () => {
     assert.equal(item.author, leads[i].author);
     assert.equal(item.matchReason, leads[i].matchReason);
   }
+});
+
+test("unwrapSearchResultUrl decodes Google wrappers and strips tracking params", () => {
+  const googleUrlRedirect =
+    "https://www.google.com/url?q=https%3A%2F%2Fwww.reddit.com%2Fr%2FSaaS%2Fcomments%2F1abc123%2Flooking_for_tool%2F%3Futm_source%3Dgoogle%26gclid%3D999";
+  assert.equal(
+    unwrapSearchResultUrl(googleUrlRedirect),
+    "https://www.reddit.com/r/SaaS/comments/1abc123/looking_for_tool"
+  );
+
+  const nestedGotoRedirect =
+    "https://www.google.com/goto?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fx.com%252Ffounder%252Fstatus%252F123456%253Ffbclid%253Dabc";
+  assert.equal(
+    unwrapSearchResultUrl(nestedGotoRedirect),
+    "https://x.com/founder/status/123456"
+  );
+
+  const opaqueGoogleGoto =
+    "https://www.google.com/goto?url=CAESfQHEIkXX9Y121XVRksrRFFJhx85";
+  const unwrappedOpaque = unwrapSearchResultUrl(opaqueGoogleGoto);
+  assert.ok(unwrappedOpaque?.startsWith("https://www.google.com/goto"));
+  assert.equal(matchesExpectedPlatform(unwrappedOpaque!, "reddit"), false);
+  assert.equal(matchesExpectedPlatform(unwrappedOpaque!, "x"), false);
+});
+
+test("matchesExpectedPlatform validates Reddit, X, and LinkedIn post URLs strictly", () => {
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://www.reddit.com/r/SaaS/comments/1abc123/need_alternative",
+      "reddit"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://www.reddit.com/r/SaaS", "reddit"),
+    false
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://thedigitalprojectmanager.com/tools/best-jira-alternatives",
+      "x"
+    ),
+    false
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://x.com/devfounder/status/189999999", "x"),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://twitter.com/devfounder/status/189999999",
+      "x"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://www.linkedin.com/posts/janedoe_saas-tooling-activity-12345",
+      "linkedin"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform(
+      "https://www.linkedin.com/feed/update/urn:li:activity:12345",
+      "linkedin"
+    ),
+    true
+  );
+  assert.equal(
+    matchesExpectedPlatform("https://www.linkedin.com/in/janedoe", "linkedin"),
+    false
+  );
 });

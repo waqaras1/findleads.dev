@@ -132,18 +132,30 @@ export async function POST(request: Request) {
     }
 
     const startedAt = Date.now();
+    // One scan is one AI trace; its id doubles as the session id that later
+    // reply drafts for this scan join.
+    const scanId = crypto.randomUUID();
+    const aiTrace = {
+      traceId: scanId,
+      sessionId: scanId,
+      distinctId: userCtx.user?.id,
+    };
     const scraped = await scrapeProductPage(validated.url);
-    const { profile, llm: profilerLlm } = await extractProductProfile(scraped);
+    const { profile, llm: profilerLlm } = await extractProductProfile(
+      scraped,
+      aiTrace
+    );
     const { candidates, sourcesUsed: fetchSources } =
       await fetchAllPlatforms(profile);
     const { leads: scoredLeads, llmUsed: scorerLlm } = await scoreCandidates(
       candidates,
-      profile
+      profile,
+      aiTrace
     );
 
     const record = await saveCompletedScan(
       {
-        scanId: crypto.randomUUID(),
+        scanId,
         scannedAt: new Date().toISOString(),
         durationMs: Math.max(1, Date.now() - startedAt),
         profile: {

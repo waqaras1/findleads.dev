@@ -8,7 +8,10 @@ export type FunnelEvent =
   | "paywall_viewed"
   | "checkout_started"
   | "upgraded"
-  | "reply_copied";
+  | "reply_copied"
+  | "user_signed_up"
+  | "user_signed_in"
+  | "user_signed_out";
 
 let initialized = false;
 
@@ -26,6 +29,7 @@ export function initPostHog(): void {
     person_profiles: "identified_only",
     capture_pageview: true,
     autocapture: true,
+    capture_exceptions: true,
   });
 
   initialized = true;
@@ -41,7 +45,7 @@ export function trackEvent(
 
 export function identifyUser(
   userId: string,
-  props?: { plan?: "free" | "pro" }
+  props?: { plan?: "free" | "pro"; email?: string }
 ): void {
   if (typeof window === "undefined" || !initialized || !userId) return;
   posthog.identify(userId, props);

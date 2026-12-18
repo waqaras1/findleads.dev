@@ -1,4 +1,4 @@
-import { callStructuredJson } from "./llm.ts";
+import { callStructuredJson, type LlmTraceContext } from "./llm.ts";
 import {
   evaluateReplySafety,
   stripEmojisAndDingbats,
@@ -26,6 +26,7 @@ export interface GenerateReplyInput {
   profile: ReplyProfileSummary;
   lead: ReplyLeadContext;
   tone: ReplyTone;
+  trace?: Omit<LlmTraceContext, "name">;
 }
 
 export interface GeneratedReplyResult {
@@ -227,7 +228,8 @@ export async function generateRuleSafeReply(
   const llmResult = await callStructuredJson<{ replyText?: string }>(
     systemPrompt,
     userPrompt,
-    12_000
+    12_000,
+    input.trace && { ...input.trace, name: "generate_reply" }
   );
 
   let replyText = "";

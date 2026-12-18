@@ -99,9 +99,9 @@ const PREVIEW_LEADS: readonly PreviewLead[] = [
 
 const SCAN_TELEMETRY_STEPS = [
   "1. Reading page",
-  "2. Extracting buyer queries",
-  "3. Scanning Reddit, X, LinkedIn & HN",
-  "4. Scoring intent",
+  "2. Understanding product",
+  "3. Searching discussions",
+  "4. Ranking buyer intent",
 ] as const;
 
 const PLATFORM_FILTERS: readonly { id: "all" | Platform; label: string }[] = [
@@ -125,11 +125,19 @@ function renderPlatformIcon(platform: Platform): ReactNode {
   }
 }
 
-function getScoreBadgeClasses(score: number): string {
-  if (score >= 8.5) {
-    return "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300";
-  }
-  return "border-amber-500/25 bg-amber-500/[0.10] text-amber-300";
+function renderScoreReadout(score: number, forceAmber = false): ReactNode {
+  const isHigh = !forceAmber && score >= 8.5;
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] font-medium tabular-nums text-zinc-200">
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${
+          isHigh ? "bg-[#10B981]" : "bg-amber-400"
+        }`}
+      />
+      <span>{score.toFixed(1)}</span>
+    </span>
+  );
 }
 
 function formatLeadMeta(lead: PublicLead): string {
@@ -252,13 +260,17 @@ export function PeekingRadarFrame({
 
   const isIdle = status === "idle";
 
-  let statusReadout = "radar://cal.com · 4 platforms · 14 live buyers found";
+  let headerDomain = "cal.com";
+  let headerSummary = "14 live buyer threads";
   if (status === "scanning" && activeHost) {
-    statusReadout = `radar://${activeHost} · scanning live threads...`;
+    headerDomain = activeHost;
+    headerSummary = "searching live threads...";
   } else if (status === "loaded" && scanData) {
-    statusReadout = `radar://${scanData.profile.host} · ${scanData.stats.totalFound} live buyers found · ${(scanData.durationMs / 1000).toFixed(1)}s`;
+    headerDomain = scanData.profile.host;
+    headerSummary = `${scanData.stats.totalFound} live buyer threads · ${(scanData.durationMs / 1000).toFixed(1)}s`;
   } else if (status === "error") {
-    statusReadout = `radar://${activeHost ?? "scan"} · scan interrupted`;
+    headerDomain = activeHost ?? "scan";
+    headerSummary = "search interrupted";
   }
 
   const filteredLeads = (scanData?.leads ?? []).filter((lead) =>
@@ -328,41 +340,58 @@ export function PeekingRadarFrame({
               <span className="h-2.5 w-2.5 rounded-full bg-white/[0.10]" />
             </div>
 
-            <p className="truncate font-mono text-[11.5px] text-zinc-400">
-              {statusReadout}
-            </p>
+            <div className="flex min-w-0 items-center gap-2 text-[11.5px] text-zinc-400">
+              <span className="truncate font-mono text-zinc-200">
+                {headerDomain}
+              </span>
+              <span
+                className="hidden h-3 w-px shrink-0 bg-white/[0.12] sm:inline-block"
+                aria-hidden="true"
+              />
+              <span
+                className="hidden shrink-0 items-center gap-1.5 sm:inline-flex"
+                aria-label="Reddit, X, LinkedIn, and Hacker News"
+              >
+                <RedditIcon className="h-3.5 w-3.5" />
+                <XIcon tone="light" className="h-3.5 w-3.5" />
+                <LinkedInIcon className="h-3.5 w-3.5" />
+                <HackerNewsIcon className="h-3.5 w-3.5" />
+              </span>
+              <span className="hidden text-zinc-600 md:inline">·</span>
+              <span className="hidden truncate md:inline">{headerSummary}</span>
+            </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2.5">
               {status === "idle" && (
-                <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
-                  Sample Output
+                <span className="text-[11px] font-medium text-zinc-500">
+                  Example
                 </span>
               )}
 
               {status === "scanning" && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
                   <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
                     <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
                     <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
                   </span>
-                  <span>Scanning...</span>
+                  <span>Searching</span>
                 </span>
               )}
 
               {status === "loaded" && (
                 <>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
                     <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
                       <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
                       <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#10B981]" />
                     </span>
-                    <span>Live Scan</span>
+                    <span>Live</span>
                   </span>
                   {isPro && onOpenPipeline && (
                     <button
                       type="button"
                       onClick={onOpenPipeline}
-                      className="cursor-pointer rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-200 transition-colors hover:border-emerald-400/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                      className="cursor-pointer rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                     >
                       Pipeline ({pipelineCount})
                     </button>
@@ -371,7 +400,7 @@ export function PeekingRadarFrame({
                     <button
                       type="button"
                       onClick={onRescan}
-                      className="cursor-pointer rounded-full border border-white/[0.10] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-300 transition-colors hover:border-emerald-500/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                      className="cursor-pointer rounded-full border border-white/[0.10] bg-white/[0.03] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                     >
                       Rescan
                     </button>
@@ -380,8 +409,8 @@ export function PeekingRadarFrame({
               )}
 
               {status === "error" && (
-                <span className="rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] text-amber-300">
-                  Error
+                <span className="text-[11px] font-medium text-amber-300">
+                  Unavailable
                 </span>
               )}
             </div>
@@ -399,23 +428,24 @@ export function PeekingRadarFrame({
                   }`}
                 >
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
                         {lead.renderIcon()}
                       </span>
                       <span className="font-mono text-[11.5px] text-zinc-400">
                         {lead.sourceLabel}
                       </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
-                          lead.isRedacted
-                            ? "border-amber-500/25 bg-amber-500/[0.10] text-amber-300"
-                            : "border-emerald-500/25 bg-emerald-500/[0.10] text-emerald-300"
-                        }`}
-                      >
-                        {lead.score}
+                      <span className="text-zinc-700" aria-hidden="true">
+                        ·
                       </span>
-                      <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                      {renderScoreReadout(
+                        Number(lead.score),
+                        Boolean(lead.isRedacted)
+                      )}
+                      <span className="text-zinc-700" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-[11.5px] font-medium text-zinc-400">
                         {lead.intentTag}
                       </span>
                     </div>
@@ -579,7 +609,7 @@ export function PeekingRadarFrame({
                     <span className="text-sm font-semibold text-white">
                       {scanData.profile.productName}
                     </span>
-                    <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                    <span className="text-xs text-zinc-500">
                       {scanData.profile.category}
                     </span>
                     {scanData.profile.competitors.length > 0 && (
@@ -622,17 +652,22 @@ export function PeekingRadarFrame({
                         }
                         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
                           isActive
-                            ? "border-emerald-500/45 bg-emerald-500/[0.12] text-emerald-200"
+                            ? "border-white/25 bg-white/[0.10] text-white"
                             : count > 0
                               ? "border-white/[0.10] bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
                               : "border-white/[0.06] bg-transparent text-zinc-600 hover:text-zinc-400"
                         }`}
                       >
+                        {filter.id !== "all" && (
+                          <span className="shrink-0">
+                            {renderPlatformIcon(filter.id)}
+                          </span>
+                        )}
                         <span>{filter.label}</span>
                         <span
-                          className={`font-mono text-[10.5px] ${
+                          className={`font-mono text-[10.5px] tabular-nums ${
                             isActive
-                              ? "text-emerald-300"
+                              ? "text-zinc-200"
                               : count > 0
                                 ? "text-zinc-400"
                                 : "text-zinc-600"
@@ -654,7 +689,7 @@ export function PeekingRadarFrame({
                   <p className="mt-1.5 text-xs text-zinc-400">
                     {scanData.sourcesUsed.serper
                       ? "Try scanning a broader product domain or test one of our instant presets."
-                      : "HN Algolia returned no matches for this niche domain. Try Linear or Cal.com, or add SERPER_API_KEY to scan Reddit, X, and LinkedIn."}
+                      : "No Hacker News matches found for this niche domain yet. Try Linear or Cal.com."}
                   </p>
                   {onQuickPreset && (
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -705,19 +740,21 @@ export function PeekingRadarFrame({
                         className="relative flex flex-col gap-3 px-4 py-4 transition-colors before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-emerald-400 before:opacity-0 before:transition-opacity before:duration-200 hover:bg-white/[0.025] hover:before:opacity-100 sm:flex-row sm:items-start sm:justify-between sm:gap-5 sm:px-5"
                       >
                         <div className="min-w-0 flex-1 space-y-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2.5">
                             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
                               {renderPlatformIcon(lead.platform)}
                             </span>
                             <span className="font-mono text-[11.5px] text-zinc-400">
                               {formatLeadMeta(lead)}
                             </span>
-                            <span
-                              className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${getScoreBadgeClasses(lead.score)}`}
-                            >
-                              {lead.score.toFixed(1)}
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
                             </span>
-                            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                            {renderScoreReadout(lead.score)}
+                            <span className="text-zinc-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-[11.5px] font-medium text-zinc-400">
                               {lead.intentType}
                             </span>
                           </div>
@@ -747,13 +784,13 @@ export function PeekingRadarFrame({
                             }
                             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 ${
                               isSaved
-                                ? "border-emerald-500/40 bg-emerald-500/[0.12] text-emerald-200"
+                                ? "border-white/[0.20] bg-white/[0.08] text-white"
                                 : "border-white/[0.10] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
                             }`}
                           >
                             <BookmarkIcon
                               filled={isSaved}
-                              className="h-3.5 w-3.5"
+                              className={`h-3.5 w-3.5 ${isSaved ? "text-[#10B981]" : ""}`}
                             />
                             <span>
                               {isSaving ? "Saving..." : isSaved ? "Saved" : "Save"}
@@ -775,7 +812,7 @@ export function PeekingRadarFrame({
                             onClick={() => onSelectLeadForReply?.(lead)}
                             className={`group/reply fl-sweep [--sweep-bg:#10B981] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-[border-color,color] duration-300 hover:border-emerald-400 hover:text-[#04120C] focus-visible:border-emerald-400 focus-visible:text-[#04120C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
                               isReplyQueued
-                                ? "border-emerald-500/45 bg-emerald-500/[0.14] text-emerald-200"
+                                ? "border-white/25 bg-white/[0.08] text-white"
                                 : "border-white/[0.10] bg-white/[0.03] text-zinc-200"
                             }`}
                           >
@@ -795,19 +832,21 @@ export function PeekingRadarFrame({
                       className="flex flex-col gap-2.5 bg-[#0C0C0F] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5"
                     >
                       <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#18181B]">
                             {renderPlatformIcon(lead.platform)}
                           </span>
                           <span className="font-mono text-[11.5px] text-zinc-400">
                             {formatLeadMeta(lead)}
                           </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${getScoreBadgeClasses(lead.score)}`}
-                          >
-                            {lead.score.toFixed(1)}
+                          <span className="text-zinc-700" aria-hidden="true">
+                            ·
                           </span>
-                          <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                          {renderScoreReadout(lead.score, true)}
+                          <span className="text-zinc-700" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-[11.5px] font-medium text-zinc-400">
                             {lead.intentType}
                           </span>
                         </div>
@@ -841,23 +880,23 @@ export function PeekingRadarFrame({
                   ref={paywallCardRef}
                   className="border-t border-white/[0.08] bg-[#0B0B0E] px-4 py-6 sm:px-6"
                 >
-                  <div className="flex flex-col gap-4 rounded-2xl border border-amber-500/25 bg-[#111114] p-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-4 rounded-2xl border border-white/[0.12] bg-[#111114] p-5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="space-y-1.5">
-                      <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.10] px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-                        <LockIcon className="h-3 w-3" />
-                        <span>Pro Radar Access</span>
+                      <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-amber-300">
+                        <LockIcon className="h-3.5 w-3.5" />
+                        <span>Pro access</span>
                       </div>
                       <h3 className="text-base font-semibold text-white">
                         {scanData.stats.lockedCount} more high-intent buyers found for{" "}
                         {scanData.profile.productName}
                       </h3>
                       <p className="max-w-[540px] text-xs leading-[1.55] text-zinc-400">
-                        Unlock every live thread URL, unlimited multi-platform scans,
-                        and rule-safe Reply Studio drafts.
+                        Unlock every live thread link, unlimited searches, and
+                        Reply Studio drafts in all 3 tones.
                       </p>
                       {upgradeBannerVisible && (
-                        <p className="font-mono text-[11px] text-amber-300">
-                          Instant Pro checkout unlocks all live thread URLs and Reply Studio.
+                        <p className="text-[11.5px] text-amber-300">
+                          Pro checkout unlocks every live thread link immediately.
                         </p>
                       )}
                     </div>
@@ -878,18 +917,21 @@ export function PeekingRadarFrame({
               {(!scanData.sourcesUsed.serper || selectedReplyLeadId) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#09090C] px-4 py-2.5 sm:px-5">
                   {!scanData.sourcesUsed.serper ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
-                      HN Live · Add SERPER_API_KEY for Reddit, X &amp; LinkedIn
+                    <span className="text-[11px] text-zinc-400">
+                      Showing Hacker News discussions while additional platform
+                      search is offline.
                     </span>
                   ) : (
-                    <span className="font-mono text-[10.5px] text-zinc-500">
-                      Multi-platform live radar · {scanData.sourcesUsed.llm}
-                    </span>
+                    <span />
                   )}
 
                   {selectedReplyLeadId && (
-                    <span className="font-mono text-[10.5px] text-emerald-300">
-                      Lead queued for Reply Studio
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+                      />
+                      <span>Drafting in Reply Studio</span>
                     </span>
                   )}
                 </div>

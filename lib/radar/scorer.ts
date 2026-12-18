@@ -1,4 +1,8 @@
-import { callStructuredJson, type LlmProvider } from "@/lib/radar/llm";
+import {
+  callStructuredJson,
+  type LlmProvider,
+  type LlmTraceContext,
+} from "@/lib/radar/llm";
 import type {
   IntentType,
   ProductProfile,
@@ -151,7 +155,8 @@ function scoreCandidateHeuristically(
 
 export async function scoreCandidates(
   candidates: RawCandidatePost[],
-  profile: ProductProfile
+  profile: ProductProfile,
+  trace?: Omit<LlmTraceContext, "name">
 ): Promise<{
   leads: ScoredLead[];
   llmUsed: LlmProvider | null;
@@ -202,7 +207,8 @@ export async function scoreCandidates(
   const llmResult = await callStructuredJson<LlmScorerResponse>(
     systemPrompt,
     userPrompt,
-    12_000
+    12_000,
+    trace && { ...trace, name: "score_candidates" }
   );
 
   const scoredById = new Map<string, ScoredLead>();

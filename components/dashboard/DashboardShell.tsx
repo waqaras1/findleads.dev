@@ -83,6 +83,7 @@ interface DashboardShellProps {
   initialView: DashboardViewTab;
   initialScanId: string | null;
   initialUpgraded?: boolean;
+  initialSessionId?: string | null;
 }
 
 const DEFAULT_REPLY_PROFILE: ReplyProfileSummary = {
@@ -105,10 +106,17 @@ export function DashboardShell({
   initialView,
   initialScanId,
   initialUpgraded = false,
+  initialSessionId = null,
 }: DashboardShellProps) {
   const router = useRouter();
   const [user, setUser] = useState(initialUser);
   const [isPro, setIsPro] = useState(initialIsPro);
+  const [pendingUpgradeCelebration, setPendingUpgradeCelebration] = useState(
+    Boolean(initialUpgraded)
+  );
+  const [upgradeSyncStatus, setUpgradeSyncStatus] = useState<
+    "idle" | "syncing"
+  >(Boolean(initialUpgraded && !initialIsPro) ? "syncing" : "idle");
   const [proWelcomeOpen, setProWelcomeOpen] = useState(
     Boolean(initialUpgraded && initialIsPro)
   );
@@ -187,6 +195,12 @@ export function DashboardShell({
   const replyAbortRef = useRef<AbortController | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proWelcomeDismissedRef = useRef(false);
+  const upgradeTrackedRef = useRef(false);
+  const activeScanIdRef = useRef<string | null>(initialScanId);
+
+  useEffect(() => {
+    activeScanIdRef.current = scanData?.scanId ?? initialScanId;
+  }, [initialScanId, scanData?.scanId]);
 
   const fetchPipeline = useCallback(async () => {
     try {
@@ -297,17 +311,53 @@ export function DashboardShell({
   }, [initialUser.id, initialUser.email, initialIsPro]);
 
   useEffect(() => {
+    if (
+      !pendingUpgradeCelebration ||
+      !isPro ||
+      proWelcomeDismissedRef.current
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || proWelcomeDismissedRef.current) return;
+      setUpgradeSyncStatus("idle");
+      setBannerNotice(null);
+      setProWelcomeOpen(true);
+      setPendingUpgradeCelebration(false);
+
+      if (!upgradeTrackedRef.current) {
+        upgradeTrackedRef.current = true;
+        trackEvent("upgraded", { scanId: activeScanIdRef.current ?? null });
+      }
+
+      const targetScanId = activeScanIdRef.current;
+      if (targetScanId) {
+        void loadScanById(targetScanId);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isPro, loadScanById, pendingUpgradeCelebration]);
+
+  useEffect(() => {
     let active = true;
 
     const bootstrap = async () => {
       const params = new URLSearchParams(window.location.search);
-      const upgraded = params.get("upgraded") === "true";
-      const sessionId = params.get("session_id");
+      const urlCanceled = params.get("checkout_canceled") === "true";
+      const urlWantsUpgrade = params.get("upgrade") === "1";
       const scanIdParam = params.get("scanId") ?? initialScanId;
-      const canceled = params.get("checkout_canceled") === "true";
-      const wantsUpgrade = params.get("upgrade") === "1";
 
-      if (upgraded || canceled || sessionId || wantsUpgrade) {
+      if (
+        params.has("upgraded") ||
+        params.has("session_id") ||
+        urlCanceled ||
+        urlWantsUpgrade
+      ) {
         const cleanParams = new URLSearchParams();
         const viewParam = params.get("view");
         if (viewParam) {
@@ -319,64 +369,60 @@ export function DashboardShell({
         window.history.replaceState({}, "", `/dashboard${nextQuery}`);
       }
 
-      if (upgraded && sessionId) {
-        if (!initialIsPro && active) {
-          setBannerNotice("Confirming your Pro subscription...");
-        }
-        try {
-          const verifyRes = await fetch(
-            `/api/stripe/verify-session?session_id=${encodeURIComponent(sessionId)}`,
-            { cache: "no-store" }
-          );
-          if (verifyRes.ok && active) {
-            trackEvent("upgraded", { scanId: scanIdParam ?? null });
-            setBannerNotice(null);
-            setIsPro(true);
-            if (!proWelcomeDismissedRef.current) {
-              setProWelcomeOpen(true);
-            }
-          } else if (active) {
-            const verifyErr = (await verifyRes.json().catch(() => ({}))) as {
-              error?: string;
-            };
-            if (verifyErr.error) {
-              setBannerNotice(verifyErr.error);
-            }
-          }
-        } catch {
-          // Webhook may complete asynchronously
-        }
-      } else if (upgraded && active && initialIsPro) {
-        trackEvent("upgraded", { scanId: scanIdParam ?? null });
-        setBannerNotice(null);
-        if (!proWelcomeDismissedRef.current) {
-          setProWelcomeOpen(true);
-        }
-      } else if (canceled && active) {
+      if (urlCanceled && active) {
         setBannerNotice(
           "Checkout canceled — your Free workspace remains ready."
         );
       }
 
-      const me = await refreshMe();
-      const effectiveIsPro = me?.isPro ?? initialIsPro;
-      if (upgraded && effectiveIsPro && active && !proWelcomeDismissedRef.current) {
-        setBannerNotice(null);
-        setProWelcomeOpen(true);
-      }
-      if (wantsUpgrade && !effectiveIsPro && active) {
-        setActiveView("billing");
-        setBannerNotice("Signed in — ready to unlock Pro below.");
-      }
-
       if (scanIdParam && active) {
         await loadScanById(scanIdParam);
       }
+
       if (active) {
         await fetchRecentScans();
-        if (effectiveIsPro) {
-          await Promise.all([fetchPipeline(), fetchMonitors()]);
+      }
+
+      let currentMe: MePayload | null = null;
+      if (initialUpgraded && !initialIsPro) {
+        if (initialSessionId && active) {
+          try {
+            const confirmRes = await fetch("/api/stripe/confirm", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sessionId: initialSessionId }),
+            });
+            if (confirmRes.ok && active) {
+              currentMe = await refreshMe();
+            }
+          } catch {
+            // Fall through to webhook /api/me polling loop
+          }
         }
+
+        if ((!currentMe || !currentMe.isPro) && active) {
+          for (let attempt = 0; attempt < 12; attempt++) {
+            if (!active) break;
+            currentMe = await refreshMe();
+            if (currentMe?.isPro) break;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+
+        if (active && (!currentMe || !currentMe.isPro)) {
+          setUpgradeSyncStatus("idle");
+        }
+      } else {
+        currentMe = await refreshMe();
+      }
+
+      const effectiveIsPro = currentMe?.isPro ?? initialIsPro;
+      if (urlWantsUpgrade && !effectiveIsPro && active) {
+        setActiveView("billing");
+        setBannerNotice("Signed in — ready to unlock Pro below.");
+      }
+      if (active && effectiveIsPro) {
+        await Promise.all([fetchPipeline(), fetchMonitors()]);
       }
     };
 
@@ -391,6 +437,8 @@ export function DashboardShell({
     fetchRecentScans,
     initialIsPro,
     initialScanId,
+    initialSessionId,
+    initialUpgraded,
     loadScanById,
     refreshMe,
   ]);
@@ -1496,6 +1544,19 @@ export function DashboardShell({
             </span>
           </button>
         </header>
+
+        {upgradeSyncStatus === "syncing" && !isPro && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 border-b border-white/[0.08] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200 sm:px-6"
+          >
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#10B981]"
+            />
+            <span>Confirming your Pro subscription...</span>
+          </div>
+        )}
 
         {bannerNotice && (
           <div

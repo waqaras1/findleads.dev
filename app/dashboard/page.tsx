@@ -22,6 +22,7 @@ export default async function DashboardPage({
     scanId?: string;
     view?: string;
     upgraded?: string;
+    session_id?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -30,12 +31,14 @@ export default async function DashboardPage({
   const scanId = params.scanId?.trim() || null;
   const initialView = resolveInitialView(params.view);
   const initialUpgraded = params.upgraded === "true";
+  const initialSessionId = params.session_id?.trim() || null;
 
   if (!ctx.user) {
     const query = new URLSearchParams();
     if (scanId) query.set("scanId", scanId);
     if (params.view) query.set("view", params.view);
     if (initialUpgraded) query.set("upgraded", "true");
+    if (initialSessionId) query.set("session_id", initialSessionId);
     const qs = query.toString();
     const nextPath = qs ? `/dashboard?${qs}` : "/dashboard";
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
@@ -60,6 +63,7 @@ export default async function DashboardPage({
       initialView={initialView}
       initialScanId={scanId}
       initialUpgraded={initialUpgraded}
+      initialSessionId={initialSessionId}
     />
   );
 }

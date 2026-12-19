@@ -9,11 +9,13 @@ export { extractDomainPreview };
 interface SiteFaviconProps {
   urlOrDomain: string;
   className?: string;
+  size?: number;
 }
 
 export function SiteFavicon({
   urlOrDomain,
   className = "h-4 w-4",
+  size = 16,
 }: SiteFaviconProps) {
   const immediateHost = extractDomainPreview(urlOrDomain);
   const [debouncedHost, setDebouncedHost] = useState<string | null>(
@@ -44,11 +46,11 @@ export function SiteFavicon({
     <img
       src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(activeHost)}&sz=64`}
       alt=""
-      width={16}
-      height={16}
+      width={size}
+      height={size}
       aria-hidden="true"
       onError={() => setFailedHost(activeHost)}
-      className={`${className} shrink-0 rounded-[4px] bg-white/[0.06] object-contain`}
+      className={`${className} shrink-0 rounded-[4px] object-contain`}
     />
   );
 }

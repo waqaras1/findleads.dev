@@ -646,6 +646,81 @@ export function deduplicateSources(
   return out;
 }
 
+const LEGACY_GREETING_NAME_RE =
+  /^(?:hi|hello|hey|yo|sup|hiya|howdy|whats?\s+up|what's\s+up|how\s+are\s+you|how's\s+it\s+going|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|ok(?:ay)?|cool|nice|help|test|who\s+are\s+you|what\s+can\s+you\s+do)[\s!?.]*$/i;
+
+export function isLegacyGreetingContactRow(row: {
+  fullName?: string | null;
+  companyDomain?: string | null;
+  inputQuery?: string | null;
+}): boolean {
+  const cleanName = (row.fullName ?? "").replace(/\s+/g, " ").trim();
+  if (cleanName && LEGACY_GREETING_NAME_RE.test(cleanName)) {
+    return true;
+  }
+  const cleanQuery = (row.inputQuery ?? "").replace(/\s+/g, " ").trim();
+  if (
+    cleanQuery &&
+    LEGACY_GREETING_NAME_RE.test(cleanQuery) &&
+    (!cleanName || row.companyDomain === "google.com")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function formatContactCardSubtitle(dossier: {
+  fullName?: string | null;
+  headline?: string | null;
+  companyName?: string | null;
+  companyDomain?: string | null;
+}): string {
+  const safeCompany = sanitizeCompanyNameForEmployer(
+    dossier.companyName,
+    dossier.headline
+  );
+  const safeDomain = isSocialPlatformDomain(dossier.companyDomain)
+    ? null
+    : dossier.companyDomain?.trim() || null;
+
+  const cleanedHeadline = sanitizeLeadHeadline(
+    dossier.headline,
+    null,
+    null,
+    dossier.fullName,
+    safeCompany,
+    null
+  );
+
+  // Also strip trailing marketing taglines after "Company · Tagline" when companyName is unset
+  const headlineWithoutTagline =
+    cleanedHeadline &&
+    safeDomain &&
+    (() => {
+      const domStem = safeDomain.split(".")[0]?.replace(/[^a-z0-9]/gi, "").toLowerCase() ?? "";
+      const domFull = safeDomain.replace(/[^a-z0-9]/gi, "").toLowerCase();
+      const firstSeg = cleanedHeadline.split(/\s*[·|]\s*/)[0]?.replace(/[^a-z0-9]/gi, "").toLowerCase() ?? "";
+      return (
+        domStem.length >= 2 &&
+        (firstSeg === domStem || firstSeg === domFull) &&
+        /[·|]/.test(cleanedHeadline)
+      );
+    })()
+      ? null
+      : cleanedHeadline;
+
+  if (headlineWithoutTagline) {
+    return headlineWithoutTagline;
+  }
+  if (safeCompany) {
+    return safeCompany;
+  }
+  if (safeDomain) {
+    return safeDomain;
+  }
+  return "Verified profile";
+}
+
 export function hasVerifiedSubstance(
   dossier: LeadDossier | null | undefined
 ): boolean {

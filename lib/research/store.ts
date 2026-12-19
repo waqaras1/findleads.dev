@@ -7,7 +7,11 @@ import type {
   ResearchChatMessage,
 } from "./types.ts";
 
-import { hasVerifiedSubstance, isPlaceholderIdentityValue } from "./utils.ts";
+import {
+  hasVerifiedSubstance,
+  isLegacyGreetingContactRow,
+  isPlaceholderIdentityValue,
+} from "./utils.ts";
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MEMORY_DOSSIERS = 150;
@@ -126,7 +130,12 @@ export async function listDossiersForUser(
           .filter(
             (rec) =>
               hasVerifiedSubstance(rec.dossier) &&
-              !isPlaceholderIdentityValue(rec.fullName)
+              !isPlaceholderIdentityValue(rec.fullName) &&
+              !isLegacyGreetingContactRow({
+                fullName: rec.fullName,
+                companyDomain: rec.companyDomain,
+                inputQuery: rec.inputQuery,
+              })
           );
         for (const rec of mapped) {
           putInMemoryStore(userId, rec);
@@ -143,7 +152,12 @@ export async function listDossiersForUser(
       (entry) =>
         entry.userId === userId &&
         hasVerifiedSubstance(entry.record.dossier) &&
-        !isPlaceholderIdentityValue(entry.record.fullName)
+        !isPlaceholderIdentityValue(entry.record.fullName) &&
+        !isLegacyGreetingContactRow({
+          fullName: entry.record.fullName,
+          companyDomain: entry.record.companyDomain,
+          inputQuery: entry.record.inputQuery,
+        })
     )
     .map((entry) => entry.record)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))

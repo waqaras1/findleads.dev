@@ -6,7 +6,6 @@ import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
 import { ResearchMarkdown } from "@/components/dashboard/ResearchMarkdown";
 import {
   ArrowRightIcon,
-  ArrowUpRightIcon,
   BlueskyIcon,
   BookmarkIcon,
   CheckIcon,
@@ -43,6 +42,7 @@ import type {
 import {
   buildStructuredOutreachDraft,
   detectResearchInputPreview,
+  formatContactCardSubtitle,
   formatEmailStatusLabel,
   formatSafeDossierTitle,
   isFreeEmailDomain,
@@ -87,16 +87,22 @@ interface DashboardResearchViewProps {
 
 const LAUNCHPAD_EXAMPLES = [
   {
-    label: "linkedin.com/in/peer-richelsen",
-    query: "https://linkedin.com/in/peer-richelsen",
+    id: "peer",
+    label: "Peer Richelsen",
+    query: "https://www.linkedin.com/in/peer-richelsen/",
+    icon: "linkedin" as const,
   },
   {
-    label: "Despina Tsitsibeou, 8x Social",
+    id: "despina",
+    label: "Despina Tsitsibeou · 8x Social",
     query: "Despina Tsitsibeou, 8x Social",
+    domain: "8x.social",
   },
   {
-    label: "Guillermo Rauch at Vercel",
+    id: "guillermo",
+    label: "Guillermo Rauch · Vercel",
     query: "Guillermo Rauch at Vercel",
+    domain: "vercel.com",
   },
 ];
 
@@ -671,6 +677,29 @@ export function DashboardResearchView({
           : 92
     : 100;
 
+  const launchpadLooksLikeLookup = useMemo(() => {
+    const trimmed = launchpadInput.trim();
+    if (!trimmed) return false;
+    if (
+      launchpadPreview.kind !== "empty" &&
+      launchpadPreview.kind !== "person"
+    ) {
+      return true;
+    }
+    if (looksLikeNewResearchTarget(trimmed)) {
+      return true;
+    }
+    if (
+      !trimmed.endsWith("?") &&
+      /^[A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+(?:\s*[,|·\-]\s*[A-Za-z0-9].+)?$/.test(
+        trimmed
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }, [launchpadInput, launchpadPreview.kind]);
+
   const renderTopBar = () => (
     <div className="shrink-0 border-b border-white/[0.06] bg-[#09090B]/95 px-5 py-3 sm:px-7">
       <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-3">
@@ -696,7 +725,7 @@ export function DashboardResearchView({
         </div>
 
         <div className="flex items-center gap-2">
-          {dossiers.length > 0 && (
+          {!isEmptyState && dossiers.length > 0 && (
             <div ref={historyMenuRef} className="relative">
               <button
                 type="button"
@@ -710,7 +739,7 @@ export function DashboardResearchView({
               {historyMenuOpen && (
                 <div className="absolute right-0 z-30 mt-2 w-[300px] overflow-hidden rounded-xl border border-white/[0.10] bg-[#111114] shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
                   <div className="border-b border-white/[0.07] px-3 py-2 text-[10.5px] font-medium uppercase tracking-[0.1em] text-zinc-500">
-                    Saved Dossiers
+                    Recent Contacts
                   </div>
                   <div className="max-h-[300px] overflow-y-auto py-1">
                     {dossiers.map((record) => {
@@ -747,7 +776,7 @@ export function DashboardResearchView({
                             <button
                               type="button"
                               onClick={() => void onDeleteDossier(record.id)}
-                              title="Delete dossier"
+                              title="Delete contact"
                               aria-label={`Delete ${label}`}
                               className="cursor-pointer rounded p-1 text-zinc-500 hover:bg-white/[0.07] hover:text-zinc-200"
                             >
@@ -1162,33 +1191,30 @@ export function DashboardResearchView({
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="relative h-9 w-9 shrink-0">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[11.5px] font-semibold text-white">
-                        {getInitials(getDossierDisplayName(artifact))}
-                      </div>
-                      {artifact.companyDomain && (
-                        <div className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#111114] ring-2 ring-[#111114]">
-                          <SiteFavicon
-                            urlOrDomain={artifact.companyDomain}
-                            className="h-3 w-3"
-                          />
-                        </div>
-                      )}
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
+                      {getInitials(getDossierDisplayName(artifact))}
                     </div>
                     <div className="min-w-0">
                       <p className="truncate text-[13.5px] font-semibold text-white">
                         {getDossierDisplayName(artifact)}
                       </p>
-                      <p className="truncate text-[11.5px] text-zinc-400">
-                        {[artifact.headline, artifact.companyName]
-                          .filter(Boolean)
-                          .join(" · ") || artifact.companyDomain}
+                      <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-zinc-400">
+                        {artifact.companyDomain && (
+                          <SiteFavicon
+                            urlOrDomain={artifact.companyDomain}
+                            size={16}
+                            className="h-4 w-4 shrink-0 rounded-[4px]"
+                          />
+                        )}
+                        <span className="truncate">
+                          {formatContactCardSubtitle(artifact)}
+                        </span>
                       </p>
                       {artifact.bestEmail && (
                         <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-300">
                           <span
                             aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                               artifact.bestEmail.status === "verified"
                                 ? "bg-[#10B981]"
                                 : artifact.bestEmail.status === "public"
@@ -1207,7 +1233,7 @@ export function DashboardResearchView({
                   </div>
 
                   <span className="shrink-0 rounded-full border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 group-hover:text-white">
-                    {isViewingThisArtifact ? "Viewing" : "Open Dossier ->"}
+                    {isViewingThisArtifact ? "Viewing" : "View Contact"}
                   </span>
                 </button>
               )}
@@ -1360,145 +1386,272 @@ export function DashboardResearchView({
   // STATE 1: CENTERED EMPTY LAUNCHPAD
   // =========================================================================
   if (isEmptyState) {
-    const singleRecent = dossiers.length === 1;
-    const dossierGridClass =
-      dossiers.length === 2
-        ? "grid grid-cols-1 gap-3 sm:grid-cols-2"
-        : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+    const contactGridClass =
+      dossiers.length === 1
+        ? "grid grid-cols-1 gap-3"
+        : dossiers.length === 2
+          ? "grid grid-cols-1 gap-3 sm:grid-cols-2"
+          : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+
+    const getChannelSummary = (d: LeadDossier): string => {
+      const channels: string[] = [];
+      if (d.socials.linkedin) channels.push("LinkedIn");
+      if (d.socials.x) channels.push("X");
+      if (d.socials.github) channels.push("GitHub");
+      if (d.socials.website) channels.push("Website");
+      if (channels.length === 0) return "Profile saved";
+      if (channels.length === 1) return `${channels[0]} profile`;
+      return `${channels.slice(0, 2).join(" & ")}`;
+    };
 
     return (
       <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-y-auto">
         {renderTopBar()}
-        <div className="relative flex-1 overflow-hidden px-4 py-10 sm:px-8 sm:py-14">
+        <div className="relative flex-1 overflow-hidden px-4 pb-10 pt-8 sm:px-8 sm:pt-12">
           <DashboardRadarArt />
 
-          <div className="relative mx-auto flex max-w-[740px] flex-col items-center pt-4 text-center sm:pt-8">
-            <h1 className="fl-silver-text text-balance text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] sm:text-[42px]">
-              Who are we researching today?
-            </h1>
-            <p className="mt-3 max-w-[540px] text-balance text-[14.5px] leading-relaxed text-zinc-400">
-              Ask a question, paste a LinkedIn URL or handle, or drop a name and
-              company to assemble a verified contact dossier.
-            </p>
-
-            {streamError && (
-              <div className="mt-5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-3 text-left text-[13px] text-amber-200">
-                <span>{streamError.message}</span>
-                {isUpgradeError && (
-                  <button
-                    type="button"
-                    onClick={onUpgradeCheckout}
-                    className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
-                  >
-                    <LockIcon className="h-3 w-3" />
-                    <span>Upgrade to Pro</span>
-                  </button>
-                )}
+          <div className="relative mx-auto flex w-full max-w-[920px] flex-col items-center text-center">
+            <div className="mx-auto flex w-full max-w-[760px] flex-col items-center">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#111114]/90 px-3 py-1 text-[11.5px] text-zinc-300">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[#10B981]"
+                />
+                <span className="font-medium text-zinc-100">
+                  AI Contact Finder
+                </span>
+                <span aria-hidden="true" className="text-zinc-600">
+                  ·
+                </span>
+                <span className="text-zinc-400">
+                  Verified emails, profiles &amp; outreach
+                </span>
               </div>
-            )}
 
-            <form
-              onSubmit={handleLaunchpadSubmit}
-              className="mt-7 w-full max-w-[700px]"
-            >
-              <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.10] bg-[#0E0E11] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)] transition-colors focus-within:border-[#10B981]/50 sm:flex-row sm:items-center sm:rounded-full">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5 pr-2 py-1 sm:py-0">
-                  <OmniboxLeadingIcon preview={launchpadPreview} />
-                  <input
-                    type="text"
-                    value={launchpadInput}
-                    onChange={(e) => setLaunchpadInput(e.target.value)}
-                    placeholder="Ask anything, paste LinkedIn URL, or type Name, Company..."
-                    aria-label="Research target or chat message"
-                    className="w-full min-w-0 bg-transparent text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none"
-                  />
-                  {launchpadPreview.label && (
-                    <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300 sm:inline-flex">
-                      <span>{launchpadPreview.label}</span>
-                    </span>
+              <h1 className="fl-silver-text mt-5 text-balance text-[32px] font-semibold leading-[1.06] tracking-[-0.038em] sm:text-[42px]">
+                Find anyone&apos;s verified contact.
+              </h1>
+              <p className="mx-auto mt-3 max-w-[540px] text-balance text-[15px] leading-relaxed text-zinc-400">
+                Drop a LinkedIn link, @handle, or name and company — or just ask
+                a question.
+              </p>
+
+              {streamError && (
+                <div className="mt-5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-[#141210] px-4 py-3 text-left text-[13px] text-amber-200">
+                  <span>{streamError.message}</span>
+                  {isUpgradeError && (
+                    <button
+                      type="button"
+                      onClick={onUpgradeCheckout}
+                      className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D]"
+                    >
+                      <LockIcon className="h-3 w-3" />
+                      <span>Upgrade to Pro</span>
+                    </button>
                   )}
                 </div>
-                <button
-                  type="submit"
-                  disabled={!launchpadInput.trim()}
-                  className={
-                    launchpadInput.trim()
-                      ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-[13.5px] font-semibold text-[#04140D] sm:rounded-full"
-                      : "inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.07] px-5 py-2.5 text-[13.5px] font-medium text-zinc-400 sm:rounded-full"
-                  }
-                >
-                  <span>Send</span>
-                  <ArrowRightIcon className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </form>
+              )}
 
-            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-              {LAUNCHPAD_EXAMPLES.map((item) => (
-                <button
-                  key={item.query}
-                  type="button"
-                  onClick={() => onSubmitPrompt(item.query)}
-                  className="fl-sweep [--sweep-bg:#FAFAFA] group inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1.5 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/30 hover:text-[#09090B]"
-                >
-                  <span>{item.label}</span>
-                  <ArrowUpRightIcon className="h-3 w-3 text-zinc-500 transition-colors group-hover:text-[#09090B]" />
-                </button>
-              ))}
+              <form
+                onSubmit={handleLaunchpadSubmit}
+                className="mt-7 w-full max-w-[740px]"
+              >
+                <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-[#101014] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.95)] transition-all focus-within:border-white/[0.24]">
+                  <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.09] bg-white/[0.04]">
+                      {launchpadPreview.kind === "linkedin" ? (
+                        <LinkedInIcon className="h-4 w-4" />
+                      ) : launchpadPreview.kind === "x" ? (
+                        <XIcon tone="light" className="h-4 w-4" />
+                      ) : launchpadPreview.kind === "github" ? (
+                        <GitHubIcon className="h-4 w-4 text-zinc-100" />
+                      ) : launchpadPreview.kind === "reddit" ? (
+                        <RedditIcon className="h-4 w-4" />
+                      ) : launchpadPreview.kind === "bluesky" ? (
+                        <BlueskyIcon className="h-4 w-4" />
+                      ) : (launchpadPreview.kind === "website" ||
+                          launchpadPreview.kind === "email") &&
+                        launchpadPreview.domain ? (
+                        <SiteFavicon
+                          urlOrDomain={launchpadPreview.domain}
+                          size={18}
+                          className="h-[18px] w-[18px]"
+                        />
+                      ) : (
+                        <UserSearchIcon className="h-4 w-4 text-zinc-400" />
+                      )}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={launchpadInput}
+                      onChange={(e) => setLaunchpadInput(e.target.value)}
+                      placeholder="Paste LinkedIn URL, @handle, Name + Company, or ask anything..."
+                      aria-label="Research target or chat message"
+                      className="min-w-0 flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 focus:outline-none"
+                    />
+
+                    {launchpadPreview.label && (
+                      <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300 sm:inline-flex">
+                        {launchpadPreview.label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0C0C10] px-4 py-2.5">
+                    <div className="flex items-center gap-2 text-[11.5px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1.5">
+                        <LinkedInIcon className="h-[13px] w-[13px]" />
+                        <XIcon tone="light" className="h-[13px] w-[13px] opacity-80" />
+                        <GitHubIcon className="h-[13px] w-[13px] text-zinc-300" />
+                        <GlobeIcon className="h-[13px] w-[13px] text-zinc-400" />
+                      </span>
+                      <span className="hidden sm:inline">
+                        Live email verification
+                      </span>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={!launchpadInput.trim()}
+                      className={
+                        launchpadInput.trim()
+                          ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-[#04140D]"
+                          : "inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-4 py-1.5 text-[12.5px] font-medium text-zinc-500"
+                      }
+                    >
+                      <span>
+                        {launchpadLooksLikeLookup ? "Find Contact" : "Ask"}
+                      </span>
+                      <ArrowRightIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                {LAUNCHPAD_EXAMPLES.map((item) => (
+                  <button
+                    key={item.query}
+                    type="button"
+                    onClick={() => onSubmitPrompt(item.query)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/[0.08] bg-[#101014]/80 px-3.5 py-1.5 text-[12.5px] text-zinc-300 transition-all hover:border-white/[0.18] hover:bg-[#15151B] hover:text-white"
+                  >
+                    {"icon" in item && item.icon === "linkedin" ? (
+                      <LinkedInIcon className="h-3.5 w-3.5 shrink-0" />
+                    ) : item.domain ? (
+                      <SiteFavicon
+                        urlOrDomain={item.domain}
+                        size={14}
+                        className="h-3.5 w-3.5 shrink-0"
+                      />
+                    ) : null}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {dossiers.length > 0 && (
-              <div className="mt-10 w-full text-left">
+              <div className="mt-10 w-full max-w-[920px] text-left">
                 <div className="mb-3 flex items-center justify-between px-1">
                   <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">
-                    Recent Dossiers
+                    RECENT CONTACTS
                   </span>
                   <span className="font-mono text-[11px] tabular-nums text-zinc-500">
                     {dossiers.length} saved
                   </span>
                 </div>
 
-                {singleRecent ? (
-                  (() => {
-                    const record = dossiers[0];
+                <div className={contactGridClass}>
+                  {dossiers.slice(0, 6).map((record) => {
                     const name = getDossierDisplayName(record.dossier);
+                    const subtitle = formatContactCardSubtitle(record.dossier);
+                    const bestEmail = record.dossier.bestEmail;
+                    const emailDotClass =
+                      bestEmail?.status === "verified"
+                        ? "bg-[#10B981]"
+                        : bestEmail?.status === "public"
+                          ? "bg-[#FAFAFA]"
+                          : bestEmail?.status === "catch_all"
+                            ? "bg-[#F59E0B]"
+                            : "bg-[#71717A]";
+                    const hasPersonalIcons = Boolean(
+                      record.dossier.socials.linkedin ||
+                        record.dossier.socials.x ||
+                        record.dossier.socials.github
+                    );
+
                     return (
-                      <div className="group relative flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0E0E11] px-4 py-3.5 transition-colors hover:border-white/[0.16] hover:bg-[#111114]">
+                      <div
+                        key={record.id}
+                        className="group relative flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
+                      >
                         <button
                           type="button"
                           onClick={() => onSelectDossier(record)}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left"
+                          className="block w-full cursor-pointer text-left"
                         >
-                          <div className="relative h-10 w-10 shrink-0">
-                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1C1C22] to-[#121216] font-mono text-[12px] font-semibold text-white">
+                          <div className="flex items-start gap-3 pr-6">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
                               {getInitials(name)}
                             </div>
-                            {record.dossier.companyDomain && (
-                              <div className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#0E0E11] ring-2 ring-[#0E0E11]">
-                                <SiteFavicon
-                                  urlOrDomain={record.dossier.companyDomain}
-                                  className="h-3 w-3"
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[14px] font-semibold text-white">
+                                {name}
+                              </p>
+                              <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
+                                {record.dossier.companyDomain && (
+                                  <SiteFavicon
+                                    urlOrDomain={record.dossier.companyDomain}
+                                    size={16}
+                                    className="h-4 w-4 shrink-0 rounded-[4px]"
+                                  />
+                                )}
+                                <span className="truncate">{subtitle}</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                            {bestEmail?.email ? (
+                              <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-zinc-300">
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${emailDotClass}`}
                                 />
-                              </div>
+                                <span className="truncate">
+                                  {bestEmail.email}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="truncate text-[11.5px] text-zinc-500">
+                                {getChannelSummary(record.dossier)}
+                              </span>
                             )}
+
+                            <div className="flex shrink-0 items-center gap-1.5 text-zinc-500">
+                              {hasPersonalIcons ? (
+                                <>
+                                  {record.dossier.socials.linkedin && (
+                                    <LinkedInIcon className="h-3 w-3 opacity-75" />
+                                  )}
+                                  {record.dossier.socials.x && (
+                                    <XIcon tone="light" className="h-3 w-3 opacity-70" />
+                                  )}
+                                  {record.dossier.socials.github && (
+                                    <GitHubIcon className="h-3 w-3 text-zinc-400" />
+                                  )}
+                                </>
+                              ) : (
+                                <span className="font-mono text-[10.5px]">
+                                  {formatRelativeDate(record.updatedAt)}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[14px] font-semibold text-white">
-                              {name}
-                            </p>
-                            <p className="truncate text-[12px] text-zinc-400">
-                              {[
-                                record.dossier.headline,
-                                record.dossier.companyName,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || record.dossier.companyDomain}
-                            </p>
-                          </div>
-                          <span className="hidden shrink-0 font-mono text-[11px] text-zinc-500 sm:inline">
-                            {formatRelativeDate(record.updatedAt)}
-                          </span>
                         </button>
+
                         {onDeleteDossier && (
                           <button
                             type="button"
@@ -1506,79 +1659,17 @@ export function DashboardResearchView({
                               e.stopPropagation();
                               void onDeleteDossier(record.id);
                             }}
-                            title="Delete dossier"
-                            aria-label={`Delete dossier ${name}`}
-                            className="shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-600 hover:bg-white/[0.06] hover:text-zinc-200"
+                            title="Delete contact"
+                            aria-label={`Delete contact ${name}`}
+                            className="absolute right-3 top-3 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-zinc-500 opacity-0 transition-all hover:bg-white/[0.08] hover:text-zinc-200 focus:opacity-100 group-hover:opacity-100"
                           >
-                            <TrashIcon className="h-3.5 w-3.5" />
+                            <XCloseIcon className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
                     );
-                  })()
-                ) : (
-                  <div className={dossierGridClass}>
-                    {dossiers.slice(0, 6).map((record) => {
-                      const name = getDossierDisplayName(record.dossier);
-                      return (
-                        <div
-                          key={record.id}
-                          className="group relative rounded-xl border border-white/[0.08] bg-[#0E0E11] p-4 transition-colors hover:border-white/[0.16] hover:bg-[#111114]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onSelectDossier(record)}
-                            className="block w-full cursor-pointer text-left"
-                          >
-                            <div className="flex items-start gap-2.5 pr-6">
-                              <div className="relative h-8 w-8 shrink-0">
-                                <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#141418] font-mono text-[11px] font-semibold text-zinc-200">
-                                  {getInitials(name)}
-                                </div>
-                                {record.dossier.companyDomain && (
-                                  <div className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#0E0E11]">
-                                    <SiteFavicon
-                                      urlOrDomain={record.dossier.companyDomain}
-                                      className="h-2.5 w-2.5"
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-[13.5px] font-semibold text-zinc-100">
-                                  {name}
-                                </p>
-                                <p className="truncate text-[11.5px] text-zinc-400">
-                                  {[
-                                    record.dossier.headline,
-                                    record.dossier.companyName,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ") ||
-                                    record.dossier.companyDomain}
-                                </p>
-                              </div>
-                            </div>
-                          </button>
-                          {onDeleteDossier && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onDeleteDossier(record.id);
-                              }}
-                              title="Delete dossier"
-                              aria-label={`Delete dossier ${name}`}
-                              className="absolute right-3 top-3 cursor-pointer rounded-md p-1 text-zinc-600 opacity-0 hover:bg-white/[0.06] hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
-                            >
-                              <TrashIcon className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -1683,7 +1774,7 @@ export function DashboardResearchView({
                 className={`h-1.5 w-1.5 rounded-full ${artifactHeaderStatus.dotClass}`}
               />
               <span className="text-[12.5px] font-semibold text-zinc-100">
-                Contact Dossier
+                Contact Profile
               </span>
               <span className="text-[11.5px] text-zinc-500">
                 · {artifactHeaderStatus.label}
@@ -1708,8 +1799,8 @@ export function DashboardResearchView({
               <button
                 type="button"
                 onClick={() => onCloseArtifact?.()}
-                title="Close dossier panel"
-                aria-label="Close dossier panel"
+                title="Close contact panel"
+                aria-label="Close contact panel"
                 className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-white/[0.08] bg-[#111114] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
               >
                 <XCloseIcon className="h-3.5 w-3.5" />
@@ -1717,13 +1808,13 @@ export function DashboardResearchView({
             </div>
           </div>
 
-          {/* Scrollable Editorial Dossier Body */}
+          {/* Scrollable Editorial Contact Profile Body */}
           <div className="flex-1 min-h-0 space-y-6 overflow-y-auto px-6 py-6">
             {isStreaming && !activeDossier ? (
               <div className="space-y-6">
                 <div className="space-y-1.5">
                   <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
-                    Assembling dossier
+                    FINDING CONTACT DETAILS
                   </p>
                   <h2 className="text-[22px] font-semibold tracking-tight text-white">
                     {activeTargetLabel}
@@ -1745,15 +1836,16 @@ export function DashboardResearchView({
                 {/* 1. Person Hero */}
                 <div className="space-y-4">
                   <div className="flex items-start gap-4">
-                    <div className="relative h-[52px] w-[52px] shrink-0">
-                      <div className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[17px] font-semibold text-white">
+                    <div className="relative h-14 w-14 shrink-0">
+                      <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[18px] font-semibold text-white">
                         {getInitials(getDossierDisplayName(activeDossier))}
                       </div>
                       {activeDossier.companyDomain && (
-                        <div className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/[0.10] bg-[#0B0B0E] ring-2 ring-[#0B0B0E]">
+                        <div className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.14] bg-[#16161C] shadow-md ring-2 ring-[#0B0B0E]">
                           <SiteFavicon
                             urlOrDomain={activeDossier.companyDomain}
-                            className="h-3.5 w-3.5"
+                            size={16}
+                            className="h-4 w-4"
                           />
                         </div>
                       )}

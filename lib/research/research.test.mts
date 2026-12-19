@@ -10,10 +10,12 @@ import {
   deduplicateSources,
   detectResearchInputPreview,
   extractExecutiveBriefOnly,
+  formatContactCardSubtitle,
   formatEmailStatusLabel,
   formatSafeDossierTitle,
   hasVerifiedSubstance,
   isFreeEmailDomain,
+  isLegacyGreetingContactRow,
   looksLikeNewResearchTarget,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
@@ -1224,5 +1226,77 @@ test("canResearchLeadAuthor gates anonymous Reddit/HN handles while allowing ide
       url: "https://www.reddit.com/r/SaaS/comments/ghi/compare/",
     }),
     true
+  );
+});
+
+test("formatContactCardSubtitle strips leaked marketing taglines while preserving real headlines", () => {
+  assert.equal(
+    formatContactCardSubtitle({
+      fullName: "Despina Tsitsibeou",
+      headline: "8x Social · Real people. Real reach.",
+      companyName: "8x Social",
+      companyDomain: "8x.social",
+    }),
+    "8x Social"
+  );
+  assert.equal(
+    formatContactCardSubtitle({
+      fullName: "Despina Tsitsibeou",
+      headline: "8x Social · Real people. Real reach.",
+      companyName: null,
+      companyDomain: "8x.social",
+    }),
+    "8x.social"
+  );
+  assert.equal(
+    formatContactCardSubtitle({
+      fullName: "Jordan Mazer",
+      headline: "Partner @ a16z",
+      companyName: "a16z",
+      companyDomain: "a16z.com",
+    }),
+    "Partner @ a16z"
+  );
+  assert.equal(
+    formatContactCardSubtitle({
+      fullName: "Peer Richelsen",
+      headline: null,
+      companyName: null,
+      companyDomain: "cal.com",
+    }),
+    "cal.com"
+  );
+});
+
+test("isLegacyGreetingContactRow filters legacy greeting rows while keeping real contacts", () => {
+  assert.equal(
+    isLegacyGreetingContactRow({
+      fullName: "whats up",
+      companyDomain: "google.com",
+    }),
+    true
+  );
+  assert.equal(
+    isLegacyGreetingContactRow({
+      inputQuery: "hi",
+      companyDomain: "google.com",
+    }),
+    true
+  );
+  assert.equal(
+    isLegacyGreetingContactRow({
+      fullName: "Jordan Mazer",
+      companyDomain: "a16z.com",
+      inputQuery: "https://www.linkedin.com/in/jordanmazer/",
+    }),
+    false
+  );
+  assert.equal(
+    isLegacyGreetingContactRow({
+      fullName: "Despina Tsitsibeou",
+      companyDomain: "8x.social",
+      inputQuery: "Despina Tsitsibeou, 8x Social",
+    }),
+    false
   );
 });

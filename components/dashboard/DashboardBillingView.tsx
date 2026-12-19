@@ -33,7 +33,7 @@ const FREE_PERKS = [
 
 const PRO_PERKS = [
   "Every live buyer thread & direct link unlocked",
-  "100 verified Lead Research dossiers per month",
+  "100 verified contact lookups per month",
   "Unlimited Reply Studio drafts & full Pipeline CRM",
   "Instant Slack, Discord & daily email buyer alerts",
 ] as const;

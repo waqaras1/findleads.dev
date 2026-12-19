@@ -24,6 +24,7 @@ import { isPlausiblePersonName } from "./person-name.ts";
 import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import {
   buildNameCompanySerperQueries,
+  buildSerperXRayResultFromHits,
   discoverPodcastOwnerContacts,
   expandFirstNameVariants,
   extractCompanyFromHeadline,
@@ -118,12 +119,17 @@ function extractExecutiveHeadlineFromCitation(
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((resolve) => {
-      setTimeout(() => resolve(fallback), ms);
-    }),
-  ]);
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(fallback), ms);
+    promise.then(finish, () => finish(fallback));
+  });
 }
 
 const BANNED_HOOK_RE =
@@ -947,12 +953,35 @@ export async function runLeadResearchWaterfall(params: {
           ? `"${anchor.fullName}" "${anchor.companyName}"`
           : "";
 
+  // Reuse prefetched bare-name SERP hits when available so we skip redundant Serper queries (saves 6–10s!)
+  const prefetchedSerperRes =
+    input.prefetchedSerpHits && input.prefetchedSerpHits.length > 0
+      ? buildSerperXRayResultFromHits(input.prefetchedSerpHits)
+      : null;
+  const hasPrefetchedSerpHits = Boolean(
+    prefetchedSerperRes && prefetchedSerperRes.hits.length > 0
+  );
+
   // When searching a freelancer/creator platform hint (e.g. "Gulfam Jokhio, Fiverr"),
   // also run a bare-name query so Facebook, YouTube, LinkedIn, and Fiverr all surface!
   const barePlatformSocialQuery =
     platformContextHint && (fullName || hints.nameHint)
       ? `${fullName || hints.nameHint}`
       : "";
+
+  const shouldRunAnchoredSerper = Boolean(
+    anchoredSerperQuery &&
+      externalDiscoveryCalls < 6 &&
+      (!hasPrefetchedSerpHits || expectedLinkedInSlug)
+  );
+  const shouldRunExactPairSerper = Boolean(
+    exactPairSerperQuery &&
+      externalDiscoveryCalls < 6 &&
+      !hasPrefetchedSerpHits
+  );
+  const shouldRunBarePlatformSerper = Boolean(
+    barePlatformSocialQuery && !hasPrefetchedSerpHits
+  );
 
   const [
     serper1Settled,
@@ -962,13 +991,13 @@ export async function runLeadResearchWaterfall(params: {
     groundingSettled,
     barePlatformSettled,
   ] = await Promise.allSettled([
-    anchoredSerperQuery && externalDiscoveryCalls < 6
+    shouldRunAnchoredSerper
       ? (() => {
           externalDiscoveryCalls += 1;
           return withTimeout(searchPersonSerperXRay(anchoredSerperQuery), 5_000, null);
         })()
       : Promise.resolve(null),
-    exactPairSerperQuery && externalDiscoveryCalls < 6
+    shouldRunExactPairSerper
       ? (() => {
           externalDiscoveryCalls += 1;
           return withTimeout(searchPersonSerperXRay(exactPairSerperQuery), 5_000, null);
@@ -986,7 +1015,7 @@ export async function runLeadResearchWaterfall(params: {
       ? withTimeout(resolveCompanyIntelViaSerper(anchor.companyName), 4_500, null)
       : Promise.resolve(null),
     groundingPromise,
-    barePlatformSocialQuery
+    shouldRunBarePlatformSerper
       ? withTimeout(searchPersonSerperXRay(barePlatformSocialQuery), 5_000, null)
       : Promise.resolve(null),
   ]);
@@ -1031,17 +1060,22 @@ export async function runLeadResearchWaterfall(params: {
 
   // Fallback direct brand-domain probe (max 2 DNS MX checks) when Serper missed company domain
   if (!companyDomain && anchor.companyName) {
-    const hintsText = [
-      ...(serper1Res?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
-      ...(exactPairRes?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
-      ...(resolvedCompanyIntel?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
-    ].join(" ");
-    const probed = await probeDirectCompanyDomain(anchor.companyName, {
-      hintsText,
-    });
-    if (probed) {
-      companyDomain = probed;
-      lockAnchorFields({ companyDomain: probed });
+    try {
+      const hintsText = [
+        ...(prefetchedSerperRes?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+        ...(serper1Res?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+        ...(exactPairRes?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+        ...(resolvedCompanyIntel?.hits ?? []).map((h) => `${h.title} ${h.snippet} ${h.link}`),
+      ].join(" ");
+      const probed = await probeDirectCompanyDomain(anchor.companyName, {
+        hintsText,
+      });
+      if (probed) {
+        companyDomain = probed;
+        lockAnchorFields({ companyDomain: probed });
+      }
+    } catch {
+      // Non-fatal domain probe error; keep waterfall moving
     }
   }
 
@@ -1105,9 +1139,12 @@ export async function runLeadResearchWaterfall(params: {
     .split(/[^a-z0-9]+/)
     .filter((tok) => tok.length >= 4);
   const discoveredPersonalSiteUrls: string[] = [];
-  const allSerperResults = [exactPairRes, serper1Res, barePlatformRes].filter(
-    (r): r is NonNullable<typeof r> => Boolean(r)
-  );
+  const allSerperResults = [
+    exactPairRes,
+    serper1Res,
+    prefetchedSerperRes,
+    barePlatformRes,
+  ].filter((r): r is NonNullable<typeof r> => Boolean(r));
   const seenHitUrls = new Set<string>();
 
   for (const resBundle of allSerperResults) {
@@ -1389,24 +1426,42 @@ export async function runLeadResearchWaterfall(params: {
       searchHits: serperDigest,
     });
 
-    const extractedRes = await callStructuredJson<{
-      relationshipType?: string;
-      headline?: string | null;
-      ownCompanyName?: string | null;
-      companyDomain?: string | null;
-      location?: string | null;
-      alternateNames?: unknown[];
-      skillsOrTools?: unknown[];
-      socials?: Record<string, unknown>;
-      publicEmail?: string | null;
-      publicPhone?: string | null;
-    }>(
-      extractSystem,
-      extractUser,
-      4_500,
-      trace && { ...trace, name: "extract_grounded_entity" },
-      { tier: "fast" }
-    );
+    let extractedRes: {
+      data?: {
+        relationshipType?: string;
+        headline?: string | null;
+        ownCompanyName?: string | null;
+        companyDomain?: string | null;
+        location?: string | null;
+        alternateNames?: unknown[];
+        skillsOrTools?: unknown[];
+        socials?: Record<string, unknown>;
+        publicEmail?: string | null;
+        publicPhone?: string | null;
+      } | null;
+    } | null = null;
+    try {
+      extractedRes = await callStructuredJson<{
+        relationshipType?: string;
+        headline?: string | null;
+        ownCompanyName?: string | null;
+        companyDomain?: string | null;
+        location?: string | null;
+        alternateNames?: unknown[];
+        skillsOrTools?: unknown[];
+        socials?: Record<string, unknown>;
+        publicEmail?: string | null;
+        publicPhone?: string | null;
+      }>(
+        extractSystem,
+        extractUser,
+        4_500,
+        trace && { ...trace, name: "extract_grounded_entity" },
+        { tier: "fast" }
+      );
+    } catch {
+      extractedRes = null;
+    }
 
     const ext = extractedRes?.data;
     if (ext) {
@@ -2028,72 +2083,76 @@ export async function runLeadResearchWaterfall(params: {
       });
     }
 
-  if (
-    homepageRes &&
-    homepageRes.status >= 200 &&
-    homepageRes.status < 400 &&
-    isCandidateSourceConsistentWithAnchor(
-      { url: homepageRes.url, bodyText: homepageRes.bodyText },
-      anchor
-    )
-  ) {
-      websiteSnapshot = extractSiteSnapshot(homepageRes.bodyText, homepageRes.url);
-      addCitation(citations, {
-        title: companyDomain || homepageRes.url,
-        url: homepageRes.url,
-        kind: "website",
-      });
+    if (
+      homepageRes &&
+      homepageRes.status >= 200 &&
+      homepageRes.status < 400 &&
+      isCandidateSourceConsistentWithAnchor(
+        { url: homepageRes.url, bodyText: homepageRes.bodyText },
+        anchor
+      )
+    ) {
+      try {
+        websiteSnapshot = extractSiteSnapshot(homepageRes.bodyText, homepageRes.url);
+        addCitation(citations, {
+          title: companyDomain || homepageRes.url,
+          url: homepageRes.url,
+          kind: "website",
+        });
 
-      const pageSocials = extractCanonicalSocialProfiles(
-        homepageRes.bodyText,
-        homepageRes.url
-      );
-      // Separate employer/company footer socials from personal socials strictly!
-      for (const [key, val] of Object.entries(pageSocials)) {
-        if (!val) continue;
-        if (isPersonalHandleForPerson(val, fullName, anchor.companyAliases)) {
-          socials = mergeLeadSocials(socials, { [key]: val });
-        } else if (
-          key === "linkedin" ||
-          key === "x" ||
-          key === "instagram" ||
-          key === "facebook" ||
-          key === "website"
-        ) {
-          assignCompanySocial(key, val);
+        const pageSocials = extractCanonicalSocialProfiles(
+          homepageRes.bodyText,
+          homepageRes.url
+        );
+        // Separate employer/company footer socials from personal socials strictly!
+        for (const [key, val] of Object.entries(pageSocials)) {
+          if (!val) continue;
+          if (isPersonalHandleForPerson(val, fullName, anchor.companyAliases)) {
+            socials = mergeLeadSocials(socials, { [key]: val });
+          } else if (
+            key === "linkedin" ||
+            key === "x" ||
+            key === "instagram" ||
+            key === "facebook" ||
+            key === "website"
+          ) {
+            assignCompanySocial(key, val);
+          }
         }
+        if (companyDomain) {
+          assignCompanySocial("website", `https://${companyDomain}`);
+        }
+
+        phone = phone || extractPublicPhone(homepageRes.bodyText);
+
+        const jsonLdPeople = extractJsonLdPeople(homepageRes.bodyText);
+        for (const person of jsonLdPeople) {
+          if (!fullName && isPlausiblePersonName(person.name)) {
+            fullName = person.name;
+          }
+          if (!headline && person.jobTitle) {
+            headline = person.jobTitle;
+          }
+          if (!companyName && person.companyName) {
+            companyName = person.companyName;
+          }
+          if (person.email && !isPlaceholderOrJunkEmail(person.email)) {
+            collectedEmails.push({
+              email: person.email,
+              status: "public",
+              source: "Structured website metadata",
+              sourceUrl: homepageRes.url,
+              isGeneric: isGenericRoleEmail(person.email),
+            });
+          }
+        }
+
+        extraSubpageUrls.push(
+          ...selectHighSignalInternalPages(homepageRes.bodyText, homepageRes.url)
+        );
+      } catch {
+        // Non-fatal HTML parsing error; continue with already collected signals
       }
-      if (companyDomain) {
-        assignCompanySocial("website", `https://${companyDomain}`);
-      }
-
-      phone = phone || extractPublicPhone(homepageRes.bodyText);
-
-      const jsonLdPeople = extractJsonLdPeople(homepageRes.bodyText);
-      for (const person of jsonLdPeople) {
-        if (!fullName && isPlausiblePersonName(person.name)) {
-          fullName = person.name;
-        }
-        if (!headline && person.jobTitle) {
-          headline = person.jobTitle;
-        }
-        if (!companyName && person.companyName) {
-          companyName = person.companyName;
-        }
-        if (person.email && !isPlaceholderOrJunkEmail(person.email)) {
-          collectedEmails.push({
-            email: person.email,
-            status: "public",
-            source: "Structured website metadata",
-            sourceUrl: homepageRes.url,
-            isGeneric: isGenericRoleEmail(person.email),
-          });
-        }
-      }
-
-      extraSubpageUrls.push(
-        ...selectHighSignalInternalPages(homepageRes.bodyText, homepageRes.url)
-      );
     }
 
     if (rdapRes) {
@@ -2123,15 +2182,23 @@ export async function runLeadResearchWaterfall(params: {
     externalDiscoveryCalls < 5 &&
     Date.now() - startedAt < 9_500
   ) {
-    externalDiscoveryCalls += 1;
-    const contactQuery = `"${fullName || hints.xHandle}" "${companyDomain || companyName}" email OR contact OR substack OR podcast`;
-    const serper2 = await searchPersonSerperXRay(contactQuery);
-    if (serper2) {
-      collectedEmails.push(...serper2.emails);
-      socials = mergeLeadSocials(socials, serper2.socials);
-      for (const c of serper2.citations.slice(0, 2)) {
-        addCitation(citations, c);
+    try {
+      externalDiscoveryCalls += 1;
+      const contactQuery = `"${fullName || hints.xHandle}" "${companyDomain || companyName}" email OR contact OR substack OR podcast`;
+      const serper2 = await withTimeout(
+        searchPersonSerperXRay(contactQuery),
+        4_500,
+        null
+      );
+      if (serper2) {
+        collectedEmails.push(...serper2.emails);
+        socials = mergeLeadSocials(socials, serper2.socials);
+        for (const c of serper2.citations.slice(0, 2)) {
+          addCitation(citations, c);
+        }
       }
+    } catch {
+      // Non-fatal follow-up Serper error
     }
   }
 
@@ -2225,26 +2292,39 @@ export async function runLeadResearchWaterfall(params: {
     return true;
   });
 
-  const waterfallResult =
-    Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000
-      ? await runEmailDiscoveryWaterfall({
-          companyDomain: allowCorporateGuessing ? companyDomain : null,
-          companyName,
-          headline,
-          relationshipType,
-          knownUrls: allKnownUrlsForGate,
-          allowPatternGuessing: allowCorporateGuessing,
-          fullName,
-          firstNameVariants,
-          initialEmails: filteredInitialEmails,
-          extraPageUrls: extraSubpageUrls,
-        })
-      : {
-          emails: rankDiscoveredEmails(filteredInitialEmails),
-          bestEmail: rankDiscoveredEmails(filteredInitialEmails)[0] ?? null,
-          pagesScanned: 0,
-          hasMx: false,
-        };
+  let waterfallResult: Awaited<ReturnType<typeof runEmailDiscoveryWaterfall>>;
+  if (Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000) {
+    try {
+      waterfallResult = await runEmailDiscoveryWaterfall({
+        companyDomain: allowCorporateGuessing ? companyDomain : null,
+        companyName,
+        headline,
+        relationshipType,
+        knownUrls: allKnownUrlsForGate,
+        allowPatternGuessing: allowCorporateGuessing,
+        fullName,
+        firstNameVariants,
+        initialEmails: filteredInitialEmails,
+        extraPageUrls: extraSubpageUrls,
+      });
+    } catch {
+      const fallbackEmails = rankDiscoveredEmails(filteredInitialEmails);
+      waterfallResult = {
+        emails: fallbackEmails,
+        bestEmail: fallbackEmails[0] ?? null,
+        pagesScanned: 0,
+        hasMx: false,
+      };
+    }
+  } else {
+    const fallbackEmails = rankDiscoveredEmails(filteredInitialEmails);
+    waterfallResult = {
+      emails: fallbackEmails,
+      bestEmail: fallbackEmails[0] ?? null,
+      pagesScanned: 0,
+      hasMx: false,
+    };
+  }
 
   const emailSkippedForFreelancer =
     !waterfallResult.bestEmail &&
@@ -2498,19 +2578,23 @@ export async function runLeadResearchWaterfall(params: {
     leadThread: input.leadContext?.title ?? null,
   });
 
-  const llmRes = await callStructuredJson<{
-    bioSummary?: string;
-    briefMarkdown?: string;
-    outreachHooks?: string[];
-  }>(
-    systemPrompt,
-    userPrompt,
-    5_500,
-    trace && { ...trace, name: "synthesize_lead_dossier" },
-    { tier: "reply" }
-  );
-  if (llmRes?.data) {
-    llmSynthesis = llmRes.data;
+  try {
+    const llmRes = await callStructuredJson<{
+      bioSummary?: string;
+      briefMarkdown?: string;
+      outreachHooks?: string[];
+    }>(
+      systemPrompt,
+      userPrompt,
+      5_500,
+      trace && { ...trace, name: "synthesize_lead_dossier" },
+      { tier: "reply" }
+    );
+    if (llmRes?.data) {
+      llmSynthesis = llmRes.data;
+    }
+  } catch {
+    llmSynthesis = null;
   }
 
   const finalDossier = sanitizeSynthesizedDossier({

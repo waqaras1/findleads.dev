@@ -1318,6 +1318,70 @@ export interface SerperXRayResult {
   citations: ResearchSourceCitation[];
 }
 
+export function buildSerperXRayResultFromHits(
+  rawHits: Array<{ title?: string; link?: string; snippet?: string }>
+): SerperXRayResult {
+  const hits: SerperXRayResult["hits"] = [];
+  let socials: LeadSocials = {};
+  const candidateDomains: string[] = [];
+  const emails: DiscoveredEmail[] = [];
+  const citations: ResearchSourceCitation[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const item of rawHits) {
+    const link = typeof item.link === "string" ? item.link.trim() : "";
+    if (!link) continue;
+    // Skip opaque Google redirect wrappers
+    if (/^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(link)) {
+      continue;
+    }
+    const normLink = link.toLowerCase().replace(/\/+$/, "");
+    if (seenUrls.has(normLink)) continue;
+    seenUrls.add(normLink);
+
+    const title =
+      typeof item.title === "string" ? cleanText(item.title) : link;
+    const snippet =
+      typeof item.snippet === "string" ? cleanText(item.snippet) : "";
+    hits.push({ title, link, snippet });
+
+    const classified = classifySocialUrl(link);
+    if (classified) {
+      socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+    } else {
+      const companyDom = normalizeCompanyDomainFromUrl(link);
+      if (
+        companyDom &&
+        !NON_COMPANY_DIRECTORY_HOSTS_RE.test(companyDom) &&
+        !candidateDomains.includes(companyDom)
+      ) {
+        candidateDomains.push(companyDom);
+      }
+    }
+
+    citations.push({
+      title: title.slice(0, 90),
+      url: link,
+      kind:
+        classified?.key === "linkedin"
+          ? "linkedin"
+          : classified?.key === "x"
+            ? "x"
+            : classified?.key === "github"
+              ? "github"
+              : "web",
+    });
+
+    if (snippet) {
+      emails.push(
+        ...extractEmailsFromText(snippet, link, "Public search listing")
+      );
+    }
+  }
+
+  return { hits, socials, candidateDomains, emails, citations };
+}
+
 export async function searchPersonSerperXRay(
   query: string
 ): Promise<SerperXRayResult | null> {
@@ -1344,60 +1408,7 @@ export async function searchPersonSerperXRay(
       }>;
     };
 
-    const hits: SerperXRayResult["hits"] = [];
-    let socials: LeadSocials = {};
-    const candidateDomains: string[] = [];
-    const emails: DiscoveredEmail[] = [];
-    const citations: ResearchSourceCitation[] = [];
-
-    for (const item of payload.organic ?? []) {
-      const link = typeof item.link === "string" ? item.link.trim() : "";
-      if (!link) continue;
-      // Skip opaque Google redirect wrappers
-      if (/^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(link)) {
-        continue;
-      }
-      const title =
-        typeof item.title === "string" ? cleanText(item.title) : link;
-      const snippet =
-        typeof item.snippet === "string" ? cleanText(item.snippet) : "";
-      hits.push({ title, link, snippet });
-
-      const classified = classifySocialUrl(link);
-      if (classified) {
-        socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
-      } else {
-        const companyDom = normalizeCompanyDomainFromUrl(link);
-        if (
-          companyDom &&
-          !NON_COMPANY_DIRECTORY_HOSTS_RE.test(companyDom) &&
-          !candidateDomains.includes(companyDom)
-        ) {
-          candidateDomains.push(companyDom);
-        }
-      }
-
-      citations.push({
-        title: title.slice(0, 90),
-        url: link,
-        kind:
-          classified?.key === "linkedin"
-            ? "linkedin"
-            : classified?.key === "x"
-              ? "x"
-              : classified?.key === "github"
-                ? "github"
-                : "web",
-      });
-
-      if (snippet) {
-        emails.push(
-          ...extractEmailsFromText(snippet, link, "Public search listing")
-        );
-      }
-    }
-
-    return { hits, socials, candidateDomains, emails, citations };
+    return buildSerperXRayResultFromHits(payload.organic ?? []);
   } catch {
     return null;
   }
@@ -1964,9 +1975,10 @@ export async function discoverCandidatePeopleForBareName(
 ): Promise<{
   candidates: ResearchCandidateOption[];
   hitsCount: number;
+  rawSerpResults: Array<{ title: string; link: string; snippet: string }>;
 }> {
   const cleanName = cleanText(fullName);
-  if (!cleanName) return { candidates: [], hitsCount: 0 };
+  if (!cleanName) return { candidates: [], hitsCount: 0, rawSerpResults: [] };
 
   const [generalHits, roleHits] = await Promise.all([
     fetchUnquotedSerperHits(cleanName, 10, BARE_NAME_DISCOVERY_TIMEOUT_MS),
@@ -1988,7 +2000,7 @@ export async function discoverCandidatePeopleForBareName(
   }
 
   if (mergedHits.length === 0) {
-    return { candidates: [], hitsCount: 0 };
+    return { candidates: [], hitsCount: 0, rawSerpResults: [] };
   }
 
   const systemPrompt = [
@@ -2027,7 +2039,11 @@ export async function discoverCandidatePeopleForBareName(
     mergedHits
   );
 
-  return { candidates, hitsCount: mergedHits.length };
+  return {
+    candidates,
+    hitsCount: mergedHits.length,
+    rawSerpResults: mergedHits,
+  };
 }
 
 export interface GoogleGroundingChunk {

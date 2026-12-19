@@ -8,6 +8,7 @@ import {
   areNameTokensFuzzyMatch,
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
+  categorizeResearchError,
   deduplicateSources,
   detectResearchInputPreview,
   extractExecutiveBriefOnly,
@@ -59,6 +60,7 @@ import {
 import {
   buildExaPeopleRequestBody,
   buildNameCompanySerperQueries,
+  buildSerperXRayResultFromHits,
   expandFirstNameVariants,
   extractCompanyFromHeadline,
   extractCorporateIntelFromSnippets,
@@ -1824,4 +1826,56 @@ test("ensureRouterCompanyGroundedInPrompt rejects unprompted company hallucinati
     ensureRouterCompanyGroundedInPrompt("8x Social", "Despina Tsitsibeou at 8x Social"),
     "8x Social"
   );
+});
+
+test("categorizeResearchError maps runtime failures to safe user-facing copy", () => {
+  const timeoutErr = Object.assign(new Error("Serper request timed out"), {
+    name: "TimeoutError",
+  });
+  const timeoutInfo = categorizeResearchError(timeoutErr);
+  assert.equal(timeoutInfo.code, "timeout");
+  assert.equal(/serper|stack/i.test(timeoutInfo.message), false);
+
+  const netInfo = categorizeResearchError(new Error("TypeError: fetch failed ECONNRESET"));
+  assert.equal(netInfo.code, "network");
+  assert.equal(/econnreset|typeerror/i.test(netInfo.message), false);
+
+  const upstreamInfo = categorizeResearchError(new Error("503 Service Unavailable"));
+  assert.equal(upstreamInfo.code, "upstream");
+  assert.equal(/503|supabase|gemini|openai/i.test(upstreamInfo.message), false);
+
+  const unknownInfo = categorizeResearchError("weird internal failure in mails.so");
+  assert.equal(unknownInfo.code, "unknown");
+  assert.equal(/mails\.so|weird/i.test(unknownInfo.message), false);
+});
+
+test("buildSerperXRayResultFromHits deduplicates URLs and extracts socials, domains, and snippet emails", () => {
+  const bundle = buildSerperXRayResultFromHits([
+    {
+      title: "Roy Coughlan - LinkedIn",
+      link: "https://www.linkedin.com/in/roy-coughlan/",
+      snippet: "Host of The Awakening Podcast.",
+    },
+    {
+      title: "Roy Coughlan duplicate",
+      link: "https://www.linkedin.com/in/roy-coughlan",
+      snippet: "Duplicate trailing slash entry.",
+    },
+    {
+      title: "Redirect wrapper",
+      link: "https://www.google.com/url?q=https://example.com",
+      snippet: "Should be skipped.",
+    },
+    {
+      title: "Roy Coughlan Official Site",
+      link: "https://roycoughlan.com/contact",
+      snippet: "Reach Roy directly at roy@roycoughlan.com for podcast booking.",
+    },
+  ]);
+
+  assert.equal(bundle.hits.length, 2);
+  assert.equal(bundle.socials.linkedin, "https://www.linkedin.com/in/roy-coughlan");
+  assert.deepEqual(bundle.candidateDomains, ["roycoughlan.com"]);
+  assert.equal(bundle.emails.some((e) => e.email === "roy@roycoughlan.com"), true);
+  assert.equal(bundle.citations.length, 2);
 });

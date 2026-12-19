@@ -1250,6 +1250,37 @@ export function DashboardShell({
       let completedDossierId: string | null = options?.dossierId ?? null;
       let startedResearchTurn = false;
       let receivedDossier = false;
+      let currentTargetLabel: string | null =
+        options?.selectedCandidate?.fullName ?? null;
+
+      const isUpgradeErrorCode = (code?: string) =>
+        code === "PRO_REQUIRED" ||
+        code === "MONTHLY_QUOTA_REACHED" ||
+        code === "RESEARCH_QUOTA_EXCEEDED";
+
+      const pushErrorTurn = (rawReason: string, code?: string) => {
+        const reason =
+          rawReason.trim() ||
+          "Live sources didn't respond cleanly for this lookup.";
+        setResearchError(null);
+        setIsArtifactOpen(false);
+        setResearchMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: "assistant",
+            kind: "error",
+            content: reason,
+            errorMeta: {
+              code,
+              retryPrompt: cleanPrompt,
+              targetLabel: currentTargetLabel || cleanPrompt,
+              reason,
+            },
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      };
 
       try {
         const response = await fetch("/api/research/agent", {
@@ -1271,13 +1302,18 @@ export function DashboardShell({
         if (!response.ok || !response.body) {
           const errData = (await response.json().catch(() => ({}))) as {
             error?: string;
+            message?: string;
             code?: string;
           };
-          setResearchError({
-            message:
-              errData.error || "Unable to complete your request right now.",
-            code: errData.code,
-          });
+          const errMsg =
+            errData.message ||
+            errData.error ||
+            "Live sources didn't respond cleanly for this lookup.";
+          if (isUpgradeErrorCode(errData.code)) {
+            setResearchError({ message: errMsg, code: errData.code });
+          } else {
+            pushErrorTurn(errMsg, errData.code ?? "upstream");
+          }
           setResearchSending(false);
           setResearchStreaming(false);
           return;
@@ -1305,9 +1341,13 @@ export function DashboardShell({
               }
               setResearchStreaming(true);
               setIsArtifactOpen(true);
+              currentTargetLabel = event.targetLabel || currentTargetLabel;
               setResearchTargetLabel(event.targetLabel || null);
             } else {
               setResearchStreaming(false);
+              if (startedResearchTurn && !receivedDossier) {
+                setIsArtifactOpen(false);
+              }
             }
           } else if (event.type === "step") {
             setResearchSteps((prev) => {
@@ -1343,10 +1383,15 @@ export function DashboardShell({
             if (startedResearchTurn && !receivedDossier) {
               setIsArtifactOpen(false);
             }
-            setResearchError({
-              message: event.error,
-              code: event.code,
-            });
+            const errMsg =
+              event.message ||
+              event.error ||
+              "Live sources didn't respond cleanly for this lookup.";
+            if (isUpgradeErrorCode(event.code)) {
+              setResearchError({ message: errMsg, code: event.code });
+            } else {
+              pushErrorTurn(errMsg, event.code ?? "upstream");
+            }
           }
         };
 
@@ -1366,9 +1411,10 @@ export function DashboardShell({
         }
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
-        setResearchError({
-          message: "Unable to complete your request right now.",
-        });
+        pushErrorTurn(
+          "Connection was interrupted while checking public sources.",
+          "network"
+        );
       } finally {
         setResearchSending(false);
         setResearchStreaming(false);
@@ -1376,6 +1422,31 @@ export function DashboardShell({
       }
     },
     [fetchDossiers, researchMessages]
+  );
+
+  const handleRetryFailedTurn = useCallback(
+    (messageId: string, retryPrompt: string) => {
+      const clean = retryPrompt.trim();
+      if (!clean) return;
+      setResearchMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === messageId);
+        if (idx < 0) return prev;
+        const next = [...prev];
+        const removePrevUser =
+          idx > 0 &&
+          next[idx - 1].role === "user" &&
+          next[idx - 1].content.trim() === clean;
+        if (removePrevUser) {
+          next.splice(idx - 1, 2);
+        } else {
+          next.splice(idx, 1);
+        }
+        return next;
+      });
+      setResearchError(null);
+      void runResearchAgent(clean, { dossierId: null });
+    },
+    [runResearchAgent]
   );
 
   const handleFindContactFromLead = (lead: UnlockedPublicLead) => {
@@ -2168,6 +2239,7 @@ export function DashboardShell({
               onDraftOutreach={handleDraftOutreachFromResearch}
               onDeleteDossier={handleDeleteDossier}
               onSaveToPipeline={handleSaveDossierToPipeline}
+              onRetryFailedTurn={handleRetryFailedTurn}
               onStopResearch={() => {
                 researchAbortRef.current?.abort();
                 setResearchSending(false);

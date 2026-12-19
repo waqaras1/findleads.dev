@@ -96,6 +96,7 @@ interface DashboardResearchViewProps {
     customAngle?: string
   ) => Promise<void>;
   onSaveToPipeline: (dossier: LeadDossier) => Promise<void>;
+  onRetryFailedTurn?: (messageId: string, retryPrompt: string) => void;
   onUpgradeCheckout: () => void;
 }
 
@@ -453,6 +454,7 @@ export function DashboardResearchView({
   onStopResearch,
   onDraftOutreach,
   onSaveToPipeline,
+  onRetryFailedTurn,
   onUpgradeCheckout,
 }: DashboardResearchViewProps) {
   const [launchpadInput, setLaunchpadInput] = useState("");
@@ -579,6 +581,7 @@ export function DashboardResearchView({
 
   const isUpgradeError =
     streamError?.code === "PRO_REQUIRED" ||
+    streamError?.code === "MONTHLY_QUOTA_REACHED" ||
     streamError?.code === "RESEARCH_QUOTA_EXCEEDED";
 
   const bestEmailAddress = activeDossier?.bestEmail?.email ?? null;
@@ -1305,6 +1308,139 @@ export function DashboardResearchView({
                     <span>{chip.label}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          );
+        }
+
+        // Machined Signal-Interrupted Recovery Card when a live lookup fails
+        if (msg.kind === "error") {
+          const meta = msg.errorMeta;
+          const retryPrompt = meta?.retryPrompt || "";
+          const isTimeout = meta?.code === "timeout";
+          const reasonText =
+            meta?.reason ||
+            msg.content ||
+            "Live sources didn't respond cleanly for this lookup.";
+          return (
+            <div
+              key={msg.id}
+              className="fl-step-enter flex items-start gap-3"
+              role="alert"
+            >
+              <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-amber-500/25 bg-[#141210]">
+                <FindLeadsMark className="h-3.5 w-3.5" />
+              </div>
+
+              <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#101014] p-4 sm:p-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div
+                    aria-hidden="true"
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-white/[0.07] bg-[#0B0B0E]"
+                  >
+                    <svg
+                      viewBox="0 0 64 64"
+                      className="h-12 w-12"
+                      fill="none"
+                    >
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="26"
+                        stroke="rgba(255,255,255,0.08)"
+                        strokeWidth="1"
+                      />
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="17"
+                        stroke="rgba(255,255,255,0.11)"
+                        strokeWidth="1"
+                        strokeDasharray="3 3"
+                      />
+                      <path
+                        d="M32 6 A26 26 0 0 1 56 22"
+                        stroke="#F59E0B"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1="32"
+                        y1="6"
+                        x2="32"
+                        y2="58"
+                        stroke="rgba(255,255,255,0.05)"
+                        strokeWidth="1"
+                      />
+                      <line
+                        x1="6"
+                        y1="32"
+                        x2="58"
+                        y2="32"
+                        stroke="rgba(255,255,255,0.05)"
+                        strokeWidth="1"
+                      />
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="7"
+                        fill="#141210"
+                        stroke="rgba(245,158,11,0.45)"
+                        strokeWidth="1.2"
+                      />
+                      <circle cx="32" cy="32" r="2.5" fill="#F59E0B" />
+                      <circle cx="51" cy="18" r="2" fill="#F59E0B" opacity="0.7" />
+                    </svg>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                      />
+                      <h3 className="text-[14.5px] font-semibold tracking-[-0.015em] text-white">
+                        {isTimeout
+                          ? "Lookup timed out"
+                          : "Couldn't finish live lookup"}
+                      </h3>
+                    </div>
+                    <p className="text-[13px] leading-relaxed text-zinc-400">
+                      {reasonText}{" "}
+                      <span className="text-zinc-300">
+                        No lookup credit was charged.
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3.5">
+                  <button
+                    type="button"
+                    disabled={isBusy || !retryPrompt}
+                    onClick={() => onRetryFailedTurn?.(msg.id, retryPrompt)}
+                    className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshIcon className="h-3.5 w-3.5" />
+                    <span>Retry Lookup</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (!composerInput.trim()) {
+                        setComposerInput("https://www.linkedin.com/in/");
+                      }
+                      window.setTimeout(() => {
+                        composerInputRef.current?.focus();
+                      }, 0);
+                    }}
+                    className="fl-sweep [--sweep-bg:#1F1F26] inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#14141A] px-3 py-1.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <LinkedInIcon className="h-3.5 w-3.5" />
+                    <span>Paste LinkedIn URL</span>
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -2411,8 +2547,8 @@ export function DashboardResearchView({
                 <div className="rounded-2xl border border-white/[0.10] bg-[#111114] p-4">
                   {bestEmailAddress ? (
                     <>
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-zinc-500">
                               {getEmailRoleLabel(bestEmailAddress)}
@@ -2423,7 +2559,10 @@ export function DashboardResearchView({
                               />
                             )}
                           </div>
-                          <p className="mt-1 select-all break-all font-mono text-[17px] font-medium text-white">
+                          <p
+                            title={bestEmailAddress}
+                            className="mt-1 select-all truncate font-mono text-[14.5px] font-medium tracking-[-0.01em] text-white sm:text-[15.5px]"
+                          >
                             {bestEmailAddress}
                           </p>
                         </div>

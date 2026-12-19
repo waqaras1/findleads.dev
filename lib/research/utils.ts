@@ -420,6 +420,47 @@ export function sanitizeEmailHonestyInBrief(
     .replace(/\bverified\s+address(?:es)?\b/gi, "likely alternate pattern");
 }
 
+export function categorizeResearchError(err: unknown): {
+  code: "timeout" | "network" | "upstream" | "unknown";
+  message: string;
+} {
+  const name = err instanceof Error ? err.name : "";
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const combined = `${name} ${msg}`.toLowerCase();
+
+  if (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    /\b(?:timeout|timed?\s*out|aborted|deadline)\b/.test(combined)
+  ) {
+    return {
+      code: "timeout",
+      message:
+        "Live sources took too long to respond before the profile could finish.",
+    };
+  }
+  if (
+    /\b(?:enotfound|econnreset|econnrefused|fetch failed|network|socket|ehostunreach|etimedout)\b/.test(
+      combined
+    )
+  ) {
+    return {
+      code: "network",
+      message: "Connection was interrupted while checking public sources.",
+    };
+  }
+  if (/\b(?:502|503|504|bad gateway|service unavailable)\b/.test(combined)) {
+    return {
+      code: "upstream",
+      message: "Live sources didn't respond cleanly for this lookup.",
+    };
+  }
+  return {
+    code: "unknown",
+    message: "Live sources didn't respond cleanly for this lookup.",
+  };
+}
+
 function phoneticNormalizeToken(raw: string): string {
   return raw
     .toLowerCase()

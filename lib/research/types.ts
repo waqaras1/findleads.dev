@@ -34,10 +34,17 @@ export interface SelectedCandidateContext {
   profileUrl?: string | null;
 }
 
+export interface PrefetchedSerpHit {
+  title: string;
+  link: string;
+  snippet: string;
+}
+
 export interface ResearchInput {
   prompt: string;
   leadContext?: ResearchLeadContext;
   selectedCandidate?: SelectedCandidateContext;
+  prefetchedSerpHits?: PrefetchedSerpHit[];
   forceRefresh?: boolean;
 }
 
@@ -162,7 +169,15 @@ export type ResearchMessageKind =
   | "draft"
   | "followup"
   | "not_found"
-  | "candidates";
+  | "candidates"
+  | "error";
+
+export interface ResearchErrorMeta {
+  code?: string;
+  retryPrompt: string;
+  targetLabel?: string | null;
+  reason: string;
+}
 
 export interface ResearchCandidateOption {
   id: string;
@@ -195,6 +210,7 @@ export interface ResearchChatMessage {
   draft?: OutreachDraftPayload | null;
   artifactDossier?: LeadDossier | null;
   candidates?: ResearchCandidateOption[] | null;
+  errorMeta?: ResearchErrorMeta | null;
   createdAt: string;
 }
 
@@ -222,4 +238,10 @@ export type ResearchAgentStreamEvent =
   | { type: "dossier"; dossier: LeadDossier }
   | { type: "message"; message: ResearchChatMessage }
   | { type: "done"; dossierId: string | null; cached: boolean }
-  | { type: "error"; error: string; code?: string };
+  | {
+      type: "error";
+      error: string;
+      message?: string;
+      code?: string;
+      retryable?: boolean;
+    };

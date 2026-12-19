@@ -19,6 +19,7 @@ import {
   parseEntityHints,
 } from "@/lib/research/tools";
 import type {
+  PrefetchedSerpHit,
   ResearchAgentStreamEvent,
   ResearchCandidateOption,
   ResearchChatMessage,
@@ -26,6 +27,7 @@ import type {
   SelectedCandidateContext,
 } from "@/lib/research/types";
 import {
+  categorizeResearchError,
   hasVerifiedSubstance,
   isMarketplaceOrPlatformName,
 } from "@/lib/research/utils";
@@ -331,6 +333,7 @@ export async function POST(request: Request) {
         // ── 2B. Bare-Name Unquoted Discovery + Candidate Disambiguation ──
         // Never burns a monthly lookup credit on candidate disambiguation!
         let autoMatchedCandidate: ResearchCandidateOption | null = null;
+        let prefetchedSerpHits: PrefetchedSerpHit[] = [];
         const isBarePersonName = Boolean(
           !forceRefresh &&
             !leadContext &&
@@ -347,17 +350,36 @@ export async function POST(request: Request) {
         );
 
         if (isBarePersonName && hints.nameHint) {
-          const { candidates } = await discoverCandidatePeopleForBareName(
-            hints.nameHint,
-            {
-              name: "bare_name_candidates",
+          send({ type: "mode", mode: "research", targetLabel });
+          send({
+            type: "step",
+            step: {
+              id: "profiles",
+              label: "Checking public matches",
+              status: "running",
+              detail: "Searching web & profile records...",
+            },
+          });
+          let discoveredCandidates: ResearchCandidateOption[] = [];
+          try {
+            const { candidates, rawSerpResults } =
+              await discoverCandidatePeopleForBareName(hints.nameHint, {
+                name: "bare_name_candidates",
+                traceId,
+                sessionId: traceId,
+                distinctId: userId,
+              });
+            discoveredCandidates = candidates;
+            prefetchedSerpHits = rawSerpResults;
+          } catch (candErr) {
+            console.error("[research/agent] bare-name discovery warning:", {
+              message:
+                candErr instanceof Error ? candErr.message : String(candErr),
               traceId,
-              sessionId: traceId,
-              distinctId: userId,
-            }
-          );
+            });
+          }
 
-          if (candidates.length >= 2) {
+          if (discoveredCandidates.length >= 2) {
             send({ type: "mode", mode: "chat" });
             const candidateMsg: ResearchChatMessage = {
               id: crypto.randomUUID(),
@@ -365,7 +387,7 @@ export async function POST(request: Request) {
               kind: "candidates",
               trace: null,
               content: `I found a few people matching **${hints.nameHint}** — pick who you want me to research and verify:`,
-              candidates,
+              candidates: discoveredCandidates,
               createdAt: new Date().toISOString(),
             };
             send({ type: "message", message: candidateMsg });
@@ -373,17 +395,18 @@ export async function POST(request: Request) {
             return;
           }
 
-          if (candidates.length === 1) {
-            autoMatchedCandidate = candidates[0];
+          if (discoveredCandidates.length === 1) {
+            autoMatchedCandidate = discoveredCandidates[0];
             targetQuery = autoMatchedCandidate.selectPrompt;
             hints = parseEntityHints(targetQuery, leadContext);
             targetLabel = autoMatchedCandidate.companyName
               ? `${autoMatchedCandidate.fullName} · ${autoMatchedCandidate.companyName}`
               : autoMatchedCandidate.fullName;
+            send({ type: "mode", mode: "research", targetLabel });
           }
+        } else {
+          send({ type: "mode", mode: "research", targetLabel });
         }
-
-        send({ type: "mode", mode: "research", targetLabel });
 
         const cacheKey = buildDossierCacheKey(hints, leadContext?.author);
         if (!forceRefresh) {
@@ -452,6 +475,7 @@ export async function POST(request: Request) {
             prompt: targetQuery,
             leadContext,
             selectedCandidate,
+            ...(prefetchedSerpHits.length > 0 ? { prefetchedSerpHits } : {}),
             forceRefresh,
           },
           onStep: (step) => send({ type: "step", step }),
@@ -543,24 +567,44 @@ export async function POST(request: Request) {
           createdAt: new Date().toISOString(),
         };
 
-        const saved = await upsertDossierForUser(
-          userId,
-          targetQuery,
-          result.dossier,
-          [userMessage, assistantMsg]
-        );
+        let finalDossierPayload = result.dossier;
+        let savedDossierId: string | null = result.dossier.id ?? null;
+        try {
+          const saved = await upsertDossierForUser(
+            userId,
+            targetQuery,
+            result.dossier,
+            [userMessage, assistantMsg]
+          );
+          finalDossierPayload = saved.dossier;
+          savedDossierId = saved.id;
+        } catch (dbErr) {
+          console.error("[research/agent] upsert warning:", {
+            message: dbErr instanceof Error ? dbErr.message : String(dbErr),
+            traceId,
+          });
+        }
 
-        send({ type: "dossier", dossier: saved.dossier });
+        send({ type: "dossier", dossier: finalDossierPayload });
         send({
           type: "message",
-          message: { ...assistantMsg, artifactDossier: saved.dossier },
+          message: { ...assistantMsg, artifactDossier: finalDossierPayload },
         });
-        send({ type: "done", dossierId: saved.id, cached: false });
-      } catch {
+        send({ type: "done", dossierId: savedDossierId, cached: false });
+      } catch (err) {
+        console.error("[research/agent] stream error:", {
+          name: err instanceof Error ? err.name : undefined,
+          message: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack?.slice(0, 600) : undefined,
+          traceId,
+        });
+        const info = categorizeResearchError(err);
         send({
           type: "error",
-          error:
-            "Unable to complete contact research right now. Please try again.",
+          code: info.code,
+          error: info.message,
+          message: info.message,
+          retryable: true,
         });
       } finally {
         if (!closed) {

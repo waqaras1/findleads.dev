@@ -27,6 +27,7 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { formatBuyerContext } from "@/lib/radar/author-meta";
 import { sanitizeExcludeKeywords } from "@/lib/radar/filters";
 import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
+import { canResearchLeadAuthor } from "@/lib/research/handoff";
 import {
   ALL_PLATFORMS,
   PLATFORM_DISPLAY_NAMES,
@@ -1151,6 +1152,43 @@ export function DashboardSearchView({
                       }
                     />
                   </div>
+
+                  {effectiveTimeWindow === "7d" &&
+                    (() => {
+                      const activePlatforms = ALL_PLATFORMS.filter(
+                        (p) => (scanData.stats.byPlatform[p] ?? 0) > 0
+                      );
+                      if (activePlatforms.length !== 1) return null;
+                      const onlyPlatform =
+                        PLATFORM_DISPLAY_NAMES[activePlatforms[0]];
+                      return (
+                        <div className="mt-2.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
+                          <span>
+                            Only {onlyPlatform} matched in the past 7 days
+                          </span>
+                          <span aria-hidden="true" className="text-zinc-600">
+                            ·
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTimeWindow("30d");
+                              onRescan({
+                                timeWindow: "30d",
+                                excludeKeywords: draftExcludeKeywords,
+                                diffAgainstPrevious: false,
+                              });
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 font-medium text-zinc-200 underline decoration-white/25 underline-offset-2 transition-colors hover:text-white hover:decoration-white/60"
+                          >
+                            <span>
+                              Switch to Past 30d for X, LinkedIn &amp; more
+                            </span>
+                            <ArrowRightIcon className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })()}
                 </div>
 
                 {isRefineOpen && (
@@ -1510,7 +1548,7 @@ export function DashboardSearchView({
                               <ExternalLinkIcon className="h-3.5 w-3.5" />
                             </a>
 
-                            {onFindContact && (
+                            {onFindContact && canResearchLeadAuthor(lead) && (
                               <button
                                 type="button"
                                 onClick={() => onFindContact(lead)}

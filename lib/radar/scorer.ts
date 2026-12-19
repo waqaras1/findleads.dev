@@ -81,6 +81,24 @@ const NOISE_PATTERNS = [
   /\bpress release\b/i,
 ];
 
+const SELF_PROMO_OR_AFFILIATE_PATTERNS = [
+  /\bdisclosure\s*:\s*i\s+(?:run|own|built|created|am\s+the\s+founder)\b/i,
+  /\bmay\s+earn\s+(?:me\s+)?a\s+commission\b/i,
+  /\baffiliate\s+link(s)?\b/i,
+  /\bi\s+found\s+a\s+new\s+(?:and\s+unique\s+)?alternative\b/i,
+  /\bit['’]s\s+magic\b/i,
+  /\bi\s+(?:built|made|created|launched)\s+.{0,40}\balternative\b/i,
+  /\bcheck\s+out\s+(?:my|our)\s+(?:tool|app|saas|platform|site)\b/i,
+  /\bquick\s+heads-?up\s+first\b/i,
+  /\bi\s+use\s+[a-z0-9]{2,}\s+which\s+is\s+the\s+cheapest\b/i,
+];
+
+export function isStealthSelfPromo(text: string): boolean {
+  return SELF_PROMO_OR_AFFILIATE_PATTERNS.some((pattern) =>
+    pattern.test(text)
+  );
+}
+
 function clampScore(raw: number): number {
   const clamped = Math.max(1.0, Math.min(10.0, raw));
   return Math.round(clamped * 10) / 10;
@@ -146,7 +164,7 @@ function sanitizeSupportingQuote(
   return `${lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced}...`;
 }
 
-function scoreCandidateHeuristically(
+export function scoreCandidateHeuristically(
   candidate: RawCandidatePost,
   profile: ProductProfile
 ): ScoredLead {
@@ -159,6 +177,7 @@ function scoreCandidateHeuristically(
   const hasSwitch = SWITCH_PATTERNS.some((p) => p.test(text));
   const hasPain = PAIN_PATTERNS.some((p) => p.test(text));
   const hasNoise = NOISE_PATTERNS.some((p) => p.test(candidate.title));
+  const hasSelfPromo = isStealthSelfPromo(`${candidate.title} ${bodyText}`);
 
   if (hasRequest) score += 2.2;
   if (hasSwitch) score += 2.1;
@@ -168,9 +187,11 @@ function scoreCandidateHeuristically(
     score += 0.5;
   }
 
-  const matchedCompetitor = profile.competitors.find((comp) =>
-    text.includes(comp.toLowerCase())
-  );
+  const matchedCompetitor = profile.competitors.find((comp) => {
+    const clean = comp.toLowerCase().trim();
+    const compact = clean.replace(/\s+/g, "");
+    return text.includes(clean) || (compact.length >= 4 && text.replace(/\s+/g, "").includes(compact));
+  });
   if (matchedCompetitor) score += 1.1;
 
   const matchedKeyword = profile.painKeywords.find((kw) =>
@@ -197,10 +218,11 @@ function scoreCandidateHeuristically(
     !hasCategoryMatch &&
     !mentionsProduct
   ) {
-    score -= 0.9;
+    score -= 3.2;
   }
 
   if (hasNoise) score -= 2.4;
+  if (hasSelfPromo) score = Math.min(score - 3.8, 4.4);
 
   let intentType: IntentType = "Tool Request";
   if (hasSwitch || matchedCompetitor) {
@@ -434,7 +456,8 @@ export async function scoreCandidates(
   const systemPrompt = [
     `Evaluate threads for buying intent for ${profile.productName} (${profile.oneLiner}).`,
     "Return JSON: { results: [{ id, score, fitScore, urgencyScore, intentType, buyerStage, matchReason, replyAngle, supportingQuote }], marketBrief: { topPains: [{ label, leadIds }], switchingCatalyst } }.",
-    "- score/fitScore/urgencyScore: 1.0-10.0 (9+: active ask/switch; 7.5-8.9: strong pain; 5.2-7.4: moderate; <5.2: noise/job/news).",
+    "- score/fitScore/urgencyScore: 1.0-10.0 (9+: active ask/switch; 7.5-8.9: strong pain; 5.2-7.4: moderate; <5.2: noise/job/news/off-topic).",
+    "- STRICT ANTI-SHILL RULE: Score <= 3.5 for ANY stealth self-promotion, affiliate link/commission disclosure ('Disclosure: I run...', 'may earn a commission'), 'I built an alternative', 'check out my tool', or hype shill ('I found a new and unique alternative... It's magic'). Genuine frustrated buyers ALWAYS outscore promoters.",
     "- intentType: 'Tool Request' | 'Competitor Switch' | 'Pain Point'.",
     "- buyerStage: 'Evaluating Now' | 'Comparing Options' | 'Exploring'.",
     "- For score >= 5.2: concise matchReason (<=100 chars), non-promotional 1-line replyAngle (<=115 chars), & verbatim supportingQuote (<=120 chars, or null). For < 5.2, set null.",
@@ -462,7 +485,7 @@ export async function scoreCandidates(
   const llmResult = await callStructuredJson<LlmScorerResponse>(
     systemPrompt,
     userPrompt,
-    11_500,
+    14_500,
     trace && { ...trace, name: "score_candidates" }
   );
 
@@ -484,7 +507,12 @@ export async function scoreCandidates(
         typeof llmItem.score === "number" &&
         Number.isFinite(llmItem.score)
       ) {
-        const cleanScore = clampScore(llmItem.score);
+        const rawScore = clampScore(llmItem.score);
+        const cleanScore = isStealthSelfPromo(
+          `${candidate.title} ${candidate.fullBodyPreview || candidate.snippet}`
+        )
+          ? Math.min(rawScore, 4.2)
+          : rawScore;
         const fitScore =
           typeof llmItem.fitScore === "number" &&
           Number.isFinite(llmItem.fitScore)

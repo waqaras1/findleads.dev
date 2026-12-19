@@ -1365,6 +1365,7 @@ export function DashboardShell({
       authorHeadline: lead.authorHeadline ?? null,
       community: lead.community,
       title: lead.title,
+      snippet: lead.snippet,
       url: lead.url,
     });
 

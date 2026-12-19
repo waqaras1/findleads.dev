@@ -3,6 +3,7 @@ import {
   sanitizeExcludeKeywords,
 } from "./filters.ts";
 import {
+  fetchNativeBluesky,
   fetchNativeLinkedIn,
   fetchNativeReddit,
   fetchNativeX,
@@ -494,7 +495,15 @@ async function fetchSerperPlatform(
 
   const tasks = trimmedQueries.map(async (rawQuery) => {
     const fullQuery = `${prefix} (${rawQuery})${negativeSuffix}`;
-    const organic = await querySerper(apiKey, fullQuery, tbs);
+    let organic = await querySerper(apiKey, fullQuery, tbs);
+    // Google often lags indexing LinkedIn / Bluesky timestamps under qdr:w
+    if (
+      organic.length === 0 &&
+      tbs === "qdr:w" &&
+      (platform === "linkedin" || platform === "bluesky")
+    ) {
+      organic = await querySerper(apiKey, fullQuery, "qdr:m");
+    }
     return serperResultsToCandidates(organic, platform);
   });
 
@@ -1183,6 +1192,32 @@ export async function fetchAllPlatforms(
     }
   };
 
+  const runBlueskyTask = async (): Promise<RawCandidatePost[]> => {
+    try {
+      const [serperRes, nativeRes] = await Promise.allSettled([
+        runSerperRaw("bluesky", profile.queries.bluesky),
+        fetchNativeBluesky(profile, excludeKeywords),
+      ]);
+      const serperHits =
+        serperRes.status === "fulfilled" ? serperRes.value : [];
+      const nativeHits =
+        nativeRes.status === "fulfilled"
+          ? filterPlatformHits(nativeRes.value.candidates)
+          : [];
+      const merged = mergeAndDeduplicateCandidates(
+        [...serperHits, ...nativeHits],
+        profile.host,
+        excludeKeywords,
+        dismissedUrls
+      );
+      emit?.("bluesky", merged.length);
+      return merged;
+    } catch {
+      emit?.("bluesky", 0);
+      return [];
+    }
+  };
+
   const [
     redditRes,
     xRes,
@@ -1203,7 +1238,7 @@ export async function fetchAllPlatforms(
     runBigThreeTask("linkedin", profile.queries.linkedin, () =>
       fetchNativeLinkedIn(profile, timeWindow, excludeKeywords)
     ),
-    runSerperTask("bluesky", profile.queries.bluesky),
+    runBlueskyTask(),
     runSerperTask("github", profile.queries.github),
     runSerperTask("indiehackers", profile.queries.indiehackers),
     runHnTask(),

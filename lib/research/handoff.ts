@@ -144,13 +144,110 @@ export function extractCleanTopicFromTitle(title: string | null | undefined): st
     .slice(0, 140) || null;
 }
 
+const AUTO_GEN_REDDIT_HANDLE_RE = /^(?:u\/)?[A-Za-z]+[-_][A-Za-z]+[-_]?\d{2,5}$/i;
+
+const CLAIMED_BRAND_RE =
+  /(?:i\s+(?:run|built|founded|own|created)|my\s+(?:saas|startup|site|agency|company|tool|app))\s+(?:called\s+|named\s+)?([A-Z][A-Za-z0-9.\-]{2,28})/;
+
+const CLAIMED_DOMAIN_RE =
+  /\b([a-z0-9][a-z0-9-]{1,32}\.(?:com|io|ai|co|dev|app|net|org|so|xyz|tools))\b/i;
+
+const IGNORED_CLAIMED_DOMAINS = new Set([
+  "reddit.com",
+  "x.com",
+  "twitter.com",
+  "linkedin.com",
+  "github.com",
+  "youtube.com",
+  "youtu.be",
+  "instagram.com",
+  "facebook.com",
+  "tiktok.com",
+  "bsky.app",
+  "news.ycombinator.com",
+  "stackoverflow.com",
+  "indiehackers.com",
+  "medium.com",
+  "substack.com",
+  "google.com",
+  "imgur.com",
+  "gyazo.com",
+]);
+
+function extractClaimedBrandOrDomain(text: string): {
+  brand: string | null;
+  domain: string | null;
+} {
+  if (!text) return { brand: null, domain: null };
+
+  for (const m of text.matchAll(new RegExp(CLAIMED_DOMAIN_RE.source, "gi"))) {
+    const dom = m[1]?.toLowerCase().replace(/^www\./, "") ?? "";
+    if (dom && !IGNORED_CLAIMED_DOMAINS.has(dom)) {
+      return { brand: null, domain: dom };
+    }
+  }
+
+  const brandMatch = text.match(CLAIMED_BRAND_RE);
+  if (brandMatch?.[1]) {
+    const clean = brandMatch[1].replace(/[.,;:!?]+$/, "").trim();
+    if (clean.length >= 3 && !/^(?:The|Our|This|That|Some|Very|Just|Also|Here)$/i.test(clean)) {
+      return { brand: clean, domain: null };
+    }
+  }
+
+  return { brand: null, domain: null };
+}
+
+export function canResearchLeadAuthor(lead: {
+  platform?: string | null;
+  author?: string | null;
+  title?: string | null;
+  snippet?: string | null;
+  url?: string | null;
+}): boolean {
+  const platform = (lead.platform ?? "").toLowerCase().trim();
+  const rawAuthor = cleanInlineText(lead.author);
+
+  if (/^\[?(?:deleted|removed)\]?$/i.test(rawAuthor) || /^automoderator$/i.test(rawAuthor)) {
+    return false;
+  }
+
+  // Always allow platforms with real professional identities, bios, and domains
+  if (
+    platform === "linkedin" ||
+    platform === "x" ||
+    platform === "twitter" ||
+    platform === "github" ||
+    platform === "bluesky" ||
+    platform === "indiehackers"
+  ) {
+    return Boolean(rawAuthor || lead.url);
+  }
+
+  // Reddit, Hacker News, Stack Overflow: gate strictly behind an explicit claimed brand or domain
+  const text = `${lead.title ?? ""} ${lead.snippet ?? ""}`.trim();
+  const claimed = extractClaimedBrandOrDomain(text);
+  if (claimed.domain || claimed.brand) {
+    return true;
+  }
+
+  if (rawAuthor && AUTO_GEN_REDDIT_HANDLE_RE.test(rawAuthor)) {
+    return false;
+  }
+
+  return false;
+}
+
 export function extractAuthorFromLeadContext(
-  lead: LeadHandoffInput
+  lead: LeadHandoffInput & { snippet?: string | null }
 ): ExtractedLeadAuthor {
   let fullName: string | null = null;
   let handle: string | null = null;
   let derivedProfileUrl: string | null = lead.derivedProfileUrl?.trim() || null;
   const platformLabel = getPlatformLabel(lead);
+  const claimed = extractClaimedBrandOrDomain(
+    `${lead.title ?? ""} ${lead.snippet ?? ""}`
+  );
 
   // Preserve pre-extracted verified name if passed
   if (lead.extractedFullName && isPlausiblePersonName(lead.extractedFullName)) {
@@ -285,6 +382,14 @@ export function extractAuthorFromLeadContext(
     displayPrompt = safeHeadline
       ? `Research ${fullName} — ${safeHeadline}`
       : `Research ${fullName} (from ${platformLabel})`;
+  } else if (claimed.domain) {
+    displayPrompt = handle
+      ? `Research ${handle} (${claimed.domain})`
+      : `Research ${claimed.domain}`;
+  } else if (claimed.brand) {
+    displayPrompt = handle
+      ? `Research ${handle} (${claimed.brand})`
+      : `Research ${claimed.brand} founder (${platformLabel})`;
   } else if (handle) {
     displayPrompt = `Research ${handle} (${platformLabel})`;
   } else if (rawUrl) {

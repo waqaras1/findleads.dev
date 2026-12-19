@@ -17,6 +17,7 @@ import { isNoiseOrSelfPromo } from "./filters.ts";
 import { evaluateGeoCitationFit } from "./geo.ts";
 import {
   buildRedditSearchQuery,
+  expandCompetitorSpelling,
   parseApifyLinkedInPosts,
   parseNativeRedditComments,
   parseScrapeCreatorsLinkedInPosts,
@@ -25,7 +26,14 @@ import {
 } from "./native-fetchers.ts";
 import { buildCompetitorProfile } from "./profiler.ts";
 import { applyServerPaywall } from "./redact.ts";
-import { resolveVoyageRerankEndpoint } from "./reranker.ts";
+import {
+  applyDiversityCap,
+  resolveVoyageRerankEndpoint,
+} from "./reranker.ts";
+import {
+  isStealthSelfPromo,
+  scoreCandidateHeuristically,
+} from "./scorer.ts";
 import {
   isBlockedSsrfHost,
   isPrivateOrReservedIp,
@@ -574,6 +582,131 @@ test("LinkedIn native parsers extract author headlines from ScrapeCreators and A
   assert.equal(scPosts[0].author, "Maya Chen");
   assert.equal(scPosts[0].authorHeadline, "Head of Operations");
   assert.equal(scPosts[0].engagementCount, 15);
+
+  // Real ScrapeCreators schema: description + likeCount + commentCount + author.followers
+  const realShapePosts = parseScrapeCreatorsLinkedInPosts({
+    posts: [
+      {
+        url: "https://www.linkedin.com/posts/praveenax_opus-clip-alternative-activity-999",
+        description:
+          "Looking for an honest Opus Clip alternative that handles multi-speaker podcasts cleanly.",
+        datePublished: "2026-12-08T03:52:08.618Z",
+        author: { name: "Praveen Kumar", followers: 1591 },
+        likeCount: 18,
+        commentCount: 5,
+      },
+    ],
+  });
+  assert.equal(realShapePosts.length, 1);
+  assert.equal(realShapePosts[0].author, "Praveen Kumar");
+  assert.equal(realShapePosts[0].authorFollowers, 1591);
+  assert.equal(realShapePosts[0].engagementCount, 23);
+});
+
+test("expandCompetitorSpelling splits CamelCase and collapses spaced brands", () => {
+  const opus = expandCompetitorSpelling("OpusClip");
+  assert.ok(opus.includes("OpusClip"));
+  assert.ok(opus.includes("Opus Clip"));
+
+  const spaced = expandCompetitorSpelling("Opus Clip");
+  assert.ok(spaced.includes("Opus Clip"));
+  assert.ok(spaced.includes("OpusClip"));
+
+  const clickup = expandCompetitorSpelling("ClickUp");
+  assert.ok(clickup.includes("ClickUp"));
+  assert.ok(clickup.includes("Click Up"));
+});
+
+test("applyDiversityCap limits Reddit to <= 50% and reserves slots for X and LinkedIn", () => {
+  const makeCand = (platform: "reddit" | "x" | "linkedin", i: number, score: number) => ({
+    candidate: {
+      id: `${platform}-${i}`,
+      platform,
+      community: platform === "reddit" ? "r/SaaS" : platform === "x" ? "@user" : "LinkedIn",
+      author: null,
+      title: `${platform} item ${i}`,
+      snippet: `Snippet for ${platform} item ${i}`,
+      url: `https://example.com/${platform}/${i}`,
+      postedAt: "1d ago",
+      postedTimestamp: 1_700_000_000,
+      ranksOnGoogle: false,
+    },
+    score,
+  });
+
+  const ranked = [
+    ...Array.from({ length: 14 }, (_, i) => makeCand("reddit", i, 0.9 - i * 0.01)),
+    makeCand("x", 0, 0.35),
+    makeCand("x", 1, 0.32),
+    makeCand("linkedin", 0, 0.28),
+    makeCand("linkedin", 1, 0.25),
+  ];
+
+  const capped = applyDiversityCap(ranked, 10);
+  const redditCount = capped.filter((c) => c.platform === "reddit").length;
+  const xCount = capped.filter((c) => c.platform === "x").length;
+  const liCount = capped.filter((c) => c.platform === "linkedin").length;
+
+  assert.ok(redditCount <= 5, `expected reddit <= 5, got ${redditCount}`);
+  assert.equal(xCount, 2);
+  assert.equal(liCount, 2);
+});
+
+test("stealth self-promo and affiliate shills score lower than genuine buyers", () => {
+  const profile = {
+    url: "https://clipsastra.com",
+    host: "clipsastra.com",
+    productName: "ClipsAstra",
+    oneLiner: "AI video clipping for podcasts and creators",
+    category: "Video Editing & Content Repurposing",
+    competitors: ["OpusClip", "Munch"],
+    painKeywords: ["video clipping", "podcast shorts"],
+    isTechnical: false,
+    scanMode: "url" as const,
+    queries: { reddit: [], x: [], linkedin: [], hn: [], bluesky: [], github: [], indiehackers: [], stackoverflow: [] },
+  };
+
+  const shillText =
+    "Disclosure: I run SaaS Specs and links below may earn me a commission. Here is my OpusClip alternative.";
+  assert.equal(isStealthSelfPromo(shillText), true);
+
+  const shillScore = scoreCandidateHeuristically(
+    {
+      id: "shill-1",
+      platform: "reddit",
+      community: "r/SaaS",
+      author: "u/promo",
+      title: "OpusClip alternative comparison",
+      snippet: shillText,
+      url: "https://reddit.com/r/SaaS/comments/shill1/opus/",
+      postedAt: "1d ago",
+      postedTimestamp: 1_700_000_000,
+      ranksOnGoogle: false,
+    },
+    profile
+  );
+
+  const buyerScore = scoreCandidateHeuristically(
+    {
+      id: "buyer-1",
+      platform: "reddit",
+      community: "r/podcasting",
+      author: "u/creator",
+      title: "What's a cheaper alternative to OpusClip?",
+      snippet: "OpusClip pricing jumped and our podcast editing workflow takes hours. Looking for recommendations.",
+      url: "https://reddit.com/r/podcasting/comments/buyer1/opus/",
+      postedAt: "1d ago",
+      postedTimestamp: 1_700_000_000,
+      ranksOnGoogle: false,
+    },
+    profile
+  );
+
+  assert.ok(
+    shillScore.score < buyerScore.score,
+    `expected shill (${shillScore.score}) < buyer (${buyerScore.score})`
+  );
+  assert.ok(shillScore.score < 5.2, `expected shill below MIN_SCORE, got ${shillScore.score}`);
 });
 
 test("mergeAndDeduplicateCandidates preserves ranksOnGoogle while enriching native metadata", () => {

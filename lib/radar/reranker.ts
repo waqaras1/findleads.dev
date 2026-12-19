@@ -60,7 +60,10 @@ function formatCandidateDocument(candidate: RawCandidatePost): string {
   return text.replace(/\s+/g, " ").trim().slice(0, MAX_DOC_CHARS);
 }
 
-function applyDiversityCap(
+const MIN_DIVERSITY_FLOOR = 0.14;
+const RESERVED_SLOTS_PER_NON_REDDIT = 2;
+
+export function applyDiversityCap(
   ranked: Array<{ candidate: RawCandidatePost; score: number }>,
   topK: number
 ): RawCandidatePost[] {
@@ -72,34 +75,79 @@ function applyDiversityCap(
       ? qualified
       : ranked.slice(0, Math.min(MIN_KEPT_AFTER_THRESHOLD, ranked.length));
 
-  const targetCount = Math.min(topK, pool.length);
+  const targetCount = Math.min(topK, ranked.length);
   if (targetCount === 0) return [];
 
-  const uniquePlatforms = new Set(pool.map((entry) => entry.candidate.platform));
-  if (uniquePlatforms.size <= 1) {
+  const allUniquePlatforms = new Set(
+    ranked.map((entry) => entry.candidate.platform)
+  );
+  if (allUniquePlatforms.size <= 1) {
     return pool.slice(0, targetCount).map((entry) => entry.candidate);
   }
 
-  const maxPerPlatform = Math.max(2, Math.floor(targetCount * 0.6));
+  // Strictly cap any single platform (especially Reddit!) at <= 50% when other platforms exist
+  const maxPerPlatform = Math.max(2, Math.floor(targetCount * 0.5));
   const counts: Partial<Record<Platform, number>> = {};
+  const selectedIds = new Set<string>();
   const selected: RawCandidatePost[] = [];
-  const deferred: RawCandidatePost[] = [];
 
-  for (const entry of pool) {
-    const platform = entry.candidate.platform;
+  const trySelect = (candidate: RawCandidatePost): boolean => {
+    if (selectedIds.has(candidate.id) || selected.length >= targetCount) {
+      return false;
+    }
+    const platform = candidate.platform;
     const count = counts[platform] ?? 0;
-    if (count < maxPerPlatform) {
-      selected.push(entry.candidate);
-      counts[platform] = count + 1;
-      if (selected.length >= targetCount) break;
-    } else {
-      deferred.push(entry.candidate);
+    if (count >= maxPerPlatform) return false;
+    selected.push(candidate);
+    selectedIds.add(candidate.id);
+    counts[platform] = count + 1;
+    return true;
+  };
+
+  // Phase 1: Reserve 2 slots for every non-Reddit platform with candidates above MIN_DIVERSITY_FLOOR
+  const nonRedditBuckets = new Map<Platform, RawCandidatePost[]>();
+  for (const entry of ranked) {
+    const plat = entry.candidate.platform;
+    if (plat === "reddit" || entry.score < MIN_DIVERSITY_FLOOR) continue;
+    const list = nonRedditBuckets.get(plat) ?? [];
+    if (list.length < RESERVED_SLOTS_PER_NON_REDDIT) {
+      list.push(entry.candidate);
+      nonRedditBuckets.set(plat, list);
+    }
+  }
+  for (const list of nonRedditBuckets.values()) {
+    for (const candidate of list) {
+      trySelect(candidate);
     }
   }
 
-  for (const candidate of deferred) {
+  // Phase 2: Fill remaining budget by highest relevance score respecting the <= 50% cap
+  const deferred: RawCandidatePost[] = [];
+  for (const entry of pool) {
+    if (selectedIds.has(entry.candidate.id)) continue;
+    if (!trySelect(entry.candidate)) {
+      deferred.push(entry.candidate);
+    }
     if (selected.length >= targetCount) break;
-    selected.push(candidate);
+  }
+
+  // Phase 3: Only backfill with deferred single-platform items if total pool is below MIN_KEPT_AFTER_THRESHOLD
+  if (selected.length < targetCount) {
+    for (const entry of ranked) {
+      if (selected.length >= targetCount) break;
+      trySelect(entry.candidate);
+    }
+  }
+  if (selected.length < Math.min(MIN_KEPT_AFTER_THRESHOLD, targetCount)) {
+    for (const candidate of deferred) {
+      if (selected.length >= Math.min(MIN_KEPT_AFTER_THRESHOLD, targetCount)) {
+        break;
+      }
+      if (!selectedIds.has(candidate.id)) {
+        selected.push(candidate);
+        selectedIds.add(candidate.id);
+      }
+    }
   }
 
   return selected;

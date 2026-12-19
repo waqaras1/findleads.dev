@@ -18,7 +18,10 @@ import {
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
 } from "./utils.ts";
-import { extractAuthorFromLeadContext } from "./handoff.ts";
+import {
+  canResearchLeadAuthor,
+  extractAuthorFromLeadContext,
+} from "./handoff.ts";
 import {
   buildPriorityOwnerPatterns,
   decodeCloudflareEmail,
@@ -1144,5 +1147,82 @@ test("deduplicateSources collapses duplicate LinkedIn post URLs and hasVerifiedS
       updatedAt: "2026-12-19T00:00:00.000Z",
     }),
     false
+  );
+});
+
+test("canResearchLeadAuthor gates anonymous Reddit/HN handles while allowing identifiable founders", () => {
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "linkedin",
+      author: "LinkedIn Post",
+      url: "https://www.linkedin.com/posts/christine_123",
+    }),
+    true
+  );
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "x",
+      author: "@levelsio",
+      url: "https://x.com/levelsio/status/1",
+    }),
+    true
+  );
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "github",
+      author: "rauchg",
+      url: "https://github.com/vercel/next.js/issues/1",
+    }),
+    true
+  );
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "bluesky",
+      author: "@alice.bsky.social",
+      url: "https://bsky.app/profile/alice.bsky.social/post/abc",
+    }),
+    true
+  );
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "indiehackers",
+      author: "mark",
+      url: "https://www.indiehackers.com/post/abc",
+    }),
+    true
+  );
+
+  // Anonymous Reddit handles -> false!
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "reddit",
+      author: "u/Opposite_Account_796",
+      title: "Looking for a cheaper OpusClip alternative",
+      snippet: "Any suggestions for turning podcasts into clips?",
+      url: "https://www.reddit.com/r/podcasting/comments/abc/opus/",
+    }),
+    false
+  );
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "reddit",
+      author: "u/TheVinlow",
+      title: "Best AI video clipper?",
+      snippet: "Tired of manual editing hours.",
+      url: "https://www.reddit.com/r/videoediting/comments/def/clip/",
+    }),
+    false
+  );
+
+  // Reddit founder explicitly naming domain/company -> true!
+  assert.equal(
+    canResearchLeadAuthor({
+      platform: "reddit",
+      author: "u/Opposite_Account_796",
+      title: "Comparison of clipping tools",
+      snippet: "Disclosure: I run saasspecs.com and tested 5 clippers.",
+      url: "https://www.reddit.com/r/SaaS/comments/ghi/compare/",
+    }),
+    true
   );
 });

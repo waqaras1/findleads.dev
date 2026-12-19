@@ -72,6 +72,35 @@ function buildStableId(prefix: string, url: string): string {
   return `${prefix}-${digest}`;
 }
 
+export function expandCompetitorSpelling(name: string): string[] {
+  const clean = cleanText(name.replace(/["()]/g, ""));
+  if (!clean) return [];
+  const variants = new Set<string>([clean]);
+
+  // CamelCase -> spaced (e.g. "OpusClip" -> "Opus Clip", "ClickUp" -> "Click Up")
+  const spaced = clean
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (spaced && spaced.toLowerCase() !== clean.toLowerCase()) {
+    variants.add(spaced);
+  }
+
+  // Spaced two-word brand -> collapsed (e.g. "Opus Clip" -> "OpusClip")
+  const words = clean.split(" ").filter(Boolean);
+  if (words.length === 2 && words.every((w) => w.length >= 2 && /^[A-Za-z]+$/.test(w))) {
+    const joined = words
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join("");
+    if (joined.toLowerCase() !== clean.toLowerCase()) {
+      variants.add(joined);
+    }
+  }
+
+  return [...variants].slice(0, 3);
+}
+
 export function buildRedditSearchQuery(
   profile: ProductProfile,
   excludeKeywords: readonly string[] = []
@@ -96,13 +125,22 @@ export function buildXAdvancedQuery(
   timeWindow: TimeWindow,
   excludeKeywords: readonly string[]
 ): string {
-  const compA = profile.competitors[0]?.trim();
-  const compB = profile.competitors[1]?.trim();
+  const expandedTerms: string[] = [];
+  const seen = new Set<string>();
+  for (const comp of profile.competitors.slice(0, 2)) {
+    for (const variant of expandCompetitorSpelling(comp)) {
+      const lower = variant.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        expandedTerms.push(variant.includes(" ") ? `"${variant}"` : variant);
+      }
+    }
+  }
   const targets =
-    compA && compB
-      ? `("${compA}" OR "${compB}")`
-      : compA
-        ? `"${compA}"`
+    expandedTerms.length > 1
+      ? `(${expandedTerms.slice(0, 4).join(" OR ")})`
+      : expandedTerms.length === 1
+        ? expandedTerms[0]
         : `"${profile.category}"`;
 
   const sinceClause =
@@ -119,8 +157,8 @@ export function buildXAdvancedQuery(
 
   const parts = [
     targets,
-    "(alternative OR switching OR recommend OR pricing)",
-    "-filter:retweets lang:en",
+    "(alternative OR pricing OR expensive OR switching OR recommend OR vs)",
+    "-is:retweet -filter:retweets lang:en",
     sinceClause,
     exclusions,
   ].filter(Boolean);
@@ -134,13 +172,13 @@ export function buildLinkedInSearchQuery(
 ): string {
   const comp = profile.competitors[0]?.trim();
   const base = comp
-    ? `${comp} alternative recommend`
-    : `${profile.category} software recommend`;
+    ? `${comp} alternative`
+    : `${profile.category.split(/\s+/).slice(0, 3).join(" ")} software`;
   const exclusions = excludeKeywords
     .slice(0, 2)
     .map((word) => `-${word}`)
     .join(" ");
-  return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 180).trim();
+  return `${base}${exclusions ? ` ${exclusions}` : ""}`.slice(0, 120).trim();
 }
 
 function extractRedditList(payload: unknown): unknown[] {
@@ -596,11 +634,15 @@ export function parseScrapeCreatorsLinkedInPosts(
     if (!url || !url.includes("linkedin.com")) continue;
 
     const rawText =
-      typeof post.text === "string"
-        ? cleanText(post.text)
-        : typeof post.content === "string"
-          ? cleanText(post.content)
-          : "";
+      typeof post.description === "string"
+        ? cleanText(post.description)
+        : typeof post.text === "string"
+          ? cleanText(post.text)
+          : typeof post.content === "string"
+            ? cleanText(post.content)
+            : typeof post.commentary === "string"
+              ? cleanText(post.commentary)
+              : "";
     if (!rawText || rawText.length < 24) continue;
     if (matchesExcludedKeyword(rawText, excludeKeywords)) continue;
 
@@ -621,22 +663,37 @@ export function parseScrapeCreatorsLinkedInPosts(
         ? post.authorHeadline
         : typeof authorObj?.headline === "string"
           ? authorObj.headline
-          : "";
+          : typeof authorObj?.title === "string"
+            ? authorObj.title
+            : "";
     const authorHeadline = authorHeadlineRaw
       ? clampString(authorHeadlineRaw, 90)
       : null;
+    const authorFollowers =
+      typeof authorObj?.followers === "number" &&
+      Number.isFinite(authorObj.followers)
+        ? Math.round(authorObj.followers)
+        : null;
 
     const ts = parseTimestampSeconds(post.datePublished ?? post.timestamp);
     const postedAgo =
       typeof post.publishedTimeAgo === "string" && post.publishedTimeAgo.trim()
         ? post.publishedTimeAgo.trim().slice(0, 24)
         : formatRelativeSeconds(ts);
-    const commentsCount = Array.isArray(post.comments)
-      ? post.comments.length
-      : typeof post.numComments === "number"
-        ? post.numComments
-        : 0;
-    const likesCount = typeof post.numLikes === "number" ? post.numLikes : 0;
+    const commentsCount =
+      typeof post.commentCount === "number"
+        ? post.commentCount
+        : Array.isArray(post.comments)
+          ? post.comments.length
+          : typeof post.numComments === "number"
+            ? post.numComments
+            : 0;
+    const likesCount =
+      typeof post.likeCount === "number"
+        ? post.likeCount
+        : typeof post.numLikes === "number"
+          ? post.numLikes
+          : 0;
 
     results.push({
       id: buildStableId("linkedin", url),
@@ -644,6 +701,7 @@ export function parseScrapeCreatorsLinkedInPosts(
       community: authorName || "LinkedIn Post",
       author: authorName || null,
       authorHeadline,
+      authorFollowers,
       title: clampString(rawText, 135),
       snippet: clampString(rawText, 260),
       url,
@@ -737,12 +795,14 @@ export async function fetchNativeX(
   const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
   if (!apiKey) return { candidates: [], ok: false };
 
-  const params = new URLSearchParams({
-    query: buildXAdvancedQuery(profile, timeWindow, excludeKeywords),
-    queryType: timeWindow === "7d" ? "Latest" : "Top",
-  });
-
-  try {
+  const runXSearch = async (
+    windowArg: TimeWindow,
+    queryType: "Latest" | "Top"
+  ): Promise<NativeFetchResult> => {
+    const params = new URLSearchParams({
+      query: buildXAdvancedQuery(profile, windowArg, excludeKeywords),
+      queryType,
+    });
     const response = await fetch(
       `https://api.twitterapi.io/twitter/tweet/advanced_search?${params.toString()}`,
       {
@@ -765,6 +825,98 @@ export async function fetchNativeX(
       ),
       ok: true,
     };
+  };
+
+  try {
+    const initial = await runXSearch(
+      timeWindow,
+      timeWindow === "7d" ? "Latest" : "Top"
+    );
+    if (
+      timeWindow === "7d" &&
+      initial.ok &&
+      initial.candidates.length < 3
+    ) {
+      const broadened = await runXSearch("30d", "Top");
+      if (broadened.ok && broadened.candidates.length > initial.candidates.length) {
+        return broadened;
+      }
+    }
+    return initial;
+  } catch {
+    return { candidates: [], ok: false };
+  }
+}
+
+export async function fetchNativeBluesky(
+  profile: ProductProfile,
+  excludeKeywords: readonly string[] = []
+): Promise<NativeFetchResult> {
+  const comp = profile.competitors[0]?.trim();
+  const variants = comp ? expandCompetitorSpelling(comp) : [];
+  const rawQuery =
+    variants.length > 0
+      ? `${variants[0]} alternative`
+      : profile.category.split(/\s+/).slice(0, 3).join(" ");
+  if (!rawQuery) return { candidates: [], ok: false };
+
+  try {
+    const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=${encodeURIComponent(
+      rawQuery
+    )}&sort=latest&limit=12`;
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "FindLeadsRadar/1.0 (+https://findleads.dev)",
+      },
+      signal: AbortSignal.timeout(4_500),
+    });
+    if (!response.ok) return { candidates: [], ok: false };
+
+    const payload = (await response.json()) as {
+      posts?: Array<{
+        uri?: string;
+        indexedAt?: string;
+        author?: { handle?: string; displayName?: string };
+        record?: { text?: string; createdAt?: string };
+        likeCount?: number;
+        replyCount?: number;
+        repostCount?: number;
+      }>;
+    };
+
+    const candidates: RawCandidatePost[] = [];
+    for (const post of payload.posts ?? []) {
+      const handle = post.author?.handle?.trim();
+      const text = cleanText(post.record?.text ?? "");
+      if (!handle || text.length < 20) continue;
+      if (matchesExcludedKeyword(text, excludeKeywords)) continue;
+      const rkey = post.uri?.split("/").pop()?.trim();
+      if (!rkey) continue;
+      const postUrl = `https://bsky.app/profile/${handle}/post/${rkey}`;
+      const ts = parseTimestampSeconds(post.record?.createdAt ?? post.indexedAt);
+      const engagement =
+        (post.likeCount ?? 0) + (post.replyCount ?? 0) + (post.repostCount ?? 0);
+
+      candidates.push({
+        id: buildStableId("bsky", postUrl),
+        platform: "bluesky",
+        community: `@${handle}`,
+        author: `@${handle}`,
+        authorHeadline: post.author?.displayName?.trim() || null,
+        title: clampString(text, 135),
+        snippet: clampString(text, 260),
+        url: postUrl,
+        postedAt: formatRelativeSeconds(ts),
+        postedTimestamp: ts,
+        ranksOnGoogle: false,
+        engagementCount: Math.max(0, Math.round(engagement)),
+        fullBodyPreview: text.slice(0, 600),
+      });
+    }
+
+    return { candidates, ok: true };
   } catch {
     return { candidates: [], ok: false };
   }
@@ -839,7 +991,7 @@ export async function fetchNativeLinkedIn(
           "x-api-key": scKey,
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS + 500),
+        signal: AbortSignal.timeout(11_500),
       }
     );
     if (!response.ok) return { candidates: [], ok: false };

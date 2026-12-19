@@ -24,6 +24,7 @@ import {
 } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import { normalizeProductUrl } from "@/components/hero/HeroSection";
+import { canResearchLeadAuthor } from "@/lib/research/handoff";
 import {
   PLATFORM_DISPLAY_NAMES,
   type MonitorHitRecord,
@@ -900,7 +901,7 @@ export function DashboardMonitorsView({
                           <ExternalLinkIcon className="h-3.5 w-3.5" />
                         </a>
 
-                        {onFindContact && (
+                        {onFindContact && canResearchLeadAuthor(unlockedLead) && (
                           <button
                             type="button"
                             onClick={() => {

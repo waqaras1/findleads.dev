@@ -15,6 +15,7 @@ import {
 } from "@/components/icons/PlatformIcons";
 import { calculateSafeReplyRatio } from "@/lib/radar/brand-voice";
 import { buildPipelineCsv } from "@/lib/radar/csv";
+import { canResearchLeadAuthor } from "@/lib/research/handoff";
 import {
   ALL_PLATFORMS,
   PLATFORM_SHORT_NAMES,
@@ -655,7 +656,7 @@ export function DashboardPipelineView({
                             <ExternalLinkIcon className="h-3.5 w-3.5" />
                           </a>
 
-                          {onFindContact && (
+                          {onFindContact && canResearchLeadAuthor(lead) && (
                             <button
                               type="button"
                               onClick={() => onFindContact(lead)}

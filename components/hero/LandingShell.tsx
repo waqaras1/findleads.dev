@@ -18,6 +18,8 @@ import {
 } from "@/components/hero/PeekingRadarFrame";
 import { PricingSection } from "@/components/hero/PricingSection";
 import { ReplyStudioSection } from "@/components/hero/ReplyStudioSection";
+import { ContactAgentShowcase } from "@/components/landing/ContactAgentShowcase";
+import { PlatformPillarsStrip } from "@/components/landing/PlatformPillarsStrip";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
 import {
   identifyUser,
@@ -831,6 +833,26 @@ export function LandingShell() {
           <div className="relative">
             <div
               aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[300px]"
+              style={{
+                background:
+                  "radial-gradient(ellipse 65% 260px at 50% 4%, rgba(16, 185, 129, 0.04), transparent 72%)",
+              }}
+            />
+            <ContactAgentShowcase isAuthenticated={Boolean(user)} />
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative mt-20 h-px bg-white/[0.05]"
+          >
+            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
+            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+          </div>
+
+          <div className="relative">
+            <div
+              aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[280px]"
               style={{
                 background:
@@ -838,6 +860,7 @@ export function LandingShell() {
               }}
             />
             <ReplyStudioSection onPreviewReplyStudio={handlePreviewReplyStudio} />
+            <PlatformPillarsStrip />
           </div>
 
           <div

@@ -9,6 +9,7 @@ import {
 
 const NAV_LINKS = [
   { label: "Live Radar", href: "#radar" },
+  { label: "Contact Agent", href: "#contact-agent" },
   { label: "Reply Studio", href: "#reply-studio" },
   { label: "Pricing", href: "#pricing" },
 ] as const;

@@ -6,8 +6,12 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
+  ClaudeBurstIcon,
+  GeminiSparkIcon,
+  GoogleSearchIcon,
   HackerNewsIcon,
   LinkedInIcon,
+  OpenAIMarkIcon,
   PlatformIcon,
   RedditIcon,
   XIcon,
@@ -32,9 +36,9 @@ const SAMPLE_PRESETS = [
 ] as const;
 
 const MICRO_PROOF_ITEMS = [
-  "No signup needed",
+  "No signup required",
   "Real live threads",
-  "First 3 leads free",
+  "Free 3 leads + 1 contact lookup",
 ] as const;
 
 const LEFT_SQUIRCLE_ITEMS: SquircleItem[] = [
@@ -319,10 +323,11 @@ export function HeroSection({
 
         <p
           style={{ animationDelay: "130ms" }}
-          className="fl-rise-in mx-auto mt-3.5 max-w-[540px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
+          className="fl-rise-in mx-auto mt-3.5 max-w-[600px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
         >
-          Paste any product URL to surface live buyer threads across 8 founder
-          and tech communities — with natural replies drafted in seconds.
+          Paste any product URL to surface live buyer threads across 8
+          communities, uncover verified contacts with our AI Contact Agent, and
+          draft human outreach in seconds.
         </p>
 
         <form
@@ -438,6 +443,37 @@ export function HeroSection({
               </li>
             ))}
           </ul>
+
+          <div className="mt-2.5 flex justify-center">
+            <div className="inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[12px] text-zinc-400">
+              <span className="text-zinc-500">Powered by</span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <GeminiSparkIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>Gemini 4</span>
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <ClaudeBurstIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>Claude 5.5</span>
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <OpenAIMarkIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>GPT-6.2</span>
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <GoogleSearchIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>Google Search</span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </section>

@@ -147,9 +147,9 @@ export function ClosingCtaSection({
               <EmeraldMetallicText>asking right now.</EmeraldMetallicText>
             </SectionHeadline>
 
-            <p className="mx-auto mt-3 max-w-[480px] text-balance text-[15px] leading-relaxed text-zinc-400">
-              Paste any product URL to see live buying threads across 8
-              communities in under 20 seconds.
+            <p className="mx-auto mt-3 max-w-[520px] text-balance text-[15px] leading-relaxed text-zinc-400">
+              Surface live buyer threads across 8 communities, find verified
+              contacts with frontier AI, and close deals in one workspace.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">

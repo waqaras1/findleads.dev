@@ -53,6 +53,14 @@ export function Footer({ onOpenUpgrade }: FooterProps) {
             </li>
             <li>
               <a
+                href="#contact-agent"
+                className="transition-colors hover:text-white"
+              >
+                Contact Agent
+              </a>
+            </li>
+            <li>
+              <a
                 href="#reply-studio"
                 className="transition-colors hover:text-white"
               >
@@ -62,11 +70,6 @@ export function Footer({ onOpenUpgrade }: FooterProps) {
             <li>
               <a href="#pricing" className="transition-colors hover:text-white">
                 Pricing
-              </a>
-            </li>
-            <li>
-              <a href="#top" className="transition-colors hover:text-white">
-                Scan a URL
               </a>
             </li>
           </ul>
@@ -79,18 +82,18 @@ export function Footer({ onOpenUpgrade }: FooterProps) {
           <ul className="mt-3.5 space-y-2.5 text-[13px] text-zinc-400">
             <li>
               <Link
-                href="/dashboard"
+                href="/dashboard?view=research"
                 className="transition-colors hover:text-white"
               >
-                Dashboard
+                Live Mailbox Check
               </Link>
             </li>
             <li>
               <Link
-                href="/dashboard"
+                href="/dashboard?view=monitors"
                 className="transition-colors hover:text-white"
               >
-                Competitor Search
+                24/7 Monitors
               </Link>
             </li>
             <li>

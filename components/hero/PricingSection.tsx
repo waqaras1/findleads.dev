@@ -18,8 +18,12 @@ import {
 } from "@/components/hero/SectionHeadline";
 import {
   CheckIcon,
+  ClaudeBurstIcon,
+  GeminiSparkIcon,
+  GoogleSearchIcon,
   HackerNewsIcon,
   LinkedInIcon,
+  OpenAIMarkIcon,
   PlatformIcon,
   RedditIcon,
   XIcon,
@@ -40,17 +44,30 @@ const PRICING_SQUIRCLE_ITEMS: SquircleItem[] = [
 ];
 
 const FREE_FEATURES = [
-  "Scan any product URL",
+  "Scan any product URL across 3 communities",
   "First 3 live buyer threads unlocked",
-  "1 reply draft per session",
-  "Works without creating an account",
+  "1 free AI Reply Studio draft",
+  "1 free AI Contact Agent lookup",
+  "Browse without creating an account",
 ] as const;
 
 const PRO_FEATURES = [
-  "Every live buyer thread & direct link unlocked",
-  "Unlimited Reply Studio drafts in all 3 tones",
-  "Dedicated workspace & lead pipeline (New, Replied, Won)",
-  "Daily or instant high-intent alerts",
+  {
+    text: "All 8 buyer communities unlocked + real-time intent scoring",
+  },
+  {
+    text: "AI Contact Research Agent — 100 verified lookups/mo",
+  },
+  {
+    text: "Switch between Gemini 4, Claude 5.5 & GPT-6.2 + Google Search",
+    showModelIcons: true,
+  },
+  {
+    text: "Unlimited Reply Studio drafts & saved Brand Voice",
+  },
+  {
+    text: "24/7 autonomous monitors (Email, Slack, Discord) + Pipeline CRM & CSV",
+  },
 ] as const;
 
 const PLATFORM_HINTS: Record<Platform, string> = {
@@ -116,6 +133,10 @@ export function PricingSection({
             />{" "}
             <EmeraldMetallicText>real buyers show up.</EmeraldMetallicText>
           </SectionHeadline>
+          <p className="mx-auto mt-3.5 max-w-[580px] text-balance text-[14.5px] leading-relaxed text-zinc-400">
+            One $29/mo workspace replacing $99/mo social listening and $49/mo
+            contact enrichment.
+          </p>
         </div>
       </ScrollReveal>
 
@@ -252,9 +273,22 @@ export function PricingSection({
 
               <ul className="mb-7 flex-1 space-y-3 text-[13.5px] text-zinc-200">
                 {PRO_FEATURES.map((feature) => (
-                  <li key={feature} className="flex items-start gap-2.5">
+                  <li key={feature.text} className="flex items-start gap-2.5">
                     <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
-                    <span>{feature}</span>
+                    <span className="min-w-0">
+                      <span>{feature.text}</span>
+                      {"showModelIcons" in feature && feature.showModelIcons && (
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 flex items-center gap-2"
+                        >
+                          <GeminiSparkIcon className="h-3.5 w-3.5 shrink-0" />
+                          <ClaudeBurstIcon className="h-3.5 w-3.5 shrink-0" />
+                          <OpenAIMarkIcon className="h-3.5 w-3.5 shrink-0" />
+                          <GoogleSearchIcon className="h-3.5 w-3.5 shrink-0" />
+                        </span>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>

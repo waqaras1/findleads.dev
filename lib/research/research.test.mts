@@ -2,13 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildGroundedDeterministicHooks,
+  generateResearchTextWithModelChoice,
   sanitizeSynthesizedDossier,
 } from "./agent.ts";
+import {
+  callAnthropicText,
+  getResearchModelProviderOrder,
+  resolveAnthropicChatModel,
+} from "../radar/llm-models.ts";
 import {
   areNameTokensFuzzyMatch,
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   categorizeResearchError,
+  cleanAndDeduplicateDossiers,
   deduplicateSources,
   detectResearchInputPreview,
   extractExecutiveBriefOnly,
@@ -77,7 +84,7 @@ import {
   ensureRouterCompanyGroundedInPrompt,
   fallbackRouteTurn,
 } from "./router.ts";
-import type { LeadDossier } from "./types.ts";
+import type { DossierHistoryRecord, LeadDossier } from "./types.ts";
 
 test("parseEntityHints extracts LinkedIn, X, GitHub, Reddit, domains, and detects ambiguous single-word prompts", () => {
   const li = parseEntityHints(
@@ -1878,4 +1885,266 @@ test("buildSerperXRayResultFromHits deduplicates URLs and extracts socials, doma
   assert.deepEqual(bundle.candidateDomains, ["roycoughlan.com"]);
   assert.equal(bundle.emails.some((e) => e.email === "roy@roycoughlan.com"), true);
   assert.equal(bundle.citations.length, 2);
+});
+
+test("resolveAnthropicChatModel and callAnthropicText handle payload parsing and missing/error states", async () => {
+  const prevKey = process.env.ANTHROPIC_API_KEY;
+  const prevModel = process.env.ANTHROPIC_CHAT_MODEL;
+  try {
+    delete process.env.ANTHROPIC_CHAT_MODEL;
+    assert.equal(resolveAnthropicChatModel(), "claude-sonnet-5-5");
+    process.env.ANTHROPIC_CHAT_MODEL = "claude-opus-4-6";
+    assert.equal(resolveAnthropicChatModel(), "claude-opus-4-6");
+
+    delete process.env.ANTHROPIC_API_KEY;
+    const missing = await callAnthropicText({
+      system: "sys",
+      userPrompt: "hi",
+    });
+    assert.equal(missing, null);
+
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    const ok = await callAnthropicText({
+      system: "You are concise.",
+      userPrompt: "Say hi",
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            content: [
+              { type: "text", text: "Hello from Claude." },
+              { type: "other", text: "ignored" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )) as typeof fetch,
+    });
+    assert.equal(ok, "Hello from Claude.");
+
+    const failed = await callAnthropicText({
+      system: "sys",
+      userPrompt: "hi",
+      fetchImpl: (async () =>
+        new Response("unauthorized", { status: 401 })) as typeof fetch,
+    });
+    assert.equal(failed, null);
+  } finally {
+    if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevKey;
+    if (prevModel === undefined) delete process.env.ANTHROPIC_CHAT_MODEL;
+    else process.env.ANTHROPIC_CHAT_MODEL = prevModel;
+  }
+});
+
+test("model preference routing follows fallback ordering cleanly", async () => {
+  assert.deepEqual(getResearchModelProviderOrder("claude"), [
+    "claude",
+    "gemini",
+    "openai",
+  ]);
+  assert.deepEqual(getResearchModelProviderOrder("openai"), [
+    "openai",
+    "gemini",
+    "claude",
+  ]);
+  assert.deepEqual(getResearchModelProviderOrder("auto"), [
+    "gemini",
+    "openai",
+    "claude",
+  ]);
+
+  const prevAnt = process.env.ANTHROPIC_API_KEY;
+  const prevGem = process.env.GEMINI_API_KEY;
+  const prevOai = process.env.OPENAI_API_KEY;
+  try {
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    process.env.GEMINI_API_KEY = "gem-test";
+    process.env.OPENAI_API_KEY = "oai-test";
+
+    const calledUrls: string[] = [];
+    const fallbackFromClaude = await generateResearchTextWithModelChoice({
+      modelChoice: "claude",
+      system: "sys",
+      userPrompt: "hi",
+      jsonMode: false,
+      fetchImpl: (async (url) => {
+        const u = String(url);
+        calledUrls.push(u);
+        if (u.includes("api.anthropic.com")) {
+          return new Response("boom", { status: 503 });
+        }
+        if (u.includes("generativelanguage.googleapis.com")) {
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Gemini fallback ok" }] } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("unexpected", { status: 500 });
+      }) as typeof fetch,
+    });
+    assert.equal(fallbackFromClaude.providerUsed, "gemini");
+    assert.equal(fallbackFromClaude.modelLabel, "Gemini 4");
+    assert.equal(fallbackFromClaude.text, "Gemini fallback ok");
+    assert.equal(calledUrls[0].includes("api.anthropic.com"), true);
+    assert.equal(calledUrls[1].includes("generativelanguage.googleapis.com"), true);
+
+    const openaiDirect = await generateResearchTextWithModelChoice({
+      modelChoice: "openai",
+      system: "sys",
+      userPrompt: "hi",
+      jsonMode: false,
+      googleGrounded: true,
+      fetchImpl: (async (url) => {
+        if (String(url).includes("api.openai.com")) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: "OpenAI direct ok" } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("unexpected", { status: 500 });
+      }) as typeof fetch,
+    });
+    assert.equal(openaiDirect.providerUsed, "openai");
+    assert.equal(openaiDirect.modelLabel, "GPT-6.2 · Google Search");
+  } finally {
+    if (prevAnt === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevAnt;
+    if (prevGem === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGem;
+    if (prevOai === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOai;
+  }
+});
+
+test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fabricated marketplace emails", () => {
+  const makeRec = (overrides: Partial<DossierHistoryRecord>): DossierHistoryRecord => ({
+    id: overrides.id ?? "1",
+    cacheKey: overrides.cacheKey ?? "v7:1",
+    inputQuery: overrides.inputQuery ?? "Roy Coughlan",
+    fullName: overrides.fullName ?? "Roy Coughlan",
+    headline: overrides.headline ?? "Podcast Coach",
+    companyName: overrides.companyName ?? null,
+    companyDomain: overrides.companyDomain ?? "roycoughlan.com",
+    location: null,
+    summary: "Host of 10 shows.",
+    bestEmail: overrides.bestEmail ?? "roy@roycoughlan.com",
+    bestEmailStatus: overrides.bestEmailStatus ?? "pattern",
+    dossier: {
+      cacheKey: overrides.cacheKey ?? "v7:1",
+      fullName: overrides.fullName ?? "Roy Coughlan",
+      headline: overrides.headline ?? "Podcast Coach",
+      companyName: overrides.companyName ?? null,
+      companyDomain: overrides.companyDomain ?? "roycoughlan.com",
+      location: null,
+      bioSummary: "Host of 10 shows.",
+      relationshipType: overrides.dossier?.relationshipType ?? "founder",
+      emails: overrides.dossier?.emails ?? [
+        {
+          email: "roy@roycoughlan.com",
+          status: "pattern",
+          source: "Domain pattern",
+          isGeneric: false,
+        },
+      ],
+      bestEmail:
+        overrides.dossier?.bestEmail !== undefined
+          ? overrides.dossier.bestEmail
+          : {
+              email: "roy@roycoughlan.com",
+              status: "pattern",
+              source: "Domain pattern",
+              isGeneric: false,
+            },
+      socials: overrides.dossier?.socials ?? {
+        linkedin: "https://www.linkedin.com/in/roy-coughlan",
+      },
+      recentSignals: [],
+      outreachHooks: [],
+      sources: [
+        {
+          title: "Roy Coughlan Official",
+          url: "https://roycoughlan.com",
+          kind: "website",
+        },
+      ],
+      updatedAt: overrides.updatedAt ?? "2026-12-19T12:00:00.000Z",
+    },
+    messages: [],
+    createdAt: overrides.createdAt ?? "2026-12-19T12:00:00.000Z",
+    updatedAt: overrides.updatedAt ?? "2026-12-19T12:00:00.000Z",
+  });
+
+  const royNew = makeRec({
+    id: "roy-new",
+    cacheKey: "v7:roy-new",
+    fullName: "Roy Coughlan",
+    updatedAt: "2026-12-19T15:00:00.000Z",
+  });
+  const royOld = makeRec({
+    id: "roy-old",
+    cacheKey: "v6:roy-old",
+    fullName: "Roy Coughlan PMP DTM",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  });
+  const gulfamLegacy = makeRec({
+    id: "gulfam-legacy",
+    cacheKey: "v5:gulfam",
+    fullName: "Gulfam Jokhio",
+    companyDomain: null,
+    bestEmail: "gulfam@fiverr.com",
+    bestEmailStatus: "catch_all",
+    updatedAt: "2026-12-17T10:00:00.000Z",
+    dossier: {
+      relationshipType: "freelancer",
+      emails: [
+        {
+          email: "gulfam@fiverr.com",
+          status: "catch_all",
+          source: "Domain pattern",
+          isGeneric: false,
+        },
+      ],
+      bestEmail: {
+        email: "gulfam@fiverr.com",
+        status: "catch_all",
+        source: "Domain pattern",
+        isGeneric: false,
+      },
+    } as LeadDossier,
+  });
+  const jordanA16z = makeRec({
+    id: "jordan-a16z",
+    cacheKey: "v7:jordan-a16z",
+    fullName: "Jordan Mazer",
+    companyDomain: "a16z.com",
+    updatedAt: "2026-12-19T11:00:00.000Z",
+  });
+  const jordanDesign = makeRec({
+    id: "jordan-design",
+    cacheKey: "v7:jordan-design",
+    fullName: "Jordan Mazer",
+    companyDomain: "jordanmazer.com",
+    updatedAt: "2026-12-19T10:00:00.000Z",
+  });
+
+  const cleaned = cleanAndDeduplicateDossiers([
+    royOld,
+    royNew,
+    gulfamLegacy,
+    jordanA16z,
+    jordanDesign,
+  ]);
+
+  assert.deepEqual(
+    cleaned.map((r) => r.id),
+    ["roy-new", "jordan-a16z", "jordan-design", "gulfam-legacy"]
+  );
+  const gulfam = cleaned.find((r) => r.id === "gulfam-legacy")!;
+  assert.equal(gulfam.bestEmail, null);
+  assert.equal(gulfam.bestEmailStatus, "not_found");
+  assert.equal(gulfam.dossier.bestEmail, null);
+  assert.equal(gulfam.dossier.emails.length, 0);
 });

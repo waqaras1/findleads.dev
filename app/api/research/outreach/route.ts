@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
-import { callStructuredJson } from "@/lib/radar/llm";
+import { normalizeResearchModelChoice } from "@/lib/radar/llm-models";
+import {
+  generateResearchTextWithModelChoice,
+  parseJsonFromModelText,
+} from "@/lib/research/agent";
 import { getDossierById, upsertDossierForUser } from "@/lib/research/store";
 import { buildStructuredOutreachDraft } from "@/lib/research/utils";
 
@@ -44,6 +48,7 @@ export async function POST(request: Request) {
     typeof body.customAngle === "string" && body.customAngle.trim()
       ? stripEmojis(body.customAngle).slice(0, 160)
       : null;
+  const modelChoice = normalizeResearchModelChoice(body.modelChoice);
 
   if (!dossierId) {
     return NextResponse.json(
@@ -99,23 +104,24 @@ export async function POST(request: Request) {
     outreachHooks: dossier.outreachHooks,
   });
 
-  const llmRes = await callStructuredJson<{ messageText?: string }>(
-    systemPrompt,
+  const llmGen = await generateResearchTextWithModelChoice({
+    modelChoice,
+    system: systemPrompt,
     userPrompt,
-    9_500,
-    {
-      name: "research_outreach_draft",
-      traceId: crypto.randomUUID(),
-      sessionId: record.id,
-      distinctId: ctx.user.id,
-    },
-    { tier: "reply" }
+    maxTokens: 900,
+    temperature: 0.35,
+    timeoutMs: 9_500,
+    jsonMode: true,
+    tier: "reply",
+  });
+  const parsedOutreach = parseJsonFromModelText<{ messageText?: string }>(
+    llmGen.text
   );
 
   let messageText =
-    typeof llmRes?.data?.messageText === "string" &&
-    llmRes.data.messageText.trim()
-      ? stripEmojis(llmRes.data.messageText)
+    typeof parsedOutreach?.messageText === "string" &&
+    parsedOutreach.messageText.trim()
+      ? stripEmojis(parsedOutreach.messageText)
       : "";
 
   if (!messageText) {
@@ -152,8 +158,10 @@ export async function POST(request: Request) {
   const savedMessage = {
     id: crypto.randomUUID(),
     role: "assistant" as const,
+    kind: "draft" as const,
     content: messageText,
     draft,
+    modelUsedLabel: llmGen.modelLabel,
     createdAt: new Date().toISOString(),
   };
 
@@ -170,6 +178,7 @@ export async function POST(request: Request) {
       channel,
       messageText,
       draft,
+      modelUsedLabel: llmGen.modelLabel,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

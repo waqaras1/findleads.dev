@@ -1,4 +1,7 @@
+import type { ResearchModelChoice } from "../radar/llm-models.ts";
 import type { Platform } from "../radar/types.ts";
+
+export type { ResearchModelChoice };
 
 export type EmailVerificationStatus =
   | "verified"
@@ -45,6 +48,7 @@ export interface ResearchInput {
   leadContext?: ResearchLeadContext;
   selectedCandidate?: SelectedCandidateContext;
   prefetchedSerpHits?: PrefetchedSerpHit[];
+  modelChoice?: ResearchModelChoice;
   forceRefresh?: boolean;
 }
 
@@ -211,6 +215,7 @@ export interface ResearchChatMessage {
   artifactDossier?: LeadDossier | null;
   candidates?: ResearchCandidateOption[] | null;
   errorMeta?: ResearchErrorMeta | null;
+  modelUsedLabel?: string | null;
   createdAt: string;
 }
 

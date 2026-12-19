@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
+import { normalizeResearchModelChoice } from "@/lib/radar/llm-models";
 import {
   buildDossierCacheKey,
   runConversationalChatTurn,
@@ -90,6 +91,7 @@ export async function POST(request: Request) {
       ? body.dossierId.trim()
       : undefined;
   const forceRefresh = body.forceRefresh === true;
+  const modelChoice = normalizeResearchModelChoice(body.modelChoice);
   const leadContext =
     body.leadContext && typeof body.leadContext === "object"
       ? (body.leadContext as ResearchLeadContext)
@@ -220,11 +222,12 @@ export async function POST(request: Request) {
         // ── 1. Natural Conversational Chat (NO steps, NO dossier panel, NO quota) ──
         if (decision.action === "chat") {
           send({ type: "mode", mode: "chat" });
-          const replyText = await runConversationalChatTurn({
+          const chatTurn = await runConversationalChatTurn({
             prompt,
             history: historyForRouter,
             activeDossier: existing?.dossier ?? null,
             brandVoice,
+            modelChoice,
             trace: {
               name: "conversational_chat_turn",
               traceId,
@@ -237,7 +240,8 @@ export async function POST(request: Request) {
             role: "assistant",
             kind: "chat",
             trace: null,
-            content: replyText,
+            content: chatTurn.reply,
+            modelUsedLabel: chatTurn.modelUsedLabel,
             createdAt: new Date().toISOString(),
           };
           send({ type: "message", message: assistantMsg });
@@ -265,6 +269,7 @@ export async function POST(request: Request) {
             dossier: existing.dossier,
             brandVoice,
             history: historyForRouter,
+            modelChoice,
             trace: {
               name: "lead_research_followup",
               traceId,
@@ -287,6 +292,7 @@ export async function POST(request: Request) {
                   }
                 : null,
             content: followUp.reply,
+            modelUsedLabel: followUp.modelUsedLabel ?? null,
             ...(followUp.draft ? { draft: followUp.draft } : {}),
             createdAt: new Date().toISOString(),
           };
@@ -476,6 +482,7 @@ export async function POST(request: Request) {
             leadContext,
             selectedCandidate,
             ...(prefetchedSerpHits.length > 0 ? { prefetchedSerpHits } : {}),
+            modelChoice,
             forceRefresh,
           },
           onStep: (step) => send({ type: "step", step }),
@@ -564,6 +571,7 @@ export async function POST(request: Request) {
             found: true,
           },
           artifactDossier: result.dossier,
+          modelUsedLabel: result.modelUsedLabel ?? null,
           createdAt: new Date().toISOString(),
         };
 

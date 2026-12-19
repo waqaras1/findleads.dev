@@ -6,18 +6,21 @@ import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
 import { ResearchMarkdown } from "@/components/dashboard/ResearchMarkdown";
 import {
   ArrowRightIcon,
+  AutoRouteIcon,
   BehanceIcon,
   BlueskyIcon,
   BookmarkIcon,
   CalendarBookIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClaudeBurstIcon,
   CopyIcon,
   DribbbleIcon,
   ExternalLinkIcon,
   FacebookIcon,
   FindLeadsMark,
   FiverrIcon,
+  GeminiSparkIcon,
   GitHubIcon,
   GlobeIcon,
   GoogleSearchIcon,
@@ -26,6 +29,7 @@ import {
   LockIcon,
   MailIcon,
   MailVerifyIcon,
+  OpenAIMarkIcon,
   PodcastIcon,
   RedditIcon,
   RefreshIcon,
@@ -46,6 +50,7 @@ import type {
   LeadDossier,
   OutreachDraftPayload,
   ResearchChatMessage,
+  ResearchModelChoice,
   ResearchTracePlatformId,
   ResearchTraceStep,
   SelectedCandidateContext,
@@ -97,7 +102,168 @@ interface DashboardResearchViewProps {
   ) => Promise<void>;
   onSaveToPipeline: (dossier: LeadDossier) => Promise<void>;
   onRetryFailedTurn?: (messageId: string, retryPrompt: string) => void;
+  modelChoice?: ResearchModelChoice;
+  onChangeModelChoice?: (next: ResearchModelChoice) => void;
+  availableModels?: Record<ResearchModelChoice, boolean>;
   onUpgradeCheckout: () => void;
+}
+
+const RESEARCH_MODEL_OPTIONS: Array<{
+  id: ResearchModelChoice;
+  label: string;
+  subtitle: string;
+}> = [
+  {
+    id: "auto",
+    label: "Auto",
+    subtitle: "Best mix · Google Search grounded",
+  },
+  {
+    id: "gemini",
+    label: "Gemini 4",
+    subtitle: "Google · Fast web synthesis",
+  },
+  {
+    id: "claude",
+    label: "Claude 5.5",
+    subtitle: "Anthropic · Natural human outreach",
+  },
+  {
+    id: "openai",
+    label: "GPT-6.2",
+    subtitle: "OpenAI · Concise briefs & strategy",
+  },
+];
+
+function ResearchModelIcon({
+  id,
+  className = "h-3.5 w-3.5",
+}: {
+  id: ResearchModelChoice;
+  className?: string;
+}) {
+  if (id === "gemini") return <GeminiSparkIcon className={className} />;
+  if (id === "claude") return <ClaudeBurstIcon className={className} />;
+  if (id === "openai") return <OpenAIMarkIcon className={className} />;
+  return <AutoRouteIcon className={className} />;
+}
+
+function ModelSelectorPopover({
+  value,
+  onChange,
+  availableModels,
+  disabled = false,
+}: {
+  value: ResearchModelChoice;
+  onChange: (next: ResearchModelChoice) => void;
+  availableModels: Record<ResearchModelChoice, boolean>;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const activeOption =
+    RESEARCH_MODEL_OPTIONS.find((opt) => opt.id === value) ??
+    RESEARCH_MODEL_OPTIONS[0];
+
+  return (
+    <div ref={wrapRef} className="relative shrink-0">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Select AI model (current: ${activeOption.label})`}
+        onClick={() => setOpen((prev) => !prev)}
+        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#14141A] px-2.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <ResearchModelIcon
+          id={activeOption.id}
+          className="h-3.5 w-3.5 shrink-0 text-zinc-300"
+        />
+        <span>{activeOption.label}</span>
+        <ChevronDownIcon
+          className={`h-3 w-3 shrink-0 text-zinc-500 transition-transform duration-150 ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Frontier AI models"
+          className="absolute bottom-full left-0 z-50 mb-2 w-[292px] rounded-xl border border-white/[0.10] bg-[#111115] p-1.5 text-left shadow-[0_20px_50px_-16px_rgba(0,0,0,0.95)] sm:left-auto sm:right-0"
+        >
+          {RESEARCH_MODEL_OPTIONS.map((option) => {
+            const isEnabled =
+              option.id === "auto" || Boolean(availableModels[option.id]);
+            const isSelected = option.id === value;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                disabled={!isEnabled}
+                onClick={() => {
+                  if (!isEnabled) return;
+                  onChange(option.id);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                  isSelected
+                    ? "bg-white/[0.07] text-white"
+                    : isEnabled
+                      ? "cursor-pointer text-zinc-200 hover:bg-white/[0.05] hover:text-white"
+                      : "cursor-not-allowed text-zinc-500 opacity-65"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#16161C] text-zinc-300">
+                    <ResearchModelIcon id={option.id} className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[12.5px] font-medium leading-tight">
+                      {option.label}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] leading-tight text-zinc-500">
+                      {option.subtitle}
+                    </p>
+                  </div>
+                </div>
+                {isSelected ? (
+                  <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                ) : !isEnabled ? (
+                  <span className="shrink-0 rounded border border-white/[0.08] bg-[#16161C] px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-zinc-500">
+                    Add key
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const LAUNCHPAD_EXAMPLES = [
@@ -455,6 +621,9 @@ export function DashboardResearchView({
   onDraftOutreach,
   onSaveToPipeline,
   onRetryFailedTurn,
+  modelChoice = "auto",
+  onChangeModelChoice,
+  availableModels = { auto: true, gemini: true, claude: false, openai: true },
   onUpgradeCheckout,
 }: DashboardResearchViewProps) {
   const [launchpadInput, setLaunchpadInput] = useState("");
@@ -933,54 +1102,105 @@ export function DashboardResearchView({
 
   const renderComposer = (className = "") => (
     <form onSubmit={handleComposerSubmit} className={className}>
-      <div className="flex items-center gap-2 rounded-2xl border border-white/[0.11] bg-[#111114]/95 p-2 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] transition-colors focus-within:border-white/[0.22]">
-        <OmniboxLeadingIcon preview={composerPreview} />
-        <input
-          ref={composerInputRef}
-          type="text"
-          value={composerInput}
-          disabled={isBusy}
-          onChange={(e) => setComposerInput(e.target.value)}
-          placeholder={
-            isStreaming
-              ? `Researching ${activeTargetLabel}...`
-              : isSending
-                ? "Waiting for response..."
-                : "Message FindLeads, ask a follow-up, or paste a LinkedIn URL..."
-          }
-          aria-label="Message Lead Research Agent"
-          className="min-w-0 flex-1 bg-transparent py-1 text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
-        />
-        {!isBusy && composerPreview.label && (
-          <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300 sm:inline-flex">
-            {composerPreview.label}
-          </span>
-        )}
-        {isBusy ? (
-          <button
-            type="submit"
-            className="fl-sweep [--sweep-bg:#1F1F26] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.14] bg-[#0E0E11] px-3.5 py-2 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.24]"
-          >
-            <span
-              aria-hidden="true"
-              className="h-2.5 w-2.5 rounded-[2px] bg-zinc-200"
-            />
-            <span>Stop</span>
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!composerInput.trim()}
-            className={
-              composerInput.trim()
-                ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-[12.5px] font-semibold text-[#04140D]"
-                : "inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-400"
+      <div className="rounded-2xl border border-white/[0.11] bg-[#111114]/95 p-2 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] transition-colors focus-within:border-white/[0.22]">
+        <div className="flex items-center gap-2">
+          <OmniboxLeadingIcon preview={composerPreview} />
+          <input
+            ref={composerInputRef}
+            type="text"
+            value={composerInput}
+            disabled={isBusy}
+            onChange={(e) => setComposerInput(e.target.value)}
+            placeholder={
+              isStreaming
+                ? `Researching ${activeTargetLabel}...`
+                : isSending
+                  ? "Waiting for response..."
+                  : "Message FindLeads, ask a follow-up, or paste a LinkedIn URL..."
             }
-          >
-            <span>Send</span>
-            <ArrowRightIcon className="h-3 w-3" />
-          </button>
-        )}
+            aria-label="Message Lead Research Agent"
+            className="min-w-0 flex-1 bg-transparent py-1 text-[14px] text-[#FAFAFA] placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500"
+          />
+          {!isBusy && composerPreview.label && (
+            <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300 md:inline-flex">
+              {composerPreview.label}
+            </span>
+          )}
+          <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+            {onChangeModelChoice && (
+              <ModelSelectorPopover
+                value={modelChoice}
+                onChange={onChangeModelChoice}
+                availableModels={availableModels}
+                disabled={isBusy}
+              />
+            )}
+            {isBusy ? (
+              <button
+                type="submit"
+                className="fl-sweep [--sweep-bg:#1F1F26] inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0E0E11] px-3 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.24]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-[2px] bg-zinc-200"
+                />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!composerInput.trim()}
+                className={
+                  composerInput.trim()
+                    ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold text-[#04140D]"
+                    : "inline-flex h-8 shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-zinc-400"
+                }
+              >
+                <span>Send</span>
+                <ArrowRightIcon className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile action bar (prevents squeezing the text input on 375px screens) */}
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 sm:hidden">
+          {onChangeModelChoice ? (
+            <ModelSelectorPopover
+              value={modelChoice}
+              onChange={onChangeModelChoice}
+              availableModels={availableModels}
+              disabled={isBusy}
+            />
+          ) : (
+            <span />
+          )}
+          {isBusy ? (
+            <button
+              type="submit"
+              className="fl-sweep [--sweep-bg:#1F1F26] inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0E0E11] px-3 text-[12px] font-medium text-zinc-200"
+            >
+              <span
+                aria-hidden="true"
+                className="h-2.5 w-2.5 rounded-[2px] bg-zinc-200"
+              />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!composerInput.trim()}
+              className={
+                composerInput.trim()
+                  ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold text-[#04140D]"
+                  : "inline-flex h-8 shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-zinc-400"
+              }
+            >
+              <span>Send</span>
+              <ArrowRightIcon className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       </div>
     </form>
   );
@@ -1296,18 +1516,25 @@ export function DashboardResearchView({
                 {structuredDraft.body}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] px-4 py-2.5">
-                {DRAFT_REFINEMENT_CHIPS.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    disabled={isBusy || outreachBusy}
-                    onClick={() => onSubmitPrompt(chip.prompt)}
-                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span>{chip.label}</span>
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DRAFT_REFINEMENT_CHIPS.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={isBusy || outreachBusy}
+                      onClick={() => onSubmitPrompt(chip.prompt)}
+                      className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.08] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.18] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>{chip.label}</span>
+                    </button>
+                  ))}
+                </div>
+                {msg.modelUsedLabel && (
+                  <span className="text-[11px] text-zinc-500">
+                    {msg.modelUsedLabel}
+                  </span>
+                )}
               </div>
             </div>
           );
@@ -1742,15 +1969,20 @@ export function DashboardResearchView({
                   </div>
                 )}
 
-              {/* Hover-revealed Copy action on regular assistant replies */}
+              {/* Subtle model attribution + hover-revealed Copy action on regular assistant replies */}
               {!artifact &&
                 msg.kind !== "not_found" &&
                 msg.kind !== "candidates" && (
-                <div className="flex items-center gap-2 pt-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {msg.modelUsedLabel && (
+                    <span className="text-[11px] text-zinc-500">
+                      {msg.modelUsedLabel}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void copyText(`reply-${msg.id}`, msg.content)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-zinc-500 opacity-0 transition-all duration-150 hover:bg-white/[0.05] hover:text-zinc-200 focus:opacity-100 group-hover:opacity-100"
                   >
                     {copiedKey === `reply-${msg.id}` ? (
                       <>
@@ -1856,6 +2088,11 @@ export function DashboardResearchView({
                   >
                     <span>Pre-Call Brief</span>
                   </button>
+                  {msg.modelUsedLabel && (
+                    <span className="ml-1 text-[11px] text-zinc-500">
+                      {msg.modelUsedLabel}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1923,7 +2160,7 @@ export function DashboardResearchView({
     return (
       <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-y-auto">
         {renderTopBar()}
-        <div className="relative flex-1 overflow-hidden px-4 pb-10 pt-8 sm:px-8 sm:pt-12">
+        <div className="relative flex-1 overflow-x-clip px-4 pb-10 pt-8 sm:px-8 sm:pt-12">
           <DashboardRadarArt />
 
           <div className="relative mx-auto flex w-full max-w-[920px] flex-col items-center text-center">
@@ -1970,10 +2207,10 @@ export function DashboardResearchView({
 
               <form
                 onSubmit={handleLaunchpadSubmit}
-                className="mt-7 w-full max-w-[740px]"
+                className="relative z-20 mt-7 w-full max-w-[740px]"
               >
-                <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-[#101014] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.95)] transition-all focus-within:border-white/[0.24]">
-                  <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+                <div className="rounded-2xl border border-white/[0.12] bg-[#101014] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.95)] transition-all focus-within:border-white/[0.24]">
+                  <div className="flex items-center gap-3 rounded-t-2xl px-4 pb-3 pt-3.5">
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.09] bg-white/[0.04]">
                       {launchpadPreview.kind === "linkedin" ? (
                         <LinkedInIcon className="h-4 w-4" />
@@ -2014,7 +2251,7 @@ export function DashboardResearchView({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0C0C10] px-4 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-white/[0.06] bg-[#0C0C10] px-4 py-2.5">
                     <div className="flex items-center gap-2 text-[11.5px] text-zinc-500">
                       <span className="inline-flex items-center gap-1.5">
                         <LinkedInIcon className="h-[13px] w-[13px]" />
@@ -2023,24 +2260,33 @@ export function DashboardResearchView({
                         <GlobeIcon className="h-[13px] w-[13px] text-zinc-400" />
                       </span>
                       <span className="hidden sm:inline">
-                        Live email verification
+                        Google Search · Live email verification
                       </span>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={!launchpadInput.trim()}
-                      className={
-                        launchpadInput.trim()
-                          ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-[#04140D]"
-                          : "inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-4 py-1.5 text-[12.5px] font-medium text-zinc-500"
-                      }
-                    >
-                      <span>
-                        {launchpadLooksLikeLookup ? "Find Contact" : "Ask"}
-                      </span>
-                      <ArrowRightIcon className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {onChangeModelChoice && (
+                        <ModelSelectorPopover
+                          value={modelChoice}
+                          onChange={onChangeModelChoice}
+                          availableModels={availableModels}
+                        />
+                      )}
+                      <button
+                        type="submit"
+                        disabled={!launchpadInput.trim()}
+                        className={
+                          launchpadInput.trim()
+                            ? "fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 text-[12.5px] font-semibold text-[#04140D]"
+                            : "inline-flex h-8 shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.06] px-4 text-[12.5px] font-medium text-zinc-500"
+                        }
+                      >
+                        <span>
+                          {launchpadLooksLikeLookup ? "Find Contact" : "Ask"}
+                        </span>
+                        <ArrowRightIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </form>

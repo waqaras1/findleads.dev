@@ -1,5 +1,6 @@
 import type {
   DiscoveredEmail,
+  DossierHistoryRecord,
   LeadDossier,
   LeadSocials,
   OutreachDraftPayload,
@@ -459,6 +460,115 @@ export function categorizeResearchError(err: unknown): {
     code: "unknown",
     message: "Live sources didn't respond cleanly for this lookup.",
   };
+}
+
+function sanitizeLegacyMarketplaceEmail(
+  record: DossierHistoryRecord
+): DossierHistoryRecord {
+  const rel = record.dossier.relationshipType;
+  const isFabricatedMarketplace = (
+    email: string | null | undefined,
+    status: string
+  ) => {
+    if (!email || !email.includes("@")) return false;
+    const dom = email.split("@")[1]?.toLowerCase() ?? "";
+    return (
+      isMarketplaceOrPlatformDomain(dom) &&
+      (status === "catch_all" || status === "pattern") &&
+      rel !== "employee"
+    );
+  };
+
+  const cleanedEmails = (record.dossier.emails ?? []).filter(
+    (e) => !isFabricatedMarketplace(e.email, e.status)
+  );
+  const currentBestInvalid =
+    record.dossier.bestEmail &&
+    isFabricatedMarketplace(
+      record.dossier.bestEmail.email,
+      record.dossier.bestEmail.status
+    );
+  const recordBestInvalid = isFabricatedMarketplace(
+    record.bestEmail,
+    record.bestEmailStatus
+  );
+
+  if (
+    !currentBestInvalid &&
+    !recordBestInvalid &&
+    cleanedEmails.length === (record.dossier.emails ?? []).length
+  ) {
+    return record;
+  }
+
+  const nextBest = currentBestInvalid
+    ? (cleanedEmails[0] ?? null)
+    : record.dossier.bestEmail;
+  const nextBestEmail = nextBest?.email ?? null;
+  const nextBestStatus: DossierHistoryRecord["bestEmailStatus"] =
+    nextBest && nextBest.status !== "invalid" ? nextBest.status : "not_found";
+
+  return {
+    ...record,
+    bestEmail: nextBestEmail,
+    bestEmailStatus: nextBestStatus,
+    dossier: {
+      ...record.dossier,
+      emails: cleanedEmails,
+      bestEmail: nextBest,
+    },
+  };
+}
+
+export function cleanAndDeduplicateDossiers(
+  records: DossierHistoryRecord[]
+): DossierHistoryRecord[] {
+  const sorted = [...records].sort(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+  );
+  const seenKeys = new Set<string>();
+  const result: DossierHistoryRecord[] = [];
+
+  for (const raw of sorted) {
+    if (
+      !hasVerifiedSubstance(raw.dossier) ||
+      isPlaceholderIdentityValue(raw.fullName) ||
+      isLegacyGreetingContactRow({
+        fullName: raw.fullName,
+        companyDomain: raw.companyDomain,
+        inputQuery: raw.inputQuery,
+      })
+    ) {
+      continue;
+    }
+
+    const sanitized = sanitizeLegacyMarketplaceEmail(raw);
+    const normalizedName = sanitized.fullName
+      ? normalizePersonSearchName(sanitized.fullName).cleanFullName.toLowerCase()
+      : "";
+    const normalizedDomain = (sanitized.companyDomain ?? "")
+      .toLowerCase()
+      .replace(/^www\./, "")
+      .trim();
+    const dedupKey = normalizedName
+      ? `${normalizedName}|${normalizedDomain}`
+      : sanitized.cacheKey;
+
+    if (seenKeys.has(dedupKey)) {
+      continue;
+    }
+    if (normalizedName && !normalizedDomain) {
+      const hasNewerWithName = [...seenKeys].some((k) =>
+        k.startsWith(`${normalizedName}|`)
+      );
+      if (hasNewerWithName) continue;
+    }
+
+    seenKeys.add(dedupKey);
+    result.push(sanitized);
+  }
+
+  return result;
 }
 
 function phoneticNormalizeToken(raw: string): string {

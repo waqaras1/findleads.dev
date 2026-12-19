@@ -1059,6 +1059,77 @@ export function CalendarBookIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function GeminiSparkIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M12 2.5c.45 5.1 4.4 9.05 9.5 9.5-5.1.45-9.05 4.4-9.5 9.5-.45-5.1-4.4-9.05-9.5-9.5 5.1-.45 9.05-4.4 9.5-9.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ClaudeBurstIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path d="M12 3v18M3.5 8l17 8M20.5 8l-17 8M7.5 4.2l9 15.6M16.5 4.2l-9 15.6" />
+    </svg>
+  );
+}
+
+export function OpenAIMarkIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <polygon points="12 2.75 20 7.35 20 16.65 12 21.25 4 16.65 4 7.35" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+export function AutoRouteIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="6" cy="18" r="2.2" />
+      <circle cx="18" cy="6" r="2.2" />
+      <circle cx="18" cy="18" r="2.2" />
+      <path d="M8.2 18h7.6M7.6 16.4l8.8-8.8" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

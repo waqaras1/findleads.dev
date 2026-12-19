@@ -39,6 +39,10 @@ import {
 } from "@/lib/analytics/posthog";
 import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
+import {
+  normalizeResearchModelChoice,
+  type ResearchModelChoice,
+} from "@/lib/radar/llm-models";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
 import { extractAuthorFromLeadContext } from "@/lib/research/handoff";
@@ -87,6 +91,7 @@ interface MePayload {
   alertWebhookUrl?: string | null;
   emailDigestEnabled?: boolean;
   brandVoice?: BrandVoiceProfile | null;
+  availableModels?: Record<ResearchModelChoice, boolean>;
 }
 
 interface DashboardShellProps {
@@ -176,7 +181,47 @@ export function DashboardShell({
     code?: string;
   } | null>(null);
   const [savingDossierId, setSavingDossierId] = useState<string | null>(null);
+  const [researchModelChoice, setResearchModelChoice] =
+    useState<ResearchModelChoice>("auto");
+  const [availableModels, setAvailableModels] = useState<
+    Record<ResearchModelChoice, boolean>
+  >({
+    auto: true,
+    gemini: true,
+    claude: false,
+    openai: true,
+  });
   const researchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const saved = window.localStorage.getItem("fl_research_model");
+        if (saved) {
+          setResearchModelChoice(normalizeResearchModelChoice(saved));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleChangeResearchModel = useCallback(
+    (next: ResearchModelChoice) => {
+      setResearchModelChoice(next);
+      try {
+        window.localStorage.setItem("fl_research_model", next);
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    []
+  );
 
   const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
   const [monitorHits, setMonitorHits] = useState<MonitorHitRecord[]>([]);
@@ -336,6 +381,9 @@ export function DashboardShell({
         }
         if (me.brandVoice !== undefined) {
           setBrandVoice(me.brandVoice);
+        }
+        if (me.availableModels) {
+          setAvailableModels(me.availableModels);
         }
         if (me.isPro) {
           setFreeRepliesRemaining(null);
@@ -1296,6 +1344,7 @@ export function DashboardShell({
               ? { selectedCandidate: options.selectedCandidate }
               : {}),
             ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+            modelChoice: researchModelChoice,
           }),
         });
 
@@ -1421,7 +1470,7 @@ export function DashboardShell({
         setResearchSteps([]);
       }
     },
-    [fetchDossiers, researchMessages]
+    [fetchDossiers, researchMessages, researchModelChoice]
   );
 
   const handleRetryFailedTurn = useCallback(
@@ -1524,12 +1573,14 @@ export function DashboardShell({
         body: JSON.stringify({
           dossierId: activeDossierId,
           channel,
+          modelChoice: researchModelChoice,
           ...(customAngle ? { customAngle } : {}),
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         messageText?: string;
         draft?: OutreachDraftPayload | null;
+        modelUsedLabel?: string | null;
         error?: string;
         code?: string;
       };
@@ -1547,6 +1598,7 @@ export function DashboardShell({
           role: "assistant",
           kind: "draft",
           content: data.messageText!,
+          modelUsedLabel: data.modelUsedLabel ?? null,
           ...(data.draft ? { draft: data.draft } : {}),
           createdAt: new Date().toISOString(),
         },
@@ -2240,6 +2292,9 @@ export function DashboardShell({
               onDeleteDossier={handleDeleteDossier}
               onSaveToPipeline={handleSaveDossierToPipeline}
               onRetryFailedTurn={handleRetryFailedTurn}
+              modelChoice={researchModelChoice}
+              onChangeModelChoice={handleChangeResearchModel}
+              availableModels={availableModels}
               onStopResearch={() => {
                 researchAbortRef.current?.abort();
                 setResearchSending(false);

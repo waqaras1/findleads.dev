@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/plan";
+import { getAvailableResearchModels } from "@/lib/radar/llm-models";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export async function GET() {
       alertWebhookUrl: ctx.alertWebhookUrl,
       brandVoice: ctx.brandVoice,
       emailDigestEnabled: ctx.emailDigestEnabled,
+      availableModels: getAvailableResearchModels(),
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

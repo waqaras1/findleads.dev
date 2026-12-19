@@ -1,5 +1,18 @@
 import crypto from "node:crypto";
-import { callStructuredJson, type LlmTraceContext } from "../radar/llm.ts";
+import {
+  buildGeminiGenerationConfig,
+  buildOpenAiChatBody,
+  callAnthropicText,
+  formatResearchModelLabel,
+  getResearchModelProviderOrder,
+  normalizeResearchModelChoice,
+  type ResearchModelChoice,
+  type ResearchModelProvider,
+  resolveAnthropicChatModel,
+  resolveGeminiModelChain,
+  resolveOpenAiModelChain,
+} from "../radar/llm-models.ts";
+import { type LlmTraceContext } from "../radar/llm.ts";
 import type { BrandVoiceProfile } from "../radar/types.ts";
 import {
   type AnchorIdentity,
@@ -364,6 +377,274 @@ export function buildGroundedDeterministicHooks(params: {
   return hooks.filter((h) => !BANNED_HOOK_RE.test(h)).slice(0, 3);
 }
 
+function stripJsonFencesLocal(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+}
+
+export function parseJsonFromModelText<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(stripJsonFencesLocal(raw)) as T;
+  } catch {
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(raw.slice(start, end + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function callSingleGeminiText(params: {
+  apiKey: string;
+  model: string;
+  system: string;
+  userPrompt: string;
+  maxTokens: number;
+  temperature: number;
+  timeoutMs: number;
+  jsonMode: boolean;
+  fetchFn: typeof fetch;
+}): Promise<string | null> {
+  try {
+    const generationConfig = buildGeminiGenerationConfig(params.model, {
+      temperature: params.temperature,
+      maxOutputTokens: params.maxTokens,
+    });
+    if (!params.jsonMode) {
+      delete generationConfig.responseMimeType;
+    }
+    const requestUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      params.model
+    )}:generateContent`;
+    const response = await params.fetchFn(requestUrl, {
+      method: "POST",
+      signal: AbortSignal.timeout(params.timeoutMs),
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: params.system }] },
+        contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
+        generationConfig,
+      }),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    return typeof text === "string" && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function callSingleOpenAiText(params: {
+  apiKey: string;
+  model: string;
+  system: string;
+  userPrompt: string;
+  maxTokens: number;
+  temperature: number;
+  timeoutMs: number;
+  jsonMode: boolean;
+  fetchFn: typeof fetch;
+}): Promise<string | null> {
+  try {
+    const body = buildOpenAiChatBody(
+      params.model,
+      params.system,
+      params.userPrompt,
+      {
+        temperature: params.temperature,
+        maxCompletionTokens: params.maxTokens,
+      }
+    );
+    if (!params.jsonMode) {
+      delete body.response_format;
+    }
+    const response = await params.fetchFn(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(params.timeoutMs),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = payload.choices?.[0]?.message?.content;
+    return typeof text === "string" && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateResearchTextWithModelChoice(params: {
+  modelChoice?: ResearchModelChoice;
+  system: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+  jsonMode?: boolean;
+  googleGrounded?: boolean;
+  tier?: "fast" | "reply";
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  text: string | null;
+  providerUsed: ResearchModelProvider | null;
+  modelLabel: string | null;
+}> {
+  const choice = normalizeResearchModelChoice(params.modelChoice);
+  const order = getResearchModelProviderOrder(choice);
+  const fetchFn = params.fetchImpl ?? fetch;
+  const maxTokens = params.maxTokens ?? 1200;
+  const temperature = params.temperature ?? 0.25;
+  const totalBudget = params.timeoutMs ?? 9_500;
+  const jsonMode = params.jsonMode ?? true;
+  const tier = params.tier ?? "reply";
+  const startedAt = Date.now();
+
+  for (const provider of order) {
+    const remainingMs = totalBudget - (Date.now() - startedAt);
+    if (remainingMs < 1_500) break;
+
+    if (provider === "claude") {
+      if (!process.env.ANTHROPIC_API_KEY?.trim()) continue;
+      const text = await callAnthropicText({
+        system: params.system,
+        userPrompt: params.userPrompt,
+        model: resolveAnthropicChatModel(),
+        maxTokens,
+        temperature,
+        timeoutMs: Math.min(remainingMs, 8_500),
+        fetchImpl: fetchFn,
+      });
+      if (text) {
+        return {
+          text,
+          providerUsed: "claude",
+          modelLabel: formatResearchModelLabel("claude", {
+            googleGrounded: params.googleGrounded,
+          }),
+        };
+      }
+      continue;
+    }
+
+    if (provider === "openai") {
+      const openaiKey = process.env.OPENAI_API_KEY?.trim();
+      if (!openaiKey) continue;
+      const models = resolveOpenAiModelChain(tier);
+      for (const model of models) {
+        const innerRemaining = totalBudget - (Date.now() - startedAt);
+        if (innerRemaining < 1_500) break;
+        const text = await callSingleOpenAiText({
+          apiKey: openaiKey,
+          model,
+          system: params.system,
+          userPrompt: params.userPrompt,
+          maxTokens,
+          temperature,
+          timeoutMs: Math.min(innerRemaining, 8_500),
+          jsonMode,
+          fetchFn,
+        });
+        if (text) {
+          return {
+            text,
+            providerUsed: "openai",
+            modelLabel: formatResearchModelLabel("openai", {
+              googleGrounded: params.googleGrounded,
+            }),
+          };
+        }
+      }
+      continue;
+    }
+
+    if (provider === "gemini") {
+      const geminiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!geminiKey) continue;
+      const models = resolveGeminiModelChain(tier);
+      for (let i = 0; i < models.length; i += 1) {
+        const model = models[i];
+        const innerRemaining = totalBudget - (Date.now() - startedAt);
+        if (innerRemaining < 1_500) break;
+        const budget =
+          i === 0 && models.length > 1 && innerRemaining >= 6_000
+            ? Math.min(4_500, innerRemaining - 2_000)
+            : innerRemaining;
+        const text = await callSingleGeminiText({
+          apiKey: geminiKey,
+          model,
+          system: params.system,
+          userPrompt: params.userPrompt,
+          maxTokens,
+          temperature,
+          timeoutMs: budget,
+          jsonMode,
+          fetchFn,
+        });
+        if (text) {
+          return {
+            text,
+            providerUsed: "gemini",
+            modelLabel: formatResearchModelLabel("gemini", {
+              googleGrounded: params.googleGrounded,
+            }),
+          };
+        }
+      }
+    }
+  }
+
+  return { text: null, providerUsed: null, modelLabel: null };
+}
+
+async function callStructuredJson<T>(
+  systemPrompt: string,
+  userPrompt: string,
+  timeoutMs = 10_000,
+  _trace?: LlmTraceContext,
+  options?: { tier?: "fast" | "reply"; modelChoice?: ResearchModelChoice }
+): Promise<{ data: T; provider: ResearchModelProvider; modelLabel: string | null } | null> {
+  const res = await generateResearchTextWithModelChoice({
+    modelChoice: options?.modelChoice ?? "auto",
+    system: systemPrompt,
+    userPrompt,
+    timeoutMs,
+    tier: options?.tier ?? "fast",
+    jsonMode: true,
+  });
+  const parsed = parseJsonFromModelText<T>(res.text);
+  if (parsed && res.providerUsed) {
+    return {
+      data: parsed,
+      provider: res.providerUsed,
+      modelLabel: res.modelLabel,
+    };
+  }
+  return null;
+}
+
 export async function runLeadResearchWaterfall(params: {
   input: ResearchInput;
   onStep?: (step: ResearchTraceStep) => void;
@@ -373,6 +654,7 @@ export async function runLeadResearchWaterfall(params: {
   clarifyingQuestion: string | null;
   dossier: LeadDossier | null;
   assistantMessage: string;
+  modelUsedLabel?: string | null;
   steps: ResearchTraceStep[];
 }> {
   const { input, onStep, trace } = params;
@@ -2578,20 +2860,28 @@ export async function runLeadResearchWaterfall(params: {
     leadThread: input.leadContext?.title ?? null,
   });
 
+  let synthesisModelLabel: string | null = null;
+  const googleGrounded = Boolean(groundingRes && groundingRes.chunks.length > 0);
   try {
-    const llmRes = await callStructuredJson<{
+    const llmRes = await generateResearchTextWithModelChoice({
+      modelChoice: input.modelChoice ?? "auto",
+      system: systemPrompt,
+      userPrompt,
+      maxTokens: 1200,
+      temperature: 0.25,
+      timeoutMs: 9_000,
+      jsonMode: true,
+      googleGrounded,
+      tier: "reply",
+    });
+    const parsed = parseJsonFromModelText<{
       bioSummary?: string;
       briefMarkdown?: string;
       outreachHooks?: string[];
-    }>(
-      systemPrompt,
-      userPrompt,
-      5_500,
-      trace && { ...trace, name: "synthesize_lead_dossier" },
-      { tier: "reply" }
-    );
-    if (llmRes?.data) {
-      llmSynthesis = llmRes.data;
+    }>(llmRes.text);
+    if (parsed) {
+      llmSynthesis = parsed;
+      synthesisModelLabel = llmRes.modelLabel;
     }
   } catch {
     llmSynthesis = null;
@@ -2631,6 +2921,9 @@ export async function runLeadResearchWaterfall(params: {
     clarifyingQuestion: null,
     dossier: finalDossier,
     assistantMessage: finalBriefMarkdown,
+    modelUsedLabel:
+      synthesisModelLabel ??
+      (googleGrounded ? formatResearchModelLabel("gemini", { googleGrounded: true }) : null),
     steps,
   };
 }
@@ -2648,14 +2941,16 @@ export async function runLeadFollowUpTurn(params: {
   dossier: LeadDossier;
   brandVoice?: BrandVoiceProfile | null;
   history: Array<{ role: "user" | "assistant"; content: string }>;
+  modelChoice?: ResearchModelChoice;
   trace?: LlmTraceContext;
 }): Promise<{
   switchToNewResearch: boolean;
   reply: string;
   steps: ResearchTraceStep[];
   draft?: OutreachDraftPayload | null;
+  modelUsedLabel?: string | null;
 }> {
-  const { prompt, dossier, brandVoice, history, trace } = params;
+  const { prompt, dossier, brandVoice, history, modelChoice } = params;
   const trimmed = prompt.trim();
 
   // If user dropped a brand-new LinkedIn URL or explicit "research X" instruction, trigger fresh waterfall
@@ -2765,17 +3060,21 @@ export async function runLeadFollowUpTurn(params: {
     recentHistory: history.slice(-6),
   });
 
-  const llmRes = await callStructuredJson<{ reply?: string }>(
-    systemPrompt,
+  const llmGen = await generateResearchTextWithModelChoice({
+    modelChoice: modelChoice ?? "auto",
+    system: systemPrompt,
     userPrompt,
-    9_500,
-    trace && { ...trace, name: "lead_research_followup" },
-    { tier: "reply" }
-  );
+    maxTokens: 1200,
+    temperature: 0.3,
+    timeoutMs: 9_500,
+    jsonMode: true,
+    tier: "reply",
+  });
+  const parsedFollowUp = parseJsonFromModelText<{ reply?: string }>(llmGen.text);
 
   let reply =
-    typeof llmRes?.data?.reply === "string" && llmRes.data.reply.trim()
-      ? stripEmojis(llmRes.data.reply)
+    typeof parsedFollowUp?.reply === "string" && parsedFollowUp.reply.trim()
+      ? stripEmojis(parsedFollowUp.reply)
       : "";
 
   if (!reply) {
@@ -2824,6 +3123,7 @@ export async function runLeadFollowUpTurn(params: {
     reply,
     steps,
     draft: draftChannel ? buildStructuredOutreachDraft(draftChannel, reply) : null,
+    modelUsedLabel: llmGen.modelLabel,
   };
 }
 
@@ -2832,9 +3132,10 @@ export async function runConversationalChatTurn(params: {
   history: Array<{ role: "user" | "assistant"; content: string }>;
   activeDossier?: LeadDossier | null;
   brandVoice?: BrandVoiceProfile | null;
+  modelChoice?: ResearchModelChoice;
   trace?: LlmTraceContext;
-}): Promise<string> {
-  const { prompt, history, activeDossier, brandVoice, trace } = params;
+}): Promise<{ reply: string; modelUsedLabel: string | null }> {
+  const { prompt, history, activeDossier, brandVoice, modelChoice } = params;
   const trimmed = prompt.trim();
 
   const systemPrompt = [
@@ -2877,29 +3178,43 @@ export async function runConversationalChatTurn(params: {
   });
 
   try {
-    const llmRes = await callStructuredJson<{ reply?: string }>(
-      systemPrompt,
+    const llmGen = await generateResearchTextWithModelChoice({
+      modelChoice: modelChoice ?? "auto",
+      system: systemPrompt,
       userPrompt,
-      7_500,
-      trace && { ...trace, name: "conversational_chat_turn" },
-      { tier: "reply" }
-    );
+      maxTokens: 900,
+      temperature: 0.4,
+      timeoutMs: 9_000,
+      jsonMode: true,
+      tier: "reply",
+    });
+    const parsed = parseJsonFromModelText<{ reply?: string }>(llmGen.text);
     const reply =
-      typeof llmRes?.data?.reply === "string"
-        ? stripEmojis(llmRes.data.reply)
-        : "";
+      typeof parsed?.reply === "string" ? stripEmojis(parsed.reply) : "";
     if (reply.length >= 2) {
-      return reply;
+      return { reply, modelUsedLabel: llmGen.modelLabel };
     }
   } catch {
     // Fall back safely to natural response below
   }
 
   if (/^(?:hi|hello|hey|yo|sup|whats?\s+up|what's\s+up)/i.test(trimmed)) {
-    return "Hey! Good to see you. Who are we looking into today, or want to sharpen an outreach angle?";
+    return {
+      reply:
+        "Hey! Good to see you. Who are we looking into today, or want to sharpen an outreach angle?",
+      modelUsedLabel: null,
+    };
   }
   if (/^thanks?|^thank\s+you/i.test(trimmed)) {
-    return "Anytime. Let me know who you want to pull up next or if you want to tweak a draft.";
+    return {
+      reply:
+        "Anytime. Let me know who you want to pull up next or if you want to tweak a draft.",
+      modelUsedLabel: null,
+    };
   }
-  return "Tell me what you're working on — I can research a prospect, verify their email, or help tighten your outreach copy.";
+  return {
+    reply:
+      "Tell me what you're working on — I can research a prospect, verify their email, or help tighten your outreach copy.",
+    modelUsedLabel: null,
+  };
 }

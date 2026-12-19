@@ -7,11 +7,8 @@ import type {
   ResearchChatMessage,
 } from "./types.ts";
 
-import {
-  hasVerifiedSubstance,
-  isLegacyGreetingContactRow,
-  isPlaceholderIdentityValue,
-} from "./utils.ts";
+import { cleanAndDeduplicateDossiers } from "./utils.ts";
+export { cleanAndDeduplicateDossiers };
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MEMORY_DOSSIERS = 150;
@@ -122,21 +119,12 @@ export async function listDossiersForUser(
         .select("*")
         .eq("user_id", userId)
         .order("updated_at", { ascending: false })
-        .limit(limit);
+        .limit(Math.max(limit * 2, 40));
 
       if (!error && Array.isArray(data)) {
-        const mapped = (data as unknown as LeadDossierRow[])
-          .map(mapDossierRow)
-          .filter(
-            (rec) =>
-              hasVerifiedSubstance(rec.dossier) &&
-              !isPlaceholderIdentityValue(rec.fullName) &&
-              !isLegacyGreetingContactRow({
-                fullName: rec.fullName,
-                companyDomain: rec.companyDomain,
-                inputQuery: rec.inputQuery,
-              })
-          );
+        const mapped = cleanAndDeduplicateDossiers(
+          (data as unknown as LeadDossierRow[]).map(mapDossierRow)
+        ).slice(0, limit);
         for (const rec of mapped) {
           putInMemoryStore(userId, rec);
         }
@@ -147,21 +135,11 @@ export async function listDossiersForUser(
     }
   }
 
-  return [...getMemoryStore().values()]
-    .filter(
-      (entry) =>
-        entry.userId === userId &&
-        hasVerifiedSubstance(entry.record.dossier) &&
-        !isPlaceholderIdentityValue(entry.record.fullName) &&
-        !isLegacyGreetingContactRow({
-          fullName: entry.record.fullName,
-          companyDomain: entry.record.companyDomain,
-          inputQuery: entry.record.inputQuery,
-        })
-    )
-    .map((entry) => entry.record)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .slice(0, limit);
+  return cleanAndDeduplicateDossiers(
+    [...getMemoryStore().values()]
+      .filter((entry) => entry.userId === userId)
+      .map((entry) => entry.record)
+  ).slice(0, limit);
 }
 
 export async function getDossierById(

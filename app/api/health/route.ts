@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getAvailableResearchModels } from "@/lib/radar/llm-models";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +20,11 @@ export async function GET() {
         millionVerifier: Boolean(process.env.MILLIONVERIFIER_API_KEY),
         icypeas: Boolean(process.env.ICYPEAS_API_KEY),
         llm: Boolean(
-          process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY
+          process.env.GEMINI_API_KEY ||
+            process.env.ANTHROPIC_API_KEY ||
+            process.env.OPENAI_API_KEY
         ),
+        availableModels: getAvailableResearchModels(),
         supabasePublic: Boolean(
           process.env.NEXT_PUBLIC_SUPABASE_URL &&
             process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY

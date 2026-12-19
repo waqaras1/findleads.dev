@@ -25,7 +25,10 @@ import type {
   ResearchLeadContext,
   SelectedCandidateContext,
 } from "@/lib/research/types";
-import { hasVerifiedSubstance } from "@/lib/research/utils";
+import {
+  hasVerifiedSubstance,
+  isMarketplaceOrPlatformName,
+} from "@/lib/research/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -512,7 +515,9 @@ export async function POST(request: Request) {
                 !(autoMatchedCandidate.headline ?? "")
                   .toLowerCase()
                   .includes(autoMatchedCandidate.companyName.toLowerCase())
-                  ? ` at ${autoMatchedCandidate.companyName}`
+                  ? isMarketplaceOrPlatformName(autoMatchedCandidate.companyName)
+                    ? ` · ${autoMatchedCandidate.companyName}`
+                    : ` at ${autoMatchedCandidate.companyName}`
                   : ""
               }${
                 autoMatchedCandidate.companyDomain

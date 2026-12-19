@@ -48,6 +48,7 @@ import type {
   RelationshipType,
   ResearchInput,
   ResearchSourceCitation,
+  ResearchTracePlatform,
   ResearchTraceStep,
 } from "./types.ts";
 import {
@@ -63,6 +64,7 @@ import {
   isPlaceholderIdentityValue,
   isSocialPlatformDomain,
   normalizeCitationUrl,
+  promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
   shouldAllowCorporateEmailGuessing,
@@ -511,6 +513,19 @@ export async function runLeadResearchWaterfall(params: {
   }
 
   // ── Phase 1A: Exact Anchor Lock ──────────────────────────────────────────
+  const initialPlatforms: ResearchTracePlatform[] = [
+    { id: "google", label: "Google", state: "scanning" },
+    { id: "linkedin", label: "LinkedIn", state: "scanning" },
+    ...(platformContextHint?.toLowerCase().includes("fiverr")
+      ? [{ id: "fiverr" as const, label: "Fiverr", state: "scanning" as const }]
+      : []),
+    ...(platformContextHint?.toLowerCase().includes("upwork")
+      ? [{ id: "upwork" as const, label: "Upwork", state: "scanning" as const }]
+      : []),
+    { id: "x", label: "X", state: "scanning" },
+    { id: "github", label: "GitHub", state: "scanning" },
+  ];
+
   emitStep({
     id: "profiles",
     label: "Checking public profiles",
@@ -518,6 +533,7 @@ export async function runLeadResearchWaterfall(params: {
     detail: hints.linkedinUrl
       ? `Locking ${extractLinkedInSlug(hints.linkedinUrl) || "LinkedIn"} anchor`
       : undefined,
+    platforms: initialPlatforms,
   });
 
   const explicitUserLinkedIn =
@@ -1562,6 +1578,14 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
+  // Promote verified marketplace, video & social profile URLs from corroborated citations FIRST
+  socials = promoteVerifiedSocialsFromCitations({
+    socials,
+    citations,
+    fullName,
+    lockedLinkedInSlug: anchor.linkedinSlug,
+  });
+
   const profileNames: string[] = [];
   if (socials.linkedin) profileNames.push("LinkedIn");
   if (socials.fiverr) profileNames.push("Fiverr");
@@ -1576,27 +1600,130 @@ export async function runLeadResearchWaterfall(params: {
   if (socials.tiktok) profileNames.push("TikTok");
   if (socials.website) profileNames.push("Website");
 
-  const profileDetail = anchor.headline
-    ? `Locked ${fullName || "profile"} · ${anchor.headline.slice(0, 42)}`
+  const normalizedStepHeadline = anchor.headline
+    ? sanitizeLeadHeadline(anchor.headline, input.prompt, null, fullName, companyName, null)
+    : null;
+  const profileDetail = normalizedStepHeadline
+    ? `Locked ${fullName || "profile"} · ${normalizedStepHeadline.slice(0, 42)}`
     : profileNames.length > 0
       ? fullName
         ? `Matched ${fullName} · ${profileNames.slice(0, 3).join(" & ")}`
         : `Matched ${profileNames.slice(0, 3).join(", ")}`
       : "Completed public profile pass";
 
+  const extractDiscoveredHosts = (): string[] => {
+    const hosts = new Set<string>();
+    const addHost = (rawUrl?: string | null) => {
+      if (!rawUrl || !rawUrl.startsWith("http")) return;
+      if (/vertexaisearch\.cloud\.google\.com/i.test(rawUrl)) return;
+      try {
+        const h = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, "");
+        if (h) hosts.add(h);
+      } catch {
+        // ignore invalid URL
+      }
+    };
+    if (companyDomain) hosts.add(companyDomain.toLowerCase().replace(/^www\./, ""));
+    for (const u of Object.values(socials)) addHost(u);
+    for (const c of citations) addHost(c.url);
+    return [...hosts].slice(0, 6);
+  };
+
+  const countCitationsFor = (needle: string): number =>
+    citations.filter((c) => c.url.toLowerCase().includes(needle)).length;
+
+  const step1Platforms: ResearchTracePlatform[] = [
+    {
+      id: "google",
+      label: "Google",
+      state: groundingRes || allSerperResults.length > 0 ? "found" : "checked",
+      count: citations.length || undefined,
+    },
+    {
+      id: "linkedin",
+      label: "LinkedIn",
+      state: socials.linkedin ? "found" : "checked",
+      count: countCitationsFor("linkedin.com") || undefined,
+    },
+    ...(socials.fiverr || platformContextHint?.toLowerCase().includes("fiverr")
+      ? [
+          {
+            id: "fiverr" as const,
+            label: "Fiverr",
+            state: socials.fiverr || countCitationsFor("fiverr.com") > 0 ? ("found" as const) : ("checked" as const),
+            count: countCitationsFor("fiverr.com") || undefined,
+          },
+        ]
+      : []),
+    ...(socials.upwork || platformContextHint?.toLowerCase().includes("upwork")
+      ? [
+          {
+            id: "upwork" as const,
+            label: "Upwork",
+            state: socials.upwork || countCitationsFor("upwork.com") > 0 ? ("found" as const) : ("checked" as const),
+            count: countCitationsFor("upwork.com") || undefined,
+          },
+        ]
+      : []),
+    ...(socials.youtube
+      ? [
+          {
+            id: "youtube" as const,
+            label: "YouTube",
+            state: "found" as const,
+            count: countCitationsFor("youtube.com") || undefined,
+          },
+        ]
+      : []),
+    ...(socials.instagram
+      ? [{ id: "instagram" as const, label: "Instagram", state: "found" as const }]
+      : []),
+    ...(socials.facebook
+      ? [{ id: "facebook" as const, label: "Facebook", state: "found" as const }]
+      : []),
+    {
+      id: "x",
+      label: "X",
+      state: socials.x ? "found" : "checked",
+    },
+    {
+      id: "github",
+      label: "GitHub",
+      state: socials.github ? "found" : "checked",
+    },
+  ];
+
   emitStep({
     id: "profiles",
     label: "Checking public profiles",
     status: "done",
     detail: profileDetail,
+    platforms: step1Platforms,
+    discoveredDomains: extractDiscoveredHosts(),
   });
 
   // ── Step 2: Crawl company domain, portfolio & RDAP ───────────────────────
+  const step2RunningPlatforms: ResearchTracePlatform[] = [
+    { id: "web", label: companyDomain || "Web", state: companyDomain || socials.website ? "scanning" : "checked" },
+    { id: "youtube", label: "YouTube", state: socials.youtube ? "found" : "scanning" },
+    { id: "instagram", label: "Instagram", state: socials.instagram ? "found" : "scanning" },
+    { id: "facebook", label: "Facebook", state: socials.facebook ? "found" : "scanning" },
+  ];
+  const matchedProfileCountBeforeStep2 = Object.values(socials).filter(Boolean).length;
   emitStep({
     id: "company",
     label: "Cross-referencing web & socials",
-    status: companyDomain || socials.website ? "running" : "skipped",
-    detail: companyDomain ?? socials.website ?? "No website domain resolved",
+    status: companyDomain || socials.website ? "running" : "done",
+    detail:
+      companyDomain ??
+      socials.website ??
+      (matchedProfileCountBeforeStep2 > 0
+        ? `Matched ${matchedProfileCountBeforeStep2} ${
+            matchedProfileCountBeforeStep2 === 1 ? "profile" : "profiles"
+          } across ${profileNames.slice(0, 3).join(", ")}`
+        : "No website domain resolved"),
+    platforms: step2RunningPlatforms,
+    discoveredDomains: extractDiscoveredHosts(),
   });
 
   const extraSubpageUrls: string[] = [];
@@ -1788,6 +1915,13 @@ export async function runLeadResearchWaterfall(params: {
     id: "email",
     label: "Scanning domain & verifying mailbox",
     status: "running",
+    platforms: [
+      { id: "mail", label: "Mailbox", state: "scanning" },
+      ...(companyDomain
+        ? [{ id: "web" as const, label: companyDomain, state: "scanning" as const }]
+        : []),
+    ],
+    discoveredDomains: extractDiscoveredHosts(),
   });
 
   const firstNameToken = fullName?.trim().split(/\s+/)[0] ?? "";
@@ -1848,17 +1982,40 @@ export async function runLeadResearchWaterfall(params: {
           hasMx: false,
         };
 
+  const emailSkippedForFreelancer =
+    !waterfallResult.bestEmail &&
+    !allowCorporateGuessing &&
+    (relationshipType === "freelancer" ||
+      relationshipType === "creator" ||
+      Boolean(platformContextHint));
+
   const emailDetail = waterfallResult.bestEmail
     ? `Found ${waterfallResult.bestEmail.email} (${formatEmailStatusLabel(
         waterfallResult.bestEmail.status
       )})`
-    : "No verified work email found";
+    : emailSkippedForFreelancer
+      ? `Skipped corporate guess (${
+          relationshipType === "creator" ? "creator" : "freelancer"
+        } profile)`
+      : "No verified work email found";
 
   emitStep({
     id: "email",
     label: "Scanning domain & verifying mailbox",
-    status: "done",
+    status: emailSkippedForFreelancer ? "skipped" : "done",
     detail: emailDetail,
+    platforms: [
+      {
+        id: "mail",
+        label: "Mailbox",
+        state: waterfallResult.bestEmail
+          ? "found"
+          : emailSkippedForFreelancer
+            ? "skipped"
+            : "checked",
+      },
+    ],
+    discoveredDomains: extractDiscoveredHosts(),
   });
 
   // ── Step 4: Synthesize grounded bio & hooks (zero hallucinated facts) ────
@@ -1985,10 +2142,10 @@ export async function runLeadResearchWaterfall(params: {
     "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate.",
     "When bestEmail is null, write natural human prose (e.g. 'No direct work email surfaced yet, so LinkedIn is the cleanest way in.'). NEVER print raw system strings like 'Primary contact: `None` (unavailable)'.",
     "bioSummary: Write a crisp 2-sentence plain-text overview about this person (<= 260 chars, zero emojis, zero markdown).",
-    "briefMarkdown: Write 2 to 4 crisp, natural conversational sentences like a sharp human researcher speaking beside the Contact Profile panel (strictly <= 105 words, zero emojis, zero bullet lists, 100% grounded in verified facts). DO NOT print headings like 'Key Findings' or rigid fields like 'Best route:', 'Active presence:', or 'Positioning angle:' because those details already appear in the Contact Profile card beside this chat.",
-    "RELATIONSHIP ACCURACY: If relationshipType is 'freelancer' or 'creator', NEVER say they 'work at Fiverr' or 'are employed by Upwork/YouTube'. Describe them accurately as a freelance specialist / creator on that platform (mentioning their own studio, ratings, tools/skills, and reachable profile channels when present in groundedReport).",
+    "briefMarkdown: Write 2 to 3 concrete, high-signal conversational sentences like a sharp human researcher speaking beside the Contact Profile panel (strictly <= 105 words, zero emojis, zero bullet lists, 100% grounded in verified facts). Draw naturally on skillsOrTools, location, studio/company name, and ALL verified reachable platforms (never just echoing the raw headline verbatim!). DO NOT print headings like 'Key Findings' or rigid fields like 'Best route:', 'Active presence:', or 'Positioning angle:'.",
+    "RELATIONSHIP ACCURACY: If relationshipType is 'freelancer' or 'creator', NEVER say they 'work at Fiverr' or 'are employed by Upwork/YouTube'. Describe them accurately as a freelance specialist / creator on that platform (mentioning their own studio, skills/tools, location, and reachable profile channels when present in groundedReport).",
     "Example founder style: \"Found **Nick Zarzycki**, Founder of **OneUpAI** (`oneupai.com`), where he builds concierge video and AI automation tools. Best route is `nick@oneupai.com` (catch-all) — with `start@oneupai.com` and `+1-833-663-8724` publicly listed as backups — or a direct note on LinkedIn.\"",
-    "Example freelancer style: \"Found **Gulfam Jokhio**, a freelance video editor and graphic designer active on Fiverr (running **Gulfam's Production**). Specializes in Premiere Pro, After Effects, and Photoshop. No direct email is publicly listed, so Fiverr, Facebook, or LinkedIn is the cleanest way to reach him.\"",
+    "Example freelancer style: \"Found **Gulfam Jokhio**, a Karachi-based freelance video editor and graphic designer active on Fiverr, LinkedIn, Instagram, and YouTube, specializing in video editing, filmmaking, and crowdfunding videos. No direct email is publicly listed, so reaching out via LinkedIn or Fiverr is the cleanest direct channel.\"",
     "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",
     "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
     'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',

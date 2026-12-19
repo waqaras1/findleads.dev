@@ -20,6 +20,7 @@ import {
   isLegacyGreetingContactRow,
   isMarketplaceOrPlatformDomain,
   looksLikeNewResearchTarget,
+  promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
   shouldAllowCorporateEmailGuessing,
@@ -488,7 +489,7 @@ test("sanitizeLeadHeadline rejects prompt URLs and extracts clean role from site
   );
   assert.equal(
     rejected,
-    "Graphic Designer | Web Designer | Branding Designer"
+    "Graphic Designer · Web Designer · Branding Designer"
   );
 
   assert.equal(
@@ -1534,4 +1535,60 @@ test("parseGoogleGroundingPayload extracts text + groundingChunks and handles mi
   assert.deepEqual(noMeta.webSearchQueries, []);
 
   assert.equal(parseGoogleGroundingPayload({}), null);
+});
+
+test("sanitizeLeadHeadline normalizes || pipes and title-cases lowercase job titles", () => {
+  assert.equal(
+    sanitizeLeadHeadline("Video Editor || Graphics Designer || Freelancer"),
+    "Video Editor · Graphics Designer · Freelancer"
+  );
+  assert.equal(
+    sanitizeLeadHeadline("computer scientist || video editor"),
+    "Computer Scientist · Video Editor"
+  );
+});
+
+test("parseEntityHints formats marketplace displayLabel with middot instead of 'at'", () => {
+  const hints = parseEntityHints("Gulfam Jokhio, Fiverr");
+  assert.equal(hints.displayLabel, "Gulfam Jokhio · Fiverr");
+  assert.equal(/at fiverr/i.test(hints.displayLabel), false);
+});
+
+test("promoteVerifiedSocialsFromCitations promotes Fiverr and corroborated YouTube channels", () => {
+  const promoted = promoteVerifiedSocialsFromCitations({
+    socials: { linkedin: "https://www.linkedin.com/in/gulfam-jokhio" },
+    fullName: "Gulfam Jokhio",
+    citations: [
+      {
+        title: "Gulfam Jokhio — Video Editing Gig",
+        url: "https://www.fiverr.com/gulfamjokhio/edit-your-video",
+        kind: "web",
+      },
+      {
+        title: "Gulfam Jokhio - YouTube",
+        url: "https://www.youtube.com/@gulfamjokhio3282",
+        kind: "web",
+      },
+      {
+        title: "Fiverr Categories",
+        url: "https://www.fiverr.com/categories/video-animation",
+        kind: "web",
+      },
+      {
+        title: "Random Unrelated Channel",
+        url: "https://www.youtube.com/@randomotheruser",
+        kind: "web",
+      },
+    ],
+  });
+  assert.equal(promoted.fiverr, "https://www.fiverr.com/gulfamjokhio");
+  assert.equal(promoted.youtube, "https://www.youtube.com/@gulfamjokhio3282");
+});
+
+test("buildStructuredOutreachDraft sets maxChars to 300 for LinkedIn notes and 280 for X DMs", () => {
+  const li = buildStructuredOutreachDraft("linkedin_note", "Hi Gulfam, loved your editing work.");
+  assert.equal(li.maxChars, 300);
+
+  const x = buildStructuredOutreachDraft("x_dm", "Hey Gulfam, quick question about your video editing.");
+  assert.equal(x.maxChars, 280);
 });

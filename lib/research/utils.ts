@@ -73,12 +73,16 @@ export function buildStructuredOutreachDraft(
   const wordSource = body || clean;
   const words = wordSource.split(/\s+/).filter(Boolean);
 
+  const maxChars =
+    channel === "linkedin_note" ? 300 : channel === "x_dm" ? 280 : undefined;
+
   return {
     channel,
     subject,
     body: body || clean,
     wordCount: words.length,
     charCount: (body || clean).length,
+    ...(maxChars ? { maxChars } : {}),
   };
 }
 
@@ -122,6 +126,52 @@ export function extractTitleFromSiteSnapshot(
   return value || null;
 }
 
+const SMALL_TITLE_WORDS = new Set([
+  "of",
+  "and",
+  "or",
+  "for",
+  "at",
+  "in",
+  "on",
+  "to",
+  "a",
+  "an",
+  "by",
+  "with",
+]);
+
+function normalizeHeadlineFormatting(raw: string): string {
+  const collapsed = raw
+    .replace(/\s*(?:\|{2,}|\/{2,}|\s\|\s)\s*/g, " · ")
+    .replace(/\s*·\s*/g, " · ")
+    .replace(/(?:\s*·\s*){2,}/g, " · ")
+    .replace(/^[·|,;:\s-]+|[·|,;:\s-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const segments = collapsed.split(" · ").map((segment) => {
+    const subParts = segment.split(/(\s*,\s*)/).map((part) => {
+      if (/^\s*,\s*$/.test(part)) return part;
+      const lettersOnly = part.replace(/[^a-zA-Z]/g, "");
+      if (lettersOnly.length >= 4 && part === part.toLowerCase()) {
+        return part
+          .split(" ")
+          .map((word, idx) => {
+            if (!word) return word;
+            if (idx > 0 && SMALL_TITLE_WORDS.has(word)) return word;
+            return word[0].toUpperCase() + word.slice(1);
+          })
+          .join(" ");
+      }
+      return part;
+    });
+    return subParts.join("");
+  });
+
+  return segments.join(" · ").slice(0, 110);
+}
+
 export function sanitizeLeadHeadline(
   raw?: string | null,
   originalPrompt?: string | null,
@@ -157,7 +207,7 @@ export function sanitizeLeadHeadline(
   };
 
   if (raw && !isRejected(raw)) {
-    return raw.replace(/\s+/g, " ").trim().slice(0, 96);
+    return normalizeHeadlineFormatting(raw);
   }
 
   // Only parse a personal site <title> if it explicitly contains the person's name
@@ -180,7 +230,7 @@ export function sanitizeLeadHeadline(
       );
       parsed = parsed.replace(/^[:|–—\s-]+|[:|–—\s-]+$/g, "").trim();
       if (parsed && !isRejected(parsed)) {
-        return parsed.slice(0, 96);
+        return normalizeHeadlineFormatting(parsed);
       }
     }
   }
@@ -787,6 +837,170 @@ export function shouldAllowCorporateEmailGuessing(params: {
   }
 
   return true;
+}
+
+export function promoteVerifiedSocialsFromCitations(params: {
+  socials: LeadSocials;
+  citations: ResearchSourceCitation[];
+  fullName?: string | null;
+  lockedLinkedInSlug?: string | null;
+}): LeadSocials {
+  const next: LeadSocials = { ...params.socials };
+  const nameTokens = (params.fullName ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3);
+
+  const corroboratesPerson = (text: string): boolean => {
+    if (nameTokens.length === 0) return true;
+    const lower = text.toLowerCase();
+    const hits = nameTokens.filter((tok) =>
+      fuzzyTextContainsToken(tok, lower)
+    ).length;
+    return hits >= Math.min(2, nameTokens.length);
+  };
+
+  for (const cite of params.citations) {
+    const url = cite.url?.trim();
+    if (!url || !url.startsWith("http")) continue;
+    if (/vertexaisearch\.cloud\.google\.com/i.test(url)) continue;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname.replace(/\/+$/, "");
+
+    if (!next.fiverr && (host === "fiverr.com" || host.endsWith(".fiverr.com"))) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:categories|gigs|search|cp|support|jobs|careers|about|investors|business|pro|stores|sellers|resources|blog|community|terms|privacy)$/i.test(
+          seg
+        ) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.fiverr = `https://www.fiverr.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (!next.upwork && (host === "upwork.com" || host.endsWith(".upwork.com"))) {
+      if (
+        /^\/(?:freelancers|agencies)\/[^/]+/i.test(path) &&
+        corroboratesPerson(`${path} ${cite.title}`)
+      ) {
+        next.upwork = `https://www.upwork.com${path}`;
+      }
+      continue;
+    }
+
+    if (!next.youtube && (host === "youtube.com" || host.endsWith(".youtube.com"))) {
+      const ytMatch = path.match(
+        /^\/(@[a-zA-Z0-9_.-]+|channel\/[^/]+|c\/[^/]+)(?:\/|$)/i
+      );
+      if (ytMatch?.[1] && corroboratesPerson(`${ytMatch[1]} ${cite.title}`)) {
+        next.youtube = `https://www.youtube.com/${ytMatch[1]}`;
+      }
+      continue;
+    }
+
+    if (!next.behance && (host === "behance.net" || host.endsWith(".behance.net"))) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:galleries|search|assets|joblist|hire|about)$/i.test(seg) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.behance = `https://www.behance.net/${seg}`;
+      }
+      continue;
+    }
+
+    if (!next.dribbble && (host === "dribbble.com" || host.endsWith(".dribbble.com"))) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:shots|designers|jobs|pro|about|search|tags)$/i.test(seg) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.dribbble = `https://dribbble.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (
+      !next.facebook &&
+      (host === "facebook.com" ||
+        host.endsWith(".facebook.com") ||
+        host === "m.facebook.com")
+    ) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,64})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:share|sharer|login|groups|pages|watch|events|marketplace|photo|reel)$/i.test(
+          seg
+        ) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.facebook = `https://www.facebook.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (
+      !next.instagram &&
+      (host === "instagram.com" || host.endsWith(".instagram.com"))
+    ) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.]{2,40})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:p|reel|reels|explore|stories|accounts|about)$/i.test(seg) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.instagram = `https://www.instagram.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (!next.tiktok && (host === "tiktok.com" || host.endsWith(".tiktok.com"))) {
+      const seg = path.match(/^\/(@[a-zA-Z0-9_.]+)(?:\/|$)/i)?.[1];
+      if (seg && corroboratesPerson(`${seg} ${cite.title}`)) {
+        next.tiktok = `https://www.tiktok.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (
+      !next.linkedin &&
+      !params.lockedLinkedInSlug &&
+      (host === "linkedin.com" || host.endsWith(".linkedin.com"))
+    ) {
+      const seg = path.match(/^\/in\/([a-zA-Z0-9\-_%]+)(?:\/|$)/i)?.[1];
+      if (seg && corroboratesPerson(`${seg} ${cite.title}`)) {
+        next.linkedin = `https://www.linkedin.com/in/${seg}`;
+      }
+      continue;
+    }
+
+    if (!next.github && (host === "github.com" || host.endsWith(".github.com"))) {
+      const seg = path.match(/^\/([a-zA-Z0-9-]{1,39})(?:\/|$)/)?.[1];
+      if (
+        seg &&
+        !/^(?:features|pricing|orgs|topics|explore|settings|login|signup)$/i.test(
+          seg
+        ) &&
+        corroboratesPerson(`${seg} ${cite.title}`)
+      ) {
+        next.github = `https://github.com/${seg}`;
+      }
+    }
+  }
+
+  return next;
 }
 
 export function isSocialPlatformDomain(domain: string | null | undefined): boolean {

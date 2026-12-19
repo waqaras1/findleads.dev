@@ -112,11 +112,34 @@ export interface LeadDossier {
   updatedAt: string;
 }
 
+export type ResearchTracePlatformId =
+  | "google"
+  | "linkedin"
+  | "x"
+  | "github"
+  | "fiverr"
+  | "upwork"
+  | "youtube"
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "web"
+  | "mail";
+
+export interface ResearchTracePlatform {
+  id: ResearchTracePlatformId;
+  label: string;
+  state: "scanning" | "found" | "checked" | "skipped";
+  count?: number;
+}
+
 export interface ResearchTraceStep {
   id: string;
   label: string;
   status: "running" | "done" | "skipped";
   detail?: string;
+  platforms?: ResearchTracePlatform[];
+  discoveredDomains?: string[];
 }
 
 export interface OutreachDraftPayload {
@@ -125,6 +148,7 @@ export interface OutreachDraftPayload {
   body: string;
   wordCount: number;
   charCount: number;
+  maxChars?: number;
 }
 
 export type ResearchMessageKind =

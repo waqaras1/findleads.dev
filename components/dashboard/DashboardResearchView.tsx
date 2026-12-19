@@ -19,10 +19,12 @@ import {
   FiverrIcon,
   GitHubIcon,
   GlobeIcon,
+  GoogleSearchIcon,
   InstagramIcon,
   LinkedInIcon,
   LockIcon,
   MailIcon,
+  MailVerifyIcon,
   RedditIcon,
   RefreshIcon,
   SpotifyIcon,
@@ -42,6 +44,7 @@ import type {
   LeadDossier,
   OutreachDraftPayload,
   ResearchChatMessage,
+  ResearchTracePlatformId,
   ResearchTraceStep,
   SelectedCandidateContext,
 } from "@/lib/research/types";
@@ -310,6 +313,41 @@ function ChannelLabel({
   if (channel === "cold_email") return <>Cold Email</>;
   if (channel === "linkedin_note") return <>LinkedIn Note</>;
   return <>X DM</>;
+}
+
+function TracePlatformIcon({
+  id,
+  className = "h-3 w-3 shrink-0",
+}: {
+  id: ResearchTracePlatformId;
+  className?: string;
+}) {
+  switch (id) {
+    case "google":
+      return <GoogleSearchIcon className={className} />;
+    case "linkedin":
+      return <LinkedInIcon className={className} />;
+    case "fiverr":
+      return <FiverrIcon className={className} />;
+    case "upwork":
+      return <UpworkIcon className={className} />;
+    case "youtube":
+      return <YouTubeIcon className={className} />;
+    case "instagram":
+      return <InstagramIcon className={className} />;
+    case "facebook":
+      return <FacebookIcon className={className} />;
+    case "tiktok":
+      return <TikTokIcon className={className} />;
+    case "x":
+      return <XIcon tone="light" className={className} />;
+    case "github":
+      return <GitHubIcon className={className} />;
+    case "mail":
+      return <MailVerifyIcon className={className} />;
+    default:
+      return <GlobeIcon className={className} />;
+  }
 }
 
 function getDossierAnchorUrl(dossier: LeadDossier | null): string | null {
@@ -924,6 +962,51 @@ export function DashboardResearchView({
     </form>
   );
 
+  const livePlatformStrip = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: ResearchTracePlatformId;
+        label: string;
+        state: "scanning" | "found" | "checked" | "skipped";
+        count?: number;
+      }
+    >();
+    for (const step of activeSteps) {
+      for (const plat of step.platforms ?? []) {
+        const prev = map.get(plat.id);
+        // Prefer 'found' > 'scanning' > 'checked' > 'skipped'
+        const rank = { found: 4, scanning: 3, checked: 2, skipped: 1 };
+        if (!prev || rank[plat.state] >= rank[prev.state]) {
+          map.set(plat.id, {
+            ...plat,
+            count: plat.count ?? prev?.count,
+          });
+        }
+      }
+    }
+    if (map.size === 0) {
+      return [
+        { id: "google" as const, label: "Google", state: "scanning" as const },
+        { id: "linkedin" as const, label: "LinkedIn", state: "scanning" as const },
+        { id: "x" as const, label: "X", state: "scanning" as const },
+        { id: "web" as const, label: "Web", state: "scanning" as const },
+        { id: "mail" as const, label: "Mailbox", state: "scanning" as const },
+      ];
+    }
+    return [...map.values()].slice(0, 8);
+  }, [activeSteps]);
+
+  const liveDiscoveredDomains = useMemo(() => {
+    const hosts = new Set<string>();
+    for (const step of activeSteps) {
+      for (const h of step.discoveredDomains ?? []) {
+        if (h) hosts.add(h);
+      }
+    }
+    return [...hosts].slice(0, 6);
+  }, [activeSteps]);
+
   const renderLiveProgressCard = () => (
     <div className="fl-step-enter overflow-hidden rounded-2xl border border-white/[0.10] bg-[#0D0D10]">
       <div className="flex items-center justify-between gap-2 px-4 py-3">
@@ -951,6 +1034,42 @@ export function DashboardResearchView({
         >
           <div className="fl-scan-beam absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent" />
         </div>
+      </div>
+
+      {/* Live Platform-Icon Scanning Strip */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.06] bg-[#0B0B0F] px-4 py-2.5">
+        {livePlatformStrip.map((plat) => (
+          <span
+            key={plat.id}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-all duration-300 ${
+              plat.state === "found"
+                ? "border-white/[0.14] bg-[#13131A] font-medium text-white"
+                : plat.state === "scanning"
+                  ? "border-white/[0.16] bg-white/[0.06] text-zinc-200"
+                  : "border-white/[0.06] bg-transparent text-zinc-500 opacity-75"
+            }`}
+          >
+            <TracePlatformIcon id={plat.id} className="h-3 w-3 shrink-0" />
+            <span>{plat.label}</span>
+            {plat.state === "scanning" ? (
+              <span
+                aria-hidden="true"
+                className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-[#10B981]"
+              />
+            ) : plat.state === "found" ? (
+              typeof plat.count === "number" && plat.count > 1 ? (
+                <span className="font-mono text-[10px] text-[#10B981]">
+                  {plat.count}
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="h-[5px] w-[5px] shrink-0 rounded-full bg-[#10B981]"
+                />
+              )
+            ) : null}
+          </span>
+        ))}
       </div>
 
       <div className="relative space-y-2 p-4">
@@ -1071,7 +1190,10 @@ export function DashboardResearchView({
           const countLabel =
             structuredDraft.channel === "cold_email"
               ? `${structuredDraft.wordCount} words`
-              : `${structuredDraft.charCount} / 280 chars`;
+              : `${structuredDraft.charCount} / ${
+                  structuredDraft.maxChars ??
+                  (structuredDraft.channel === "linkedin_note" ? 300 : 280)
+                } chars`;
 
           return (
             <div
@@ -1963,11 +2085,12 @@ export function DashboardResearchView({
   const availableOutreachChannels = profileLinks
     .filter(
       (p) =>
+        p.id === "linkedin" ||
         p.id === "fiverr" ||
         p.id === "upwork" ||
-        p.id === "linkedin" ||
-        p.id === "facebook" ||
         p.id === "x" ||
+        p.id === "instagram" ||
+        p.id === "facebook" ||
         p.id === "youtube" ||
         p.id === "github" ||
         p.id === "website"
@@ -1979,15 +2102,17 @@ export function DashboardResearchView({
           ? "Upwork"
           : p.id === "linkedin"
             ? "LinkedIn"
-            : p.id === "facebook"
-              ? "Facebook"
-              : p.id === "x"
-                ? "X"
-                : p.id === "youtube"
-                  ? "YouTube"
-                  : p.id === "github"
-                    ? "GitHub"
-                    : "their website"
+            : p.id === "instagram"
+              ? "Instagram"
+              : p.id === "facebook"
+                ? "Facebook"
+                : p.id === "x"
+                  ? "X"
+                  : p.id === "youtube"
+                    ? "YouTube"
+                    : p.id === "github"
+                      ? "GitHub"
+                      : "their website"
     );
 
   return (
@@ -2080,15 +2205,43 @@ export function DashboardResearchView({
                     {activeTargetLabel}
                   </h2>
                 </div>
+
+                {/* Live Discovered Sources Strip */}
+                <div className="space-y-2">
+                  <p className="text-[11.5px] text-zinc-400">
+                    {liveDiscoveredDomains.length > 0
+                      ? `Sources found (${liveDiscoveredDomains.length})`
+                      : "Searching live sources..."}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {liveDiscoveredDomains.length > 0 ? (
+                      liveDiscoveredDomains.map((host) => (
+                        <span
+                          key={host}
+                          className="fl-step-enter inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#13131A] px-2.5 py-1 text-[11.5px] text-zinc-200"
+                        >
+                          <SiteFavicon urlOrDomain={host} size={14} className="h-3.5 w-3.5" />
+                          <span>{host}</span>
+                        </span>
+                      ))
+                    ) : (
+                      livePlatformStrip.slice(0, 5).map((plat) => (
+                        <span
+                          key={plat.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111115] px-2.5 py-1 text-[11.5px] text-zinc-400"
+                        >
+                          <TracePlatformIcon id={plat.id} className="h-3 w-3 shrink-0" />
+                          <span>{plat.label}</span>
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+
                 <div className="fl-shimmer-sweep h-[76px] rounded-2xl border border-white/[0.06] bg-[#0F0F13]" />
                 <div className="grid grid-cols-2 gap-3">
                   <div className="fl-shimmer-sweep h-20 rounded-xl border border-white/[0.06] bg-[#0F0F13]" />
                   <div className="fl-shimmer-sweep h-20 rounded-xl border border-white/[0.06] bg-[#0F0F13]" />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <div className="fl-shimmer-sweep h-7 w-28 rounded-full bg-white/[0.04]" />
-                  <div className="fl-shimmer-sweep h-7 w-36 rounded-full bg-white/[0.04]" />
-                  <div className="fl-shimmer-sweep h-7 w-24 rounded-full bg-white/[0.04]" />
                 </div>
               </div>
             ) : activeDossier ? (

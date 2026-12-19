@@ -234,12 +234,16 @@ export async function routeAgentTurn(params: {
           ? data.companyName.trim()
           : null;
       const hints = parseEntityHints(targetQuery);
-      const displayLabel =
+      const rawLabel =
         typeof data.displayLabel === "string" && data.displayLabel.trim()
           ? data.displayLabel.trim().slice(0, 56)
           : fullName && companyName
             ? `${fullName} · ${companyName}`
             : hints.displayLabel;
+      const displayLabel = rawLabel.replace(
+        /\s+at\s+(fiverr|upwork|youtube|etsy|behance|dribbble|substack|patreon|gumroad|linkedin|freelancer)\b/gi,
+        " · $1"
+      );
       return {
         action: "research_lead",
         targetQuery,

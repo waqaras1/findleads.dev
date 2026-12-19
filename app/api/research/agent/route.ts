@@ -14,9 +14,13 @@ import {
   getDossierById,
   upsertDossierForUser,
 } from "@/lib/research/store";
-import { parseEntityHints } from "@/lib/research/tools";
+import {
+  discoverCandidatePeopleForBareName,
+  parseEntityHints,
+} from "@/lib/research/tools";
 import type {
   ResearchAgentStreamEvent,
+  ResearchCandidateOption,
   ResearchChatMessage,
   ResearchLeadContext,
 } from "@/lib/research/types";
@@ -271,11 +275,65 @@ export async function POST(request: Request) {
             }
           }
         }
-        const hints = parseEntityHints(targetQuery, leadContext);
-        const targetLabel =
+        let hints = parseEntityHints(targetQuery, leadContext);
+        let targetLabel =
           decision.action === "research_lead"
             ? decision.displayLabel
             : hints.displayLabel;
+
+        // ── 2B. Bare-Name Unquoted Discovery + Candidate Disambiguation ──
+        // Never burns a monthly lookup credit on candidate disambiguation!
+        let autoMatchedCandidate: ResearchCandidateOption | null = null;
+        const isBarePersonName = Boolean(
+          !forceRefresh &&
+            !leadContext &&
+            hints.nameHint &&
+            !hints.companyHint &&
+            !hints.linkedinUrl &&
+            !hints.xHandle &&
+            !hints.githubUsername &&
+            !hints.explicitEmail &&
+            !hints.domain &&
+            !hints.ambiguousPrompt &&
+            hints.nameHint.split(/\s+/).filter(Boolean).length >= 2
+        );
+
+        if (isBarePersonName && hints.nameHint) {
+          const { candidates } = await discoverCandidatePeopleForBareName(
+            hints.nameHint,
+            {
+              name: "bare_name_candidates",
+              traceId,
+              sessionId: traceId,
+              distinctId: userId,
+            }
+          );
+
+          if (candidates.length >= 2) {
+            send({ type: "mode", mode: "chat" });
+            const candidateMsg: ResearchChatMessage = {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              kind: "candidates",
+              trace: null,
+              content: `I found a few people matching **${hints.nameHint}** — pick who you want me to research and verify:`,
+              candidates,
+              createdAt: new Date().toISOString(),
+            };
+            send({ type: "message", message: candidateMsg });
+            send({ type: "done", dossierId: null, cached: false });
+            return;
+          }
+
+          if (candidates.length === 1) {
+            autoMatchedCandidate = candidates[0];
+            targetQuery = autoMatchedCandidate.selectPrompt;
+            hints = parseEntityHints(targetQuery, leadContext);
+            targetLabel = autoMatchedCandidate.companyName
+              ? `${autoMatchedCandidate.fullName} · ${autoMatchedCandidate.companyName}`
+              : autoMatchedCandidate.fullName;
+          }
+        }
 
         send({ type: "mode", mode: "research", targetLabel });
 
@@ -289,7 +347,7 @@ export async function POST(request: Request) {
             const cacheSteps = [
               {
                 id: "cache",
-                label: "Loaded saved 30-day dossier",
+                label: "Loaded saved 30-day contact",
                 status: "done" as const,
                 detail: "No new lookup needed",
               },
@@ -298,7 +356,7 @@ export async function POST(request: Request) {
               id: crypto.randomUUID(),
               role: "assistant",
               kind: "brief",
-              content: `Pulled up the saved dossier for **${
+              content: `Pulled up the saved contact for **${
                 cachedRecord.dossier.fullName ||
                 cachedRecord.dossier.companyDomain ||
                 "this contact"
@@ -390,11 +448,34 @@ export async function POST(request: Request) {
           return;
         }
 
+        const matchNote =
+          autoMatchedCandidate &&
+          !result.assistantMessage
+            .toLowerCase()
+            .includes(autoMatchedCandidate.fullName.toLowerCase())
+            ? `Matched **${autoMatchedCandidate.fullName}**${
+                autoMatchedCandidate.headline
+                  ? `, ${autoMatchedCandidate.headline}`
+                  : ""
+              }${
+                autoMatchedCandidate.companyName &&
+                !(autoMatchedCandidate.headline ?? "")
+                  .toLowerCase()
+                  .includes(autoMatchedCandidate.companyName.toLowerCase())
+                  ? ` at ${autoMatchedCandidate.companyName}`
+                  : ""
+              }${
+                autoMatchedCandidate.companyDomain
+                  ? ` (${autoMatchedCandidate.companyDomain})`
+                  : ""
+              }.\n\n`
+            : "";
+
         const assistantMsg: ResearchChatMessage = {
           id: crypto.randomUUID(),
           role: "assistant",
           kind: "brief",
-          content: result.assistantMessage,
+          content: `${matchNote}${result.assistantMessage}`,
           trace: {
             steps: result.steps,
             durationMs: waterfallDurationMs,

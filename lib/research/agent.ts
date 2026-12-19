@@ -52,6 +52,9 @@ import {
   buildStructuredOutreachDraft,
   deduplicateSources,
   extractTitleFromSiteSnapshot,
+  formatEmailStatusLabel,
+  fuzzyTextContainsToken,
+  humanizeEmailStatusText,
   isPlaceholderIdentityValue,
   isSocialPlatformDomain,
   normalizeCitationUrl,
@@ -91,7 +94,7 @@ function extractExecutiveHeadlineFromCitation(
     const first = fullName.toLowerCase().split(/\s+/)[0] ?? "";
     const last = fullName.toLowerCase().split(/\s+/).slice(-1)[0] ?? "";
     const textLower = clean.toLowerCase();
-    if (first && last && !textLower.includes(last)) return null;
+    if (first && last && !fuzzyTextContainsToken(last, textLower)) return null;
   }
   return candidate.slice(0, 90);
 }
@@ -938,7 +941,7 @@ export async function runLeadResearchWaterfall(params: {
       if (!anchor.isLocked && rawPromptNoiseTokens.length >= 2) {
         const hay = `${hit.title} ${hit.snippet} ${hit.link}`.toLowerCase();
         const overlapCount = new Set(
-          rawPromptNoiseTokens.filter((tok) => hay.includes(tok))
+          rawPromptNoiseTokens.filter((tok) => fuzzyTextContainsToken(tok, hay))
         ).size;
         if (overlapCount < 2) {
           continue;
@@ -1101,7 +1104,7 @@ export async function runLeadResearchWaterfall(params: {
       if (!anchor.isLocked && rawPromptNoiseTokens.length >= 2) {
         const hay = `${matchedHit?.title ?? ""} ${matchedHit?.snippet ?? ""} ${email.sourceUrl}`.toLowerCase();
         const overlapCount = new Set(
-          rawPromptNoiseTokens.filter((tok) => hay.includes(tok))
+          rawPromptNoiseTokens.filter((tok) => fuzzyTextContainsToken(tok, hay))
         ).size;
         if (overlapCount < 2) continue;
       }
@@ -1367,15 +1370,9 @@ export async function runLeadResearchWaterfall(params: {
         };
 
   const emailDetail = waterfallResult.bestEmail
-    ? `Found ${waterfallResult.bestEmail.email} (${
-        waterfallResult.bestEmail.status === "verified"
-          ? "Verified"
-          : waterfallResult.bestEmail.status === "public"
-            ? "Public"
-            : waterfallResult.bestEmail.status === "catch_all"
-              ? "Catch-All"
-              : "Pattern"
-      })`
+    ? `Found ${waterfallResult.bestEmail.email} (${formatEmailStatusLabel(
+        waterfallResult.bestEmail.status
+      )})`
     : "No verified work email found";
 
   emitStep({
@@ -1388,7 +1385,7 @@ export async function runLeadResearchWaterfall(params: {
   // ── Step 4: Synthesize grounded bio & hooks (zero hallucinated facts) ────
   emitStep({
     id: "synthesize",
-    label: "Synthesizing dossier & hooks",
+    label: "Synthesizing brief & hooks",
     status: "running",
   });
 
@@ -1525,7 +1522,9 @@ export async function runLeadResearchWaterfall(params: {
     bestEmail: baseDossier.bestEmail
       ? {
           email: baseDossier.bestEmail.email,
-          status: baseDossier.bestEmail.status,
+          status: formatEmailStatusLabel(
+            baseDossier.bestEmail.status
+          ).toLowerCase(),
         }
       : null,
     personalSocials: Object.keys(baseDossier.socials).filter(
@@ -1565,14 +1564,15 @@ export async function runLeadResearchWaterfall(params: {
       : "";
   const briefHasPlaceholder =
     /\b(?:unknown company|unknown contact|unknown is a)\b/i.test(rawBrief);
-  const finalBriefMarkdown =
+  const finalBriefMarkdown = humanizeEmailStatusText(
     rawBrief.length >= 60 && rawBrief.includes("**") && !briefHasPlaceholder
       ? rawBrief
-      : deterministicBrief;
+      : deterministicBrief
+  );
 
   emitStep({
     id: "synthesize",
-    label: "Synthesizing dossier & hooks",
+    label: "Synthesizing brief & hooks",
     status: "done",
     detail: "Structured brief & outreach angles ready",
   });

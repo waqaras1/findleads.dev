@@ -1,3 +1,5 @@
+import { areNameTokensFuzzyMatch } from "./utils.ts";
+
 export interface AnchorIdentity {
   linkedinUrl: string | null;
   linkedinSlug: string | null;
@@ -348,8 +350,17 @@ export function isPersonalHandleForPerson(
     if (nameParts.length >= 1) {
       const first = nameParts[0];
       const last = nameParts.length >= 2 ? nameParts[nameParts.length - 1] : "";
-      const hasFirst = compactHandle.includes(first);
-      const hasLast = last.length >= 3 && compactHandle.includes(last);
+      const handleChunks = handle
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((chunk) => chunk.length >= 4);
+      const hasFirst =
+        compactHandle.includes(first) ||
+        handleChunks.some((chunk) => areNameTokensFuzzyMatch(first, chunk));
+      const hasLast =
+        last.length >= 3 &&
+        (compactHandle.includes(last) ||
+          handleChunks.some((chunk) => areNameTokensFuzzyMatch(last, chunk)));
       const hasInitialLast =
         first.length >= 1 &&
         last.length >= 3 &&

@@ -205,6 +205,72 @@ export function formatEmailStatusLabel(
   }
 }
 
+export function humanizeEmailStatusText(text: string): string {
+  return text
+    .replace(/\(\s*pattern\s*\)/gi, "(likely match)")
+    .replace(/\(\s*catch[_ ]all\s*\)/gi, "(catch-all)")
+    .replace(/\(\s*public\s*\)/gi, "(public email)")
+    .replace(/\(\s*verified\s*\)/gi, "(verified)");
+}
+
+function phoneticNormalizeToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/ph/g, "f")
+    .replace(/([a-z])\1+/g, "$1")
+    .replace(/(?:ou|oo|oa|ua|au|o|u)+/g, "o")
+    .replace(/(?:ee|ei|ie|ea|i|y)+/g, "i")
+    .replace(/(?:ae|ai|ay|e)+/g, "e");
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+export function areNameTokensFuzzyMatch(a: string, b: string): boolean {
+  const cleanA = a.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const cleanB = b.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!cleanA || !cleanB) return false;
+  if (cleanA === cleanB) return true;
+  if (cleanA.length < 4 || cleanB.length < 4) return false;
+  if (cleanA[0] !== cleanB[0]) return false;
+
+  const phonA = phoneticNormalizeToken(cleanA);
+  const phonB = phoneticNormalizeToken(cleanB);
+  if (phonA && phonA === phonB) return true;
+
+  const maxLen = Math.max(cleanA.length, cleanB.length);
+  const dist = levenshteinDistance(cleanA, cleanB);
+  if (maxLen <= 5) return dist <= 1;
+  return dist <= 2;
+}
+
+export function fuzzyTextContainsToken(token: string, haystack: string): boolean {
+  const cleanTok = token.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!cleanTok) return false;
+  const hayLower = haystack.toLowerCase();
+  if (hayLower.includes(cleanTok)) return true;
+  if (cleanTok.length < 4) return false;
+  const words = hayLower.split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+  return words.some((word) => areNameTokensFuzzyMatch(cleanTok, word));
+}
+
 export function extractExecutiveBriefOnly(markdown: string): string {
   const blocks = markdown.replace(/\r\n/g, "\n").trim().split(/\n{2,}/);
   const proseBlocks: string[] = [];
@@ -215,13 +281,9 @@ export function extractExecutiveBriefOnly(markdown: string): string {
     if (trimmed.split("\n").every((line) => /^[-*]\s+/.test(line.trim()))) {
       continue;
     }
-    proseBlocks.push(
-      trimmed
-        .replace(/\(\s*pattern\s*\)/gi, "(likely match)")
-        .replace(/\(\s*catch[_ ]all\s*\)/gi, "(catch-all)")
-    );
+    proseBlocks.push(humanizeEmailStatusText(trimmed));
   }
-  return proseBlocks.join("\n\n").trim() || markdown.trim();
+  return humanizeEmailStatusText(proseBlocks.join("\n\n").trim() || markdown.trim());
 }
 
 export function buildDeterministicBriefMarkdown(params: {
@@ -309,7 +371,9 @@ export function buildDeterministicBriefMarkdown(params: {
   if (params.socials.website) socialLabels.push("Website");
 
   const primaryContactLine = params.bestEmail
-    ? `- **Primary contact:** \`${params.bestEmail.email}\` (${params.bestEmail.status.replace("_", " ")})${
+    ? `- **Primary contact:** \`${params.bestEmail.email}\` (${formatEmailStatusLabel(
+        params.bestEmail.status
+      ).toLowerCase()})${
         alternateCount > 0
           ? ` — ${alternateCount} alternate ${alternateCount === 1 ? "address" : "addresses"} found`
           : socialLabels.includes("LinkedIn")

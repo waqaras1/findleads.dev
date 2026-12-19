@@ -1,5 +1,7 @@
+import { callStructuredJson, type LlmTraceContext } from "../radar/llm.ts";
 import {
   buildCompanyAliases,
+  extractLinkedInSlug,
   matchesExactLinkedInSlug,
 } from "./disambiguate.ts";
 import {
@@ -17,9 +19,14 @@ import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import type {
   DiscoveredEmail,
   LeadSocials,
+  ResearchCandidateOption,
   ResearchLeadContext,
   ResearchSourceCitation,
 } from "./types.ts";
+import {
+  areNameTokensFuzzyMatch,
+  normalizeCitationUrl,
+} from "./utils.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
 
 const LINKEDIN_TIMEOUT_MS = 5_500;
@@ -1117,7 +1124,7 @@ export function extractPhoneFromSnippet(text: string): string | null {
 }
 
 const NON_COMPANY_DIRECTORY_HOSTS_RE =
-  /^(?:google\.com|wikipedia\.org|crunchbase\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|bloomberg\.com|forbes\.com|techcrunch\.com|pitchbook\.com|tracxn\.com|zoominfo\.com|rocketreach\.co|apollo\.io|medium\.com|substack\.com|g2\.com|capterra\.com|contra\.com|play\.google\.com|apps\.apple\.com|itunes\.apple\.com|chromewebstore\.google\.com|apple\.com)$/i;
+  /(?:^|\.)(?:google\.com|wikipedia\.org|wikimedia\.org|wikidata\.org|britannica\.com|crunchbase\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|bloomberg\.com|forbes\.com|techcrunch\.com|pitchbook\.com|tracxn\.com|zoominfo\.com|rocketreach\.co|apollo\.io|medium\.com|substack\.com|g2\.com|capterra\.com|contra\.com|play\.google\.com|apps\.apple\.com|itunes\.apple\.com|chromewebstore\.google\.com|apple\.com)$/i;
 
 export function buildCandidateBrandDomains(companyName: string): string[] {
   const base = companyName
@@ -1511,4 +1518,307 @@ export async function resolveCompanyDomainViaSerper(
 ): Promise<string | null> {
   const intel = await resolveCompanyIntelViaSerper(companyName);
   return intel.domain;
+}
+
+const ENCYCLOPEDIA_OR_HISTORICAL_RE =
+  /\b(?:wikipedia\.org|britannica\.com|wiktionary\.org|quran|islamic\s+prophet|prophet\s+in\s+islam|bible|scripture|messenger\s+of\s+(?:god|allah)|fictional\s+character|historical\s+figure)\b/i;
+
+const BARE_NAME_DISCOVERY_TIMEOUT_MS = 8_500;
+
+function detectCandidatePlatform(
+  url: string | null
+): ResearchCandidateOption["platform"] {
+  if (!url) return "website";
+  const lower = url.toLowerCase();
+  if (lower.includes("linkedin.com/in/")) return "linkedin";
+  if (lower.includes("x.com/") || lower.includes("twitter.com/")) return "x";
+  if (lower.includes("github.com/")) return "github";
+  if (
+    /(?:crunchbase\.com|wellfound\.com|rocketreach\.co|apollo\.io|signal\.nfx\.com|connectedpakistan\.pk|pitchbook\.com)/i.test(
+      lower
+    )
+  ) {
+    return "directory";
+  }
+  return "website";
+}
+
+export function filterAndValidateCandidateOptions(
+  rawCandidates: unknown[],
+  searchedFullName: string,
+  allowedHits: Array<{ title: string; link: string; snippet: string }>
+): ResearchCandidateOption[] {
+  const queryTokens = searchedFullName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 2);
+  const minMatches = Math.min(2, queryTokens.length);
+
+  const allowedUrlMap = new Map<string, string>();
+  const allowedHosts = new Set<string>();
+  for (const hit of allowedHits) {
+    if (!hit.link) continue;
+    const norm = normalizeCitationUrl(hit.link);
+    if (norm) allowedUrlMap.set(norm, hit.link);
+    const host = normalizeCompanyDomainFromUrl(hit.link);
+    if (host) allowedHosts.add(host);
+  }
+
+  const results: ResearchCandidateOption[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const entry of rawCandidates) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const fullName =
+      typeof rec.fullName === "string" ? cleanText(rec.fullName) : "";
+    if (!fullName || !isPlausiblePersonName(fullName)) continue;
+
+    const headline =
+      typeof rec.headline === "string" && rec.headline.trim()
+        ? cleanText(rec.headline).slice(0, 96)
+        : null;
+    const companyName =
+      typeof rec.companyName === "string" && rec.companyName.trim()
+        ? cleanText(rec.companyName).slice(0, 64)
+        : null;
+    const location =
+      typeof rec.location === "string" && rec.location.trim()
+        ? cleanText(rec.location).slice(0, 64)
+        : null;
+    const bioSnippet =
+      typeof rec.bioSnippet === "string" && rec.bioSnippet.trim()
+        ? cleanText(rec.bioSnippet).slice(0, 160)
+        : null;
+    const rawProfileUrl =
+      typeof rec.profileUrl === "string" && rec.profileUrl.trim()
+        ? rec.profileUrl.trim()
+        : null;
+    const rawDomain =
+      typeof rec.companyDomain === "string" && rec.companyDomain.trim()
+        ? rec.companyDomain
+            .trim()
+            .toLowerCase()
+            .replace(/^https?:\/\//, "")
+            .replace(/^www\./, "")
+            .split("/")[0]
+        : null;
+
+    // Filter out religious / historical / encyclopedia articles (e.g. "Shuaib - Wikipedia")
+    const combinedCheck = [
+      fullName,
+      headline ?? "",
+      companyName ?? "",
+      bioSnippet ?? "",
+      rawProfileUrl ?? "",
+    ].join(" ");
+    if (ENCYCLOPEDIA_OR_HISTORICAL_RE.test(combinedCheck)) {
+      continue;
+    }
+
+    // Require fuzzy phonetic overlap against the searched bare name
+    const candTokens = fullName
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((tok) => tok.length >= 2);
+    const matchedQueryTokens = queryTokens.filter((qt) =>
+      candTokens.some((ct) => areNameTokensFuzzyMatch(qt, ct))
+    ).length;
+    if (matchedQueryTokens < minMatches) continue;
+
+    // Validate profileUrl strictly against actual SERP URLs (zero hallucinated URLs)
+    const normalizedProfile = rawProfileUrl
+      ? normalizeCitationUrl(rawProfileUrl)
+      : null;
+    const verifiedProfileUrl = normalizedProfile
+      ? (allowedUrlMap.get(normalizedProfile) ?? null)
+      : null;
+
+    let companyDomain =
+      rawDomain &&
+      rawDomain.includes(".") &&
+      !NON_COMPANY_DIRECTORY_HOSTS_RE.test(rawDomain) &&
+      !SOCIAL_OR_COMMUNITY_HOSTS.has(rawDomain)
+        ? rawDomain
+        : null;
+    if (!companyDomain && verifiedProfileUrl) {
+      const derived = normalizeCompanyDomainFromUrl(verifiedProfileUrl);
+      if (
+        derived &&
+        !NON_COMPANY_DIRECTORY_HOSTS_RE.test(derived) &&
+        !SOCIAL_OR_COMMUNITY_HOSTS.has(derived)
+      ) {
+        companyDomain = derived;
+      }
+    }
+    if (companyDomain && !allowedHosts.has(companyDomain)) {
+      const domainMentioned = allowedHits.some((hit) =>
+        `${hit.link} ${hit.title} ${hit.snippet}`
+          .toLowerCase()
+          .includes(companyDomain!)
+      );
+      if (!domainMentioned) {
+        companyDomain = null;
+      }
+    }
+
+    // Require at least one grounded anchor (verified URL, company name, or domain)
+    if (!verifiedProfileUrl && !companyName && !companyDomain) continue;
+
+    // Build crisp 1-click selectPrompt (prefer exact LinkedIn /in/ URL)
+    const liSlug = extractLinkedInSlug(verifiedProfileUrl);
+    const cleanLiUrl = liSlug ? `https://www.linkedin.com/in/${liSlug}` : null;
+    const selectPrompt = cleanLiUrl
+      ? cleanLiUrl
+      : companyName
+        ? `${fullName}, ${companyName}`
+        : companyDomain
+          ? `${fullName} ${companyDomain}`
+          : verifiedProfileUrl || fullName;
+
+    const dedupeKey = liSlug
+      ? `li:${liSlug}`
+      : `p:${fullName.toLowerCase().replace(/[^a-z0-9]/g, "")}|${(
+          companyDomain ||
+          companyName ||
+          headline ||
+          ""
+        )
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "")}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    results.push({
+      id: `cand-${results.length + 1}`,
+      fullName,
+      headline,
+      companyName,
+      companyDomain,
+      location,
+      bioSnippet,
+      profileUrl: cleanLiUrl ?? verifiedProfileUrl,
+      platform: detectCandidatePlatform(cleanLiUrl ?? verifiedProfileUrl),
+      selectPrompt,
+    });
+
+    if (results.length >= 4) break;
+  }
+
+  return results;
+}
+
+async function fetchUnquotedSerperHits(
+  query: string,
+  num = 10,
+  timeoutMs = BARE_NAME_DISCOVERY_TIMEOUT_MS
+): Promise<Array<{ title: string; link: string; snippet: string }>> {
+  const apiKey = process.env.SERPER_API_KEY?.trim();
+  if (!apiKey || !query.trim()) return [];
+  try {
+    const response = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "X-API-KEY": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ q: query.trim(), num }),
+    });
+    if (!response.ok) return [];
+    const payload = (await response.json()) as {
+      organic?: Array<{ title?: string; link?: string; snippet?: string }>;
+    };
+    const hits: Array<{ title: string; link: string; snippet: string }> = [];
+    for (const item of payload.organic ?? []) {
+      const link = typeof item.link === "string" ? item.link.trim() : "";
+      if (
+        !link ||
+        /^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(link)
+      ) {
+        continue;
+      }
+      hits.push({
+        title: typeof item.title === "string" ? cleanText(item.title) : link,
+        link,
+        snippet:
+          typeof item.snippet === "string" ? cleanText(item.snippet) : "",
+      });
+    }
+    return hits;
+  } catch {
+    return [];
+  }
+}
+
+export async function discoverCandidatePeopleForBareName(
+  fullName: string,
+  trace?: LlmTraceContext
+): Promise<{
+  candidates: ResearchCandidateOption[];
+  hitsCount: number;
+}> {
+  const cleanName = cleanText(fullName);
+  if (!cleanName) return { candidates: [], hitsCount: 0 };
+
+  const [generalHits, roleHits] = await Promise.all([
+    fetchUnquotedSerperHits(cleanName, 10, BARE_NAME_DISCOVERY_TIMEOUT_MS),
+    fetchUnquotedSerperHits(
+      `${cleanName} linkedin OR founder OR CEO OR company`,
+      10,
+      BARE_NAME_DISCOVERY_TIMEOUT_MS
+    ),
+  ]);
+
+  const seenUrls = new Set<string>();
+  const mergedHits: Array<{ title: string; link: string; snippet: string }> = [];
+  for (const hit of [...roleHits, ...generalHits]) {
+    const norm = normalizeCitationUrl(hit.link) ?? hit.link;
+    if (seenUrls.has(norm)) continue;
+    seenUrls.add(norm);
+    mergedHits.push(hit);
+    if (mergedHits.length >= 16) break;
+  }
+
+  if (mergedHits.length === 0) {
+    return { candidates: [], hitsCount: 0 };
+  }
+
+  const systemPrompt = [
+    "You extract DISTINCT real living professionals from Google search results matching a bare person name.",
+    "PHONETIC SPELLING: Allow close phonetic variants (e.g., 'Mairaj Shoaib' matches 'Mairaj Shuaib'; 'Mohammad' matches 'Muhammad').",
+    "IGNORE non-person pages, Wikipedia religious/historical figures (like Prophet Shuaib), dictionaries, or unrelated people.",
+    "GROUP results belonging to the SAME person into ONE candidate entry (do NOT list the same person twice for their website and LinkedIn).",
+    "Extract up to 4 distinct real people. Copy profileUrl EXACTLY from the provided hit links (never invent URLs).",
+    "Prefer a person's LinkedIn /in/ URL as profileUrl if it appears in the results; otherwise use their company website or best bio page.",
+    'Return valid JSON only: {"candidates":[{"fullName":"...","headline":"...","companyName":"...","companyDomain":"example.com or null","location":"City, Country or null","bioSnippet":"1 short factual line","profileUrl":"exact link from results or null"}]}',
+  ].join("\n");
+
+  const userPrompt = JSON.stringify({
+    searchedName: cleanName,
+    results: mergedHits.map((h) => ({
+      title: h.title,
+      link: h.link,
+      snippet: h.snippet.slice(0, 260),
+    })),
+  });
+
+  const llmRes = await callStructuredJson<{ candidates?: unknown[] }>(
+    systemPrompt,
+    userPrompt,
+    5_500,
+    trace && { ...trace, name: "bare_name_candidates" },
+    { tier: "fast" }
+  );
+
+  const rawList = Array.isArray(llmRes?.data?.candidates)
+    ? llmRes.data.candidates
+    : [];
+  const candidates = filterAndValidateCandidateOptions(
+    rawList,
+    cleanName,
+    mergedHits
+  );
+
+  return { candidates, hitsCount: mergedHits.length };
 }

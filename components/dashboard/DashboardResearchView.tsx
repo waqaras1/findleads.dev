@@ -1243,8 +1243,129 @@ export function DashboardResearchView({
                 <ResearchMarkdown content={msg.content} />
               </div>
 
+              {/* Interactive Candidate Disambiguation Picker (bare-name search) */}
+              {msg.kind === "candidates" &&
+                Array.isArray(msg.candidates) &&
+                msg.candidates.length > 0 && (
+                  <div className="space-y-2.5 pt-1">
+                    {msg.candidates.map((candidate) => {
+                      const roleAndCompany = [
+                        candidate.headline,
+                        candidate.companyName &&
+                        !(candidate.headline ?? "")
+                          .toLowerCase()
+                          .includes(candidate.companyName.toLowerCase())
+                          ? candidate.companyName
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+
+                      return (
+                        <div
+                          key={candidate.id}
+                          role="button"
+                          tabIndex={isBusy ? -1 : 0}
+                          aria-disabled={isBusy}
+                          onClick={() => {
+                            if (isBusy) return;
+                            onSubmitPrompt(candidate.selectPrompt);
+                          }}
+                          onKeyDown={(e) => {
+                            if (isBusy) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSubmitPrompt(candidate.selectPrompt);
+                            }
+                          }}
+                          className={`group/cand flex w-full flex-col justify-between gap-3 rounded-2xl border border-white/[0.09] bg-[#101014] p-4 text-left transition-all sm:flex-row sm:items-start sm:gap-4 ${
+                            isBusy
+                              ? "cursor-not-allowed opacity-60"
+                              : "cursor-pointer hover:border-white/[0.22] hover:bg-[#14141A]"
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
+                              {getInitials(candidate.fullName)}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[14.5px] font-semibold text-white">
+                                {candidate.fullName}
+                              </p>
+
+                              {(roleAndCompany ||
+                                candidate.companyDomain ||
+                                candidate.location) && (
+                                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-zinc-300">
+                                  {candidate.companyDomain ? (
+                                    <SiteFavicon
+                                      urlOrDomain={candidate.companyDomain}
+                                      size={16}
+                                      className="h-4 w-4 shrink-0 rounded-[4px]"
+                                    />
+                                  ) : candidate.platform === "linkedin" ? (
+                                    <LinkedInIcon className="h-3.5 w-3.5 shrink-0" />
+                                  ) : null}
+                                  {roleAndCompany && (
+                                    <span className="truncate">
+                                      {roleAndCompany}
+                                    </span>
+                                  )}
+                                  {!roleAndCompany && candidate.companyDomain && (
+                                    <span className="truncate">
+                                      {candidate.companyDomain}
+                                    </span>
+                                  )}
+                                  {candidate.location && (
+                                    <span className="text-[11.5px] text-zinc-500">
+                                      · {candidate.location}
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+
+                              {candidate.bioSnippet && (
+                                <p className="mt-1 line-clamp-1 text-[12px] text-zinc-400">
+                                  {candidate.bioSnippet}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                            {candidate.profileUrl && (
+                              <a
+                                href={candidate.profileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`Open public source for ${candidate.fullName}`}
+                                title="Open source"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0D0D10] text-zinc-500 transition-colors hover:border-white/[0.20] hover:text-zinc-200"
+                              >
+                                <ExternalLinkIcon className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors group-hover/cand:border-[#10B981]/50 group-hover/cand:text-white">
+                              <span>Find Contact</span>
+                              <ArrowRightIcon className="h-3 w-3 text-[#10B981]" />
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <p className="pt-0.5 text-[11.5px] text-zinc-500">
+                      Not listed? Paste their LinkedIn URL or add their company name below.
+                    </p>
+                  </div>
+                )}
+
               {/* Hover-revealed Copy action on regular assistant replies */}
-              {!artifact && msg.kind !== "not_found" && (
+              {!artifact &&
+                msg.kind !== "not_found" &&
+                msg.kind !== "candidates" && (
                 <div className="flex items-center gap-2 pt-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
                   <button
                     type="button"

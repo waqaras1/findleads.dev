@@ -108,7 +108,21 @@ export type ResearchMessageKind =
   | "brief"
   | "draft"
   | "followup"
-  | "not_found";
+  | "not_found"
+  | "candidates";
+
+export interface ResearchCandidateOption {
+  id: string;
+  fullName: string;
+  headline?: string | null;
+  companyName?: string | null;
+  companyDomain?: string | null;
+  location?: string | null;
+  bioSnippet?: string | null;
+  profileUrl?: string | null;
+  platform?: "linkedin" | "x" | "github" | "website" | "directory";
+  selectPrompt: string;
+}
 
 export interface ResearchMessageTrace {
   steps: ResearchTraceStep[];
@@ -126,6 +140,7 @@ export interface ResearchChatMessage {
   steps?: ResearchTraceStep[];
   draft?: OutreachDraftPayload | null;
   artifactDossier?: LeadDossier | null;
+  candidates?: ResearchCandidateOption[] | null;
   createdAt: string;
 }
 

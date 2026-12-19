@@ -5,6 +5,7 @@ import {
   sanitizeSynthesizedDossier,
 } from "./agent.ts";
 import {
+  areNameTokensFuzzyMatch,
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
   deduplicateSources,
@@ -14,6 +15,7 @@ import {
   formatEmailStatusLabel,
   formatSafeDossierTitle,
   hasVerifiedSubstance,
+  humanizeEmailStatusText,
   isFreeEmailDomain,
   isLegacyGreetingContactRow,
   looksLikeNewResearchTarget,
@@ -54,6 +56,7 @@ import {
   expandFirstNameVariants,
   extractCorporateIntelFromSnippets,
   extractLinkedInAnchorFromSerperResult,
+  filterAndValidateCandidateOptions,
   isConversationalGreetingOrHelp,
   parseEntityHints,
 } from "./tools.ts";
@@ -530,7 +533,7 @@ test("buildDeterministicBriefMarkdown produces structured Markdown Key Findings 
 
   assert.match(brief, /\*\*Jordan Mazer\*\*/);
   assert.match(brief, /\*\*Key Findings\*\*/);
-  assert.match(brief, /- \*\*Primary contact:\*\* `jordanmgraphics@gmail\.com` \(public\)/);
+  assert.match(brief, /- \*\*Primary contact:\*\* `jordanmgraphics@gmail\.com` \(public email\)/);
   assert.match(brief, /- \*\*Active presence:\*\*/);
   assert.match(brief, /- \*\*Positioning angle:\*\*/);
 });
@@ -1298,5 +1301,92 @@ test("isLegacyGreetingContactRow filters legacy greeting rows while keeping real
       inputQuery: "Despina Tsitsibeou, 8x Social",
     }),
     false
+  );
+});
+
+test("areNameTokensFuzzyMatch matches phonetic spelling variants and rejects unrelated names", () => {
+  assert.equal(areNameTokensFuzzyMatch("shuaib", "shoaib"), true);
+  assert.equal(areNameTokensFuzzyMatch("muhammad", "mohammad"), true);
+  assert.equal(areNameTokensFuzzyMatch("jordan", "jordon"), true);
+  assert.equal(areNameTokensFuzzyMatch("shuaib", "smith"), false);
+  assert.equal(areNameTokensFuzzyMatch("mairaj", "michael"), false);
+});
+
+test("filterAndValidateCandidateOptions removes historical Wikipedia articles and keeps grounded professionals", () => {
+  const allowedHits = [
+    {
+      title: "Shuaib - Wikipedia",
+      link: "https://en.wikipedia.org/wiki/Shuaib",
+      snippet: "Shuaib is a prophet in Islam mentioned in the Quran.",
+    },
+    {
+      title: "Mairaj Shoaib - Outsource Origin LLC",
+      link: "https://outsourceorigin.com/about",
+      snippet: "Mairaj Shoaib is the Founder and CEO of Outsource Origin LLC.",
+    },
+    {
+      title: "Mairaj Shoaib | LinkedIn",
+      link: "https://www.linkedin.com/in/mairaj-shoaib/",
+      snippet: "Founder & CEO at Outsource Origin LLC · Lahore, Pakistan",
+    },
+  ];
+  const candidates = filterAndValidateCandidateOptions(
+    [
+      {
+        fullName: "Shuaib",
+        headline: "Islamic Prophet",
+        companyName: "Wikipedia",
+        profileUrl: "https://en.wikipedia.org/wiki/Shuaib",
+      },
+      {
+        fullName: "Mairaj Shoaib",
+        headline: "Founder & CEO",
+        companyName: "Outsource Origin LLC",
+        companyDomain: "outsourceorigin.com",
+        location: "Lahore, Pakistan",
+        bioSnippet: "Leads Outsource Origin LLC.",
+        profileUrl: "https://www.linkedin.com/in/mairaj-shoaib/",
+      },
+      {
+        fullName: "Hallucinated Person",
+        headline: "CEO",
+        companyName: "Fake Corp",
+        profileUrl: "https://linkedin.com/in/not-in-serp",
+      },
+    ],
+    "Mairaj Shuaib",
+    allowedHits
+  );
+
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].fullName, "Mairaj Shoaib");
+  assert.equal(candidates[0].companyDomain, "outsourceorigin.com");
+  assert.equal(candidates[0].selectPrompt, "https://www.linkedin.com/in/mairaj-shoaib");
+});
+
+test("deterministic brief and brief sanitizer never print raw (pattern) jargon", () => {
+  const brief = buildDeterministicBriefMarkdown({
+    fullName: "Mairaj Shoaib",
+    headline: "Founder & CEO",
+    companyName: "Outsource Origin LLC",
+    companyDomain: "outsourceorigin.com",
+    bestEmail: {
+      email: "mairaj@outsourceorigin.com",
+      status: "pattern",
+      source: "pattern",
+      isGeneric: false,
+    },
+    emailCount: 1,
+    socials: { linkedin: "https://www.linkedin.com/in/mairaj-shoaib" },
+  });
+  assert.equal(/\(\s*pattern\s*\)/i.test(brief), false);
+  assert.ok(brief.includes("(likely match)"));
+  assert.equal(
+    humanizeEmailStatusText("Best route: `a@b.com` (pattern)"),
+    "Best route: `a@b.com` (likely match)"
+  );
+  assert.equal(
+    humanizeEmailStatusText("Best route: `a@b.com` (catch_all)"),
+    "Best route: `a@b.com` (catch-all)"
   );
 });

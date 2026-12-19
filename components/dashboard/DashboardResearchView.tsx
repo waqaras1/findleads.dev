@@ -148,15 +148,34 @@ function ResearchModelIcon({
   return <AutoRouteIcon className={className} />;
 }
 
+function ModelAttributionBadge({ label }: { label: string }) {
+  const lower = label.toLowerCase();
+  const modelId: ResearchModelChoice = lower.includes("claude")
+    ? "claude"
+    : lower.includes("gpt")
+      ? "openai"
+      : lower.includes("gemini")
+        ? "gemini"
+        : "auto";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500">
+      <ResearchModelIcon id={modelId} className="h-3 w-3 shrink-0" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 function ModelSelectorPopover({
   value,
   onChange,
   availableModels,
+  placement = "up",
   disabled = false,
 }: {
   value: ResearchModelChoice;
   onChange: (next: ResearchModelChoice) => void;
   availableModels: Record<ResearchModelChoice, boolean>;
+  placement?: "down" | "up";
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -184,6 +203,11 @@ function ModelSelectorPopover({
     RESEARCH_MODEL_OPTIONS.find((opt) => opt.id === value) ??
     RESEARCH_MODEL_OPTIONS[0];
 
+  const popoverPositionClass =
+    placement === "down"
+      ? "top-full mt-2 left-0 sm:left-auto sm:right-0"
+      : "bottom-full mb-2 left-0 sm:left-auto sm:right-0";
+
   return (
     <div ref={wrapRef} className="relative shrink-0">
       <button
@@ -193,11 +217,11 @@ function ModelSelectorPopover({
         aria-expanded={open}
         aria-label={`Select AI model (current: ${activeOption.label})`}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#14141A] px-2.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.10] bg-[#15151C] px-2.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] hover:bg-[#1A1A22] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
       >
         <ResearchModelIcon
           id={activeOption.id}
-          className="h-3.5 w-3.5 shrink-0 text-zinc-300"
+          className="h-3.5 w-3.5 shrink-0"
         />
         <span>{activeOption.label}</span>
         <ChevronDownIcon
@@ -211,55 +235,66 @@ function ModelSelectorPopover({
         <div
           role="listbox"
           aria-label="Frontier AI models"
-          className="absolute bottom-full left-0 z-50 mb-2 w-[292px] rounded-xl border border-white/[0.10] bg-[#111115] p-1.5 text-left shadow-[0_20px_50px_-16px_rgba(0,0,0,0.95)] sm:left-auto sm:right-0"
+          className={`absolute z-50 w-[292px] rounded-2xl border border-white/[0.11] bg-[#101014]/95 p-1.5 text-left shadow-[0_24px_64px_-16px_rgba(0,0,0,0.95)] backdrop-blur-xl ${popoverPositionClass}`}
         >
+          <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-500">
+            AI Model
+          </p>
           {RESEARCH_MODEL_OPTIONS.map((option) => {
             const isEnabled =
               option.id === "auto" || Boolean(availableModels[option.id]);
             const isSelected = option.id === value;
             return (
-              <button
-                key={option.id}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                disabled={!isEnabled}
-                onClick={() => {
-                  if (!isEnabled) return;
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                  isSelected
-                    ? "bg-white/[0.07] text-white"
-                    : isEnabled
-                      ? "cursor-pointer text-zinc-200 hover:bg-white/[0.05] hover:text-white"
-                      : "cursor-not-allowed text-zinc-500 opacity-65"
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#16161C] text-zinc-300">
-                    <ResearchModelIcon id={option.id} className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-medium leading-tight">
-                      {option.label}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] leading-tight text-zinc-500">
-                      {option.subtitle}
-                    </p>
+              <div key={option.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={!isEnabled}
+                  onClick={() => {
+                    if (!isEnabled) return;
+                    onChange(option.id);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                    isSelected
+                      ? "bg-white/[0.07] text-white"
+                      : isEnabled
+                        ? "cursor-pointer text-zinc-200 hover:bg-white/[0.05] hover:text-white"
+                        : "cursor-not-allowed text-zinc-500 opacity-65"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#17171E]">
+                      <ResearchModelIcon id={option.id} className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-medium leading-tight text-white">
+                        {option.label}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11.5px] leading-tight text-zinc-400">
+                        {option.subtitle}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                {isSelected ? (
-                  <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
-                ) : !isEnabled ? (
-                  <span className="shrink-0 rounded border border-white/[0.08] bg-[#16161C] px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-zinc-500">
-                    Add key
-                  </span>
-                ) : null}
-              </button>
+                  {isSelected ? (
+                    <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                  ) : !isEnabled ? (
+                    <span className="shrink-0 rounded border border-white/[0.08] bg-[#16161C] px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-zinc-500">
+                      Add key
+                    </span>
+                  ) : null}
+                </button>
+                {option.id === "auto" && (
+                  <div className="my-1 border-t border-white/[0.06]" />
+                )}
+              </div>
             );
           })}
+          <div className="mt-1 flex items-center gap-1.5 border-t border-white/[0.06] px-2.5 pb-1.5 pt-2 text-[11px] text-zinc-500">
+            <GoogleSearchIcon className="h-3 w-3 shrink-0" />
+            <span>Google Search &amp; email checks stay active on all models.</span>
+          </div>
         </div>
       )}
     </div>
@@ -1531,9 +1566,7 @@ export function DashboardResearchView({
                   ))}
                 </div>
                 {msg.modelUsedLabel && (
-                  <span className="text-[11px] text-zinc-500">
-                    {msg.modelUsedLabel}
-                  </span>
+                  <ModelAttributionBadge label={msg.modelUsedLabel} />
                 )}
               </div>
             </div>
@@ -1975,9 +2008,7 @@ export function DashboardResearchView({
                 msg.kind !== "candidates" && (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {msg.modelUsedLabel && (
-                    <span className="text-[11px] text-zinc-500">
-                      {msg.modelUsedLabel}
-                    </span>
+                    <ModelAttributionBadge label={msg.modelUsedLabel} />
                   )}
                   <button
                     type="button"
@@ -2089,8 +2120,8 @@ export function DashboardResearchView({
                     <span>Pre-Call Brief</span>
                   </button>
                   {msg.modelUsedLabel && (
-                    <span className="ml-1 text-[11px] text-zinc-500">
-                      {msg.modelUsedLabel}
+                    <span className="ml-1 inline-flex items-center">
+                      <ModelAttributionBadge label={msg.modelUsedLabel} />
                     </span>
                   )}
                 </div>
@@ -2257,7 +2288,7 @@ export function DashboardResearchView({
                         <LinkedInIcon className="h-[13px] w-[13px]" />
                         <XIcon tone="light" className="h-[13px] w-[13px] opacity-80" />
                         <GitHubIcon className="h-[13px] w-[13px] text-zinc-300" />
-                        <GlobeIcon className="h-[13px] w-[13px] text-zinc-400" />
+                        <GoogleSearchIcon className="h-3.5 w-3.5 shrink-0" />
                       </span>
                       <span className="hidden sm:inline">
                         Google Search · Live email verification
@@ -2270,6 +2301,7 @@ export function DashboardResearchView({
                           value={modelChoice}
                           onChange={onChangeModelChoice}
                           availableModels={availableModels}
+                          placement="down"
                         />
                       )}
                       <button

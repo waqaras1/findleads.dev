@@ -2030,7 +2030,10 @@ test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fab
     companyDomain: overrides.companyDomain ?? "roycoughlan.com",
     location: null,
     summary: "Host of 10 shows.",
-    bestEmail: overrides.bestEmail ?? "roy@roycoughlan.com",
+    bestEmail:
+      overrides.bestEmail !== undefined
+        ? overrides.bestEmail
+        : "roy@roycoughlan.com",
     bestEmailStatus: overrides.bestEmailStatus ?? "pattern",
     dossier: {
       cacheKey: overrides.cacheKey ?? "v7:1",
@@ -2093,7 +2096,8 @@ test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fab
     id: "gulfam-legacy",
     cacheKey: "v5:gulfam",
     fullName: "Gulfam Jokhio",
-    companyDomain: null,
+    companyName: "Fiverr",
+    companyDomain: "fiverr.com",
     bestEmail: "gulfam@fiverr.com",
     bestEmailStatus: "catch_all",
     updatedAt: "2026-12-17T10:00:00.000Z",
@@ -2115,6 +2119,21 @@ test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fab
       },
     } as LeadDossier,
   });
+  const gulfamClean = makeRec({
+    id: "gulfam-clean",
+    cacheKey: "v7:gulfam",
+    fullName: "Gulfam Jokhio",
+    companyName: null,
+    companyDomain: null,
+    bestEmail: null,
+    bestEmailStatus: "not_found",
+    updatedAt: "2026-12-19T14:00:00.000Z",
+    dossier: {
+      relationshipType: "freelancer",
+      emails: [],
+      bestEmail: null,
+    } as unknown as LeadDossier,
+  });
   const jordanA16z = makeRec({
     id: "jordan-a16z",
     cacheKey: "v7:jordan-a16z",
@@ -2134,17 +2153,24 @@ test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fab
     royOld,
     royNew,
     gulfamLegacy,
+    gulfamClean,
     jordanA16z,
     jordanDesign,
   ]);
 
   assert.deepEqual(
     cleaned.map((r) => r.id),
-    ["roy-new", "jordan-a16z", "jordan-design", "gulfam-legacy"]
+    ["roy-new", "gulfam-clean", "jordan-a16z", "jordan-design"]
   );
-  const gulfam = cleaned.find((r) => r.id === "gulfam-legacy")!;
+  const gulfam = cleaned.find((r) => r.id === "gulfam-clean")!;
   assert.equal(gulfam.bestEmail, null);
   assert.equal(gulfam.bestEmailStatus, "not_found");
   assert.equal(gulfam.dossier.bestEmail, null);
   assert.equal(gulfam.dossier.emails.length, 0);
+
+  // Also verify single legacy marketplace row still has fabricated email stripped
+  const singleCleaned = cleanAndDeduplicateDossiers([gulfamLegacy]);
+  assert.equal(singleCleaned.length, 1);
+  assert.equal(singleCleaned[0].bestEmail, null);
+  assert.equal(singleCleaned[0].dossier.emails.length, 0);
 });

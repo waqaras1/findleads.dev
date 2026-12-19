@@ -1,4 +1,4 @@
-import type { SVGProps } from "react";
+import { useId, type SVGProps } from "react";
 import type { Platform } from "@/lib/radar/types";
 
 type IconProps = SVGProps<SVGSVGElement>;
@@ -982,22 +982,7 @@ export function DribbbleIcon({ className, ...props }: IconProps) {
 }
 
 export function GoogleSearchIcon({ className, ...props }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      {...getSvgAccessibilityProps(props)}
-      {...props}
-    >
-      <circle cx="11" cy="11" r="7" />
-      <path d="m20 20-3.5-3.5" />
-    </svg>
-  );
+  return <GoogleGIcon className={className} {...props} />;
 }
 
 export function MailVerifyIcon({ className, ...props }: IconProps) {
@@ -1060,6 +1045,8 @@ export function CalendarBookIcon({ className, ...props }: IconProps) {
 }
 
 export function GeminiSparkIcon(props: IconProps) {
+  const rawId = useId();
+  const gradId = `gemini-spark-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <svg
       viewBox="0 0 24 24"
@@ -1067,11 +1054,24 @@ export function GeminiSparkIcon(props: IconProps) {
       {...getSvgAccessibilityProps(props)}
       {...props}
     >
+      <defs>
+        <linearGradient
+          id={gradId}
+          x1="2"
+          y1="2"
+          x2="22"
+          y2="22"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#4285F4" />
+          <stop offset="45%" stopColor="#9B72CB" />
+          <stop offset="80%" stopColor="#D96570" />
+          <stop offset="100%" stopColor="#F4B400" />
+        </linearGradient>
+      </defs>
       <path
-        d="M12 2.5c.45 5.1 4.4 9.05 9.5 9.5-5.1.45-9.05 4.4-9.5 9.5-.45-5.1-4.4-9.05-9.5-9.5 5.1-.45 9.05-4.4 9.5-9.5Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
+        d="M12 1.5C12.55 7.45 16.55 11.45 22.5 12C16.55 12.55 12.55 16.55 12 22.5C11.45 16.55 7.45 12.55 1.5 12C7.45 11.45 11.45 7.45 12 1.5Z"
+        fill={`url(#${gradId})`}
       />
     </svg>
   );
@@ -1081,14 +1081,11 @@ export function ClaudeBurstIcon(props: IconProps) {
   return (
     <svg
       viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
+      fill="#D97757"
       {...getSvgAccessibilityProps(props)}
       {...props}
     >
-      <path d="M12 3v18M3.5 8l17 8M20.5 8l-17 8M7.5 4.2l9 15.6M16.5 4.2l-9 15.6" />
+      <path d="M11.15 2.15c-.12-.52.23-.9.76-.86.52.04.88.45.88.98l.02 6.08 4.4-4.27c.38-.36.93-.35 1.29.02.37.38.34.93-.06 1.28l-4.44 4.02 5.95-1.18c.52-.1.99.2 1.09.72.1.52-.24.99-.75 1.11l-5.73 1.38 4.95 3.19c.45.29.59.84.33 1.29-.27.45-.83.62-1.29.36l-5.05-2.97 2.28 5.4c.21.49-.02 1.04-.52 1.24-.49.2-1.05-.03-1.26-.52l-2.36-5.48-1.91 5.69c-.17.5-.71.78-1.22.62-.5-.17-.77-.71-.61-1.22l1.82-5.72-4.63 3.74c-.42.34-1.01.29-1.36-.12-.34-.42-.28-1.01.14-1.35l4.66-3.71-5.86.18c-.54.02-.97-.38-.99-.9-.02-.53.39-.96.92-.98l5.86-.23-4.6-3.6c-.42-.33-.5-.92-.17-1.34.33-.42.92-.5 1.34-.18l4.74 3.55-1.45-5.64c-.14-.52.17-1.05.69-1.18.52-.14 1.04.18 1.18.7l1.5 5.67.5-6.11Z" />
     </svg>
   );
 }
@@ -1097,35 +1094,47 @@ export function OpenAIMarkIcon(props: IconProps) {
   return (
     <svg
       viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinejoin="round"
+      fill="#10A37F"
       {...getSvgAccessibilityProps(props)}
       {...props}
     >
-      <polygon points="12 2.75 20 7.35 20 16.65 12 21.25 4 16.65 4 7.35" />
-      <circle cx="12" cy="12" r="3" />
+      <path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073ZM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494ZM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646ZM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872Zm16.597 3.855-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667Zm2.01-3.023-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66Zm-12.64 4.135-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681Zm1.097-2.365 2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5Z" />
     </svg>
   );
 }
 
 export function AutoRouteIcon(props: IconProps) {
+  const rawId = useId();
+  const gradId = `auto-route-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       {...getSvgAccessibilityProps(props)}
       {...props}
     >
-      <circle cx="6" cy="18" r="2.2" />
-      <circle cx="18" cy="6" r="2.2" />
-      <circle cx="18" cy="18" r="2.2" />
-      <path d="M8.2 18h7.6M7.6 16.4l8.8-8.8" />
+      <defs>
+        <linearGradient
+          id={gradId}
+          x1="3"
+          y1="21"
+          x2="21"
+          y2="3"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#10B981" />
+          <stop offset="100%" stopColor="#6EE7B7" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M9.5 3.5c.35 3.45 2.55 5.65 6 6-3.45.35-5.65 2.55-6 6-.35-3.45-2.55-5.65-6-6 3.45-.35 5.65-2.55 6-6Z"
+        fill={`url(#${gradId})`}
+      />
+      <path
+        d="M17.5 13c.22 2.15 1.35 3.28 3.5 3.5-2.15.22-3.28 1.35-3.5 3.5-.22-2.15-1.35-3.28-3.5-3.5 2.15-.22 3.28-1.35 3.5-3.5Z"
+        fill="#6EE7B7"
+        fillOpacity="0.92"
+      />
     </svg>
   );
 }

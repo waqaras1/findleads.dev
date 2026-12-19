@@ -546,10 +546,14 @@ export function cleanAndDeduplicateDossiers(
     const normalizedName = sanitized.fullName
       ? normalizePersonSearchName(sanitized.fullName).cleanFullName.toLowerCase()
       : "";
-    const normalizedDomain = (sanitized.companyDomain ?? "")
+    const rawDomain = (sanitized.companyDomain ?? "")
       .toLowerCase()
       .replace(/^www\./, "")
       .trim();
+    const isMarketplaceCompany =
+      isMarketplaceOrPlatformDomain(rawDomain) ||
+      isMarketplaceOrPlatformName(sanitized.companyName);
+    const normalizedDomain = isMarketplaceCompany ? "" : rawDomain;
     const dedupKey = normalizedName
       ? `${normalizedName}|${normalizedDomain}`
       : sanitized.cacheKey;

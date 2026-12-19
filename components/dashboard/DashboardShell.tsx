@@ -50,6 +50,7 @@ import type {
   ResearchChatMessage,
   ResearchLeadContext,
   ResearchTraceStep,
+  SelectedCandidateContext,
 } from "@/lib/research/types";
 import {
   ALL_PLATFORMS,
@@ -1200,6 +1201,7 @@ export function DashboardShell({
       options?: {
         dossierId?: string | null;
         leadContext?: ResearchLeadContext;
+        selectedCandidate?: SelectedCandidateContext;
         forceRefresh?: boolean;
       }
     ) => {
@@ -1244,6 +1246,9 @@ export function DashboardShell({
             history: historyPayload,
             ...(options?.dossierId ? { dossierId: options.dossierId } : {}),
             ...(options?.leadContext ? { leadContext: options.leadContext } : {}),
+            ...(options?.selectedCandidate
+              ? { selectedCandidate: options.selectedCandidate }
+              : {}),
             ...(options?.forceRefresh ? { forceRefresh: true } : {}),
           }),
         });
@@ -2114,7 +2119,11 @@ export function DashboardShell({
               savingDossierId={savingDossierId}
               onSubmitPrompt={(prompt, options) => {
                 void runResearchAgent(prompt, {
-                  dossierId: options?.forceRefresh ? null : activeDossierId,
+                  dossierId:
+                    options?.forceRefresh || options?.selectedCandidate
+                      ? null
+                      : activeDossierId,
+                  selectedCandidate: options?.selectedCandidate,
                   forceRefresh: options?.forceRefresh,
                 });
               }}

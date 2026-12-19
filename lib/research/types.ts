@@ -26,9 +26,18 @@ export interface ResearchLeadContext {
   derivedProfileUrl?: string | null;
 }
 
+export interface SelectedCandidateContext {
+  fullName: string;
+  companyName?: string | null;
+  companyDomain?: string | null;
+  headline?: string | null;
+  profileUrl?: string | null;
+}
+
 export interface ResearchInput {
   prompt: string;
   leadContext?: ResearchLeadContext;
+  selectedCandidate?: SelectedCandidateContext;
   forceRefresh?: boolean;
 }
 
@@ -122,6 +131,7 @@ export interface ResearchCandidateOption {
   profileUrl?: string | null;
   platform?: "linkedin" | "x" | "github" | "website" | "directory";
   selectPrompt: string;
+  displayPrompt?: string;
 }
 
 export interface ResearchMessageTrace {

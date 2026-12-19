@@ -23,6 +23,7 @@ import type {
   ResearchCandidateOption,
   ResearchChatMessage,
   ResearchLeadContext,
+  SelectedCandidateContext,
 } from "@/lib/research/types";
 import { hasVerifiedSubstance } from "@/lib/research/utils";
 
@@ -88,6 +89,33 @@ export async function POST(request: Request) {
     body.leadContext && typeof body.leadContext === "object"
       ? (body.leadContext as ResearchLeadContext)
       : undefined;
+  const rawSel =
+    body.selectedCandidate && typeof body.selectedCandidate === "object"
+      ? (body.selectedCandidate as Record<string, unknown>)
+      : null;
+  const selectedCandidate: SelectedCandidateContext | undefined =
+    rawSel && typeof rawSel.fullName === "string" && rawSel.fullName.trim()
+      ? {
+          fullName: rawSel.fullName.trim().slice(0, 120),
+          companyName:
+            typeof rawSel.companyName === "string" && rawSel.companyName.trim()
+              ? rawSel.companyName.trim().slice(0, 80)
+              : null,
+          companyDomain:
+            typeof rawSel.companyDomain === "string" &&
+            rawSel.companyDomain.trim()
+              ? rawSel.companyDomain.trim().slice(0, 80)
+              : null,
+          headline:
+            typeof rawSel.headline === "string" && rawSel.headline.trim()
+              ? rawSel.headline.trim().slice(0, 160)
+              : null,
+          profileUrl:
+            typeof rawSel.profileUrl === "string" && rawSel.profileUrl.trim()
+              ? rawSel.profileUrl.trim().slice(0, 260)
+              : null,
+        }
+      : undefined;
   const clientHistory = Array.isArray(body.history)
     ? body.history
         .filter(
@@ -148,14 +176,30 @@ export async function POST(request: Request) {
                 content: m.content,
               }));
 
-        // Explicit forceRefresh skips router and immediately re-runs research
-        const decision = forceRefresh
+        // Explicit forceRefresh or Candidate Picker click skips router and locks straight onto target
+        const decision = selectedCandidate
           ? {
               action: "research_lead" as const,
-              targetQuery: prompt,
-              displayLabel: parseEntityHints(prompt, leadContext).displayLabel,
+              targetQuery:
+                selectedCandidate.profileUrl &&
+                /linkedin\.com\/in\//i.test(selectedCandidate.profileUrl)
+                  ? selectedCandidate.profileUrl
+                  : selectedCandidate.companyName
+                    ? `${selectedCandidate.fullName}, ${selectedCandidate.companyName}`
+                    : prompt,
+              fullName: selectedCandidate.fullName,
+              companyName: selectedCandidate.companyName ?? null,
+              displayLabel: selectedCandidate.companyName
+                ? `${selectedCandidate.fullName} · ${selectedCandidate.companyName}`
+                : selectedCandidate.fullName,
             }
-          : await routeAgentTurn({
+          : forceRefresh
+            ? {
+                action: "research_lead" as const,
+                targetQuery: prompt,
+                displayLabel: parseEntityHints(prompt, leadContext).displayLabel,
+              }
+            : await routeAgentTurn({
               prompt,
               history: historyForRouter,
               activeDossier: existing?.dossier ?? null,
@@ -256,7 +300,7 @@ export async function POST(request: Request) {
         // ── 3. Research Lead (opens Artifact Panel + inline progress card!) ──
         let targetQuery =
           decision.action === "research_lead" ? decision.targetQuery : prompt;
-        if (decision.action === "research_lead") {
+        if (!selectedCandidate && decision.action === "research_lead") {
           const targetHints = parseEntityHints(targetQuery, leadContext);
           if (
             decision.fullName &&
@@ -287,6 +331,7 @@ export async function POST(request: Request) {
         const isBarePersonName = Boolean(
           !forceRefresh &&
             !leadContext &&
+            !selectedCandidate &&
             hints.nameHint &&
             !hints.companyHint &&
             !hints.linkedinUrl &&
@@ -400,7 +445,12 @@ export async function POST(request: Request) {
 
         const waterfallStartedAt = Date.now();
         const result = await runLeadResearchWaterfall({
-          input: { prompt: targetQuery, leadContext, forceRefresh },
+          input: {
+            prompt: targetQuery,
+            leadContext,
+            selectedCandidate,
+            forceRefresh,
+          },
           onStep: (step) => send({ type: "step", step }),
           trace: {
             name: "lead_research_waterfall",

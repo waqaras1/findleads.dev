@@ -370,45 +370,21 @@ export function buildDeterministicBriefMarkdown(params: {
   if (params.socials.facebook) socialLabels.push("Facebook");
   if (params.socials.website) socialLabels.push("Website");
 
-  const primaryContactLine = params.bestEmail
-    ? `- **Primary contact:** \`${params.bestEmail.email}\` (${formatEmailStatusLabel(
+  const emailNote = params.bestEmail
+    ? ` Best route is \`${params.bestEmail.email}\` (${formatEmailStatusLabel(
         params.bestEmail.status
       ).toLowerCase()})${
         alternateCount > 0
-          ? ` — ${alternateCount} alternate ${alternateCount === 1 ? "address" : "addresses"} found`
-          : socialLabels.includes("LinkedIn")
-            ? " — LinkedIn available as backup channel"
-            : ""
+          ? `, with ${alternateCount} backup ${alternateCount === 1 ? "address" : "addresses"} on file`
+          : ""
+      }${
+        socialLabels.includes("LinkedIn") ? " — or a direct note on LinkedIn." : "."
       }`
-    : `- **Primary contact:** No verified email surfaced yet — ${
-        socialLabels.length > 0
-          ? `reach out directly via ${socialLabels.slice(0, 2).join(" or ")}`
-          : "verify domain contact routes before outbound"
-      }`;
+    : socialLabels.length > 0
+      ? ` No direct email surfaced yet, so ${socialLabels.slice(0, 2).join(" or ")} is the cleanest direct channel.`
+      : " No direct email surfaced yet — add their website domain or LinkedIn URL to deepen this lookup.";
 
-  const presenceLine =
-    socialLabels.length > 0
-      ? `- **Active presence:** ${socialLabels.join(", ")}${
-          params.githubRepos && params.githubRepos.length > 0
-            ? ` (notable repo: \`${params.githubRepos[0].name}\`)`
-            : ""
-        }`
-      : "- **Active presence:** Limited public social footprint surfaced in this pass";
-
-  const positioningLine = params.headline
-    ? `- **Positioning angle:** Anchor your opener to their focus on ${params.headline.slice(0, 90)}${orgLabel ? ` at ${orgLabel}` : ""}`
-    : orgLabel
-      ? `- **Positioning angle:** Reference a concrete detail from ${orgLabel} rather than sending a generic intro`
-      : "- **Positioning angle:** Lead with one specific observation tied to their recent public work";
-
-  return [
-    `${introCore}${groundingSentence}`,
-    "",
-    "**Key Findings**",
-    primaryContactLine,
-    presenceLine,
-    positioningLine,
-  ].join("\n");
+  return humanizeEmailStatusText(`${introCore}${groundingSentence}${emailNote}`);
 }
 
 export interface ResearchInputPreview {

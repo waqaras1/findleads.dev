@@ -26,6 +26,7 @@ import type {
 import {
   areNameTokensFuzzyMatch,
   normalizeCitationUrl,
+  sanitizeCompanyNameForEmployer,
 } from "./utils.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
 
@@ -553,7 +554,7 @@ export async function fetchLinkedInProfile(
         ? (root.current_company as Record<string, unknown>)
         : null;
 
-    const companyName =
+    const rawCompanyName =
       typeof firstExp?.companyName === "string"
         ? cleanText(firstExp.companyName)
         : typeof firstExp?.company_name === "string"
@@ -567,6 +568,9 @@ export async function fetchLinkedInProfile(
                 : typeof root.company === "string"
                   ? cleanText(root.company)
                   : null;
+    const companyName =
+      sanitizeCompanyNameForEmployer(rawCompanyName, headline) ||
+      extractCompanyFromHeadline(headline);
 
     const companyUrlCandidate =
       typeof firstExp?.companyUrl === "string"
@@ -1381,6 +1385,77 @@ export interface LinkedInAnchorExtraction {
   sourceUrl: string;
 }
 
+const GENERIC_NON_COMPANY_HEADLINE_RE =
+  /^(?:self[- ]?employed|stealth(?:\s+startup)?|freelance(?:r)?|independent|entrepreneur|open\s+to\s+work|consultant|creator|writer|copywriter|marketing\s+copywriter|designer|developer|engineer|ai\s+enthusiast|enthusiast|speaker|author|advisor|investor|mentor|coach|helping\b|building\b|we\s+help\b|i\s+help\b|sharing\b|empowering\b|turning\b|scaling\b|making\b|teaching\b|leading\b)/i;
+
+const EXECUTIVE_ROLE_PREFIX_RE =
+  /^(?:co-?founder|founder|ceo|cto|coo|cfo|cmo|cpo|president|partner|head\s+of\s+[a-z0-9 &/'-]{2,28}|vp\s+(?:of\s+)?[a-z0-9 &/'-]{2,28}|director(?:\s+of\s+[a-z0-9 &/'-]{2,28})?|managing\s+director|managing\s+partner|owner|principal)(?:\s*(?:&|and|\/)\s*[a-z\s]{2,24})?$/i;
+
+const SOCIAL_PLATFORM_EMPLOYER_RE =
+  /^(?:linkedin|x|twitter|reddit|github|hacker\s*news|stack\s*overflow|bluesky|indie\s*hackers|facebook|instagram|youtube|tiktok)$/i;
+
+export function extractCompanyFromHeadline(
+  headline?: string | null
+): string | null {
+  if (!headline) return null;
+  const clean = cleanText(headline);
+  if (!clean) return null;
+
+  const acceptCompany = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const candidate = cleanText(
+      raw
+        .replace(/^(?:the\s+)/i, "")
+        .replace(/[|,·•(–—]+.*$/, "")
+        .replace(/\s+(?:and\s+helping|helping|building|formerly|previously|ex[- ]).*$/i, "")
+        .replace(/[.,;:]+$/, "")
+    );
+    if (candidate.length < 2 || candidate.length > 48) return null;
+    if (GENERIC_NON_COMPANY_HEADLINE_RE.test(candidate)) return null;
+    if (SOCIAL_PLATFORM_EMPLOYER_RE.test(candidate)) return null;
+    return sanitizeCompanyNameForEmployer(candidate, clean);
+  };
+
+  // 1. Preposition style: "Partner @ a16z", "Head of Campaigns at 8x social", "VP Sales for Linear"
+  const atMatch = clean.match(
+    /(?:@|\bat\b|\bof\b|\bfor\b)\s*([A-Za-z0-9&.'\-\s]{2,48})/i
+  );
+  if (atMatch?.[1]) {
+    const parsed = acceptCompany(atMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  // 2. Comma style: "Founder, OneUpAI | Concierge Video", "CEO, Outsource Origin LLC", "Co-Founder & CTO, Cal.com"
+  const commaMatch = clean.match(
+    /^(?:co-?founder|founder|ceo|cto|coo|cfo|cmo|cpo|president|partner|head\s+of\s+[^,|–—-]+|vp\s+[^,|–—-]+|director[^,|–—-]*|managing\s+director|managing\s+partner|owner|principal)(?:\s*(?:&|and|\/)\s*[a-z\s]{2,24})?,\s*([^|,–—•·(]{2,48})/i
+  );
+  if (commaMatch?.[1]) {
+    const parsed = acceptCompany(commaMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  // 3. Pipe / Dash / Bullet style: "Founder | OneUpAI", "CEO - BotraAI"
+  const segments = clean
+    .split(/\s*[|•·–—]\s*|\s+-\s+/)
+    .map((s) => cleanText(s))
+    .filter(Boolean);
+  if (segments.length >= 2 && EXECUTIVE_ROLE_PREFIX_RE.test(segments[0])) {
+    const nextSeg = segments[1];
+    const wordCount = nextSeg.split(/\s+/).filter(Boolean).length;
+    if (
+      wordCount >= 1 &&
+      wordCount <= 4 &&
+      nextSeg.length <= 40 &&
+      !GENERIC_NON_COMPANY_HEADLINE_RE.test(nextSeg)
+    ) {
+      const parsed = acceptCompany(nextSeg);
+      if (parsed) return parsed;
+    }
+  }
+
+  return null;
+}
+
 export function extractLinkedInAnchorFromSerperResult(
   result: { title: string; link: string; snippet: string },
   expectedSlug: string
@@ -1421,23 +1496,18 @@ export function extractLinkedInAnchorFromSerperResult(
   const rawHeadline = parts.slice(1).join(" - ").trim() || null;
   const fullName = isPlausiblePersonName(rawName) ? rawName : null;
 
-  let companyName: string | null = null;
-  if (rawHeadline) {
-    const atMatch = rawHeadline.match(/(?:@|\bat\b|\bof\b)\s*([A-Za-z0-9&.'\-\s]{2,40})/i);
-    if (atMatch?.[1]) {
-      companyName = cleanText(atMatch[1].split(/[|,·•(]/)[0] ?? "") || null;
-    }
-  }
+  let companyName: string | null = extractCompanyFromHeadline(rawHeadline);
 
   // Extract explicit employer name from snippet when available (e.g. "Partner @ a16z Andreessen Horowitz")
   const snippetClean = cleanText(result.snippet || "");
   if (/andreessen\s+horowitz/i.test(snippetClean) && (!companyName || /^a16z$/i.test(companyName))) {
     companyName = "Andreessen Horowitz";
   } else if (!companyName) {
-    const snipEmp = snippetClean.match(/(?:Partner|Founder|CEO|CTO|VP|Director)\s+(?:@|at)\s+([A-Z][A-Za-z0-9&.'\-\s]{1,36})/);
-    if (snipEmp?.[1]) {
-      companyName = cleanText(snipEmp[1].split(/[|,·•(]/)[0] ?? "") || null;
-    }
+    companyName = extractCompanyFromHeadline(
+      snippetClean.match(
+        /((?:Co-?Founder|Founder|CEO|CTO|COO|VP|Partner|Director)[^.]{0,56})/i
+      )?.[1]
+    );
   }
 
   // Extract city/state/country pattern from LinkedIn snippet (e.g. "Los Angeles, California, United States")
@@ -1665,16 +1735,15 @@ export function filterAndValidateCandidateOptions(
     // Require at least one grounded anchor (verified URL, company name, or domain)
     if (!verifiedProfileUrl && !companyName && !companyDomain) continue;
 
-    // Build crisp 1-click selectPrompt (prefer exact LinkedIn /in/ URL)
+    // Build crisp human displayPrompt + preserve LinkedIn / company context cleanly
     const liSlug = extractLinkedInSlug(verifiedProfileUrl);
     const cleanLiUrl = liSlug ? `https://www.linkedin.com/in/${liSlug}` : null;
-    const selectPrompt = cleanLiUrl
-      ? cleanLiUrl
-      : companyName
-        ? `${fullName}, ${companyName}`
-        : companyDomain
-          ? `${fullName} ${companyDomain}`
-          : verifiedProfileUrl || fullName;
+    const roleLabel =
+      headline && companyName && !headline.toLowerCase().includes(companyName.toLowerCase())
+        ? `${headline} · ${companyName}`
+        : headline || companyName || companyDomain || null;
+    const displayPrompt = roleLabel ? `${fullName} · ${roleLabel}` : fullName;
+    const selectPrompt = displayPrompt;
 
     const dedupeKey = liSlug
       ? `li:${liSlug}`
@@ -1700,6 +1769,7 @@ export function filterAndValidateCandidateOptions(
       profileUrl: cleanLiUrl ?? verifiedProfileUrl,
       platform: detectCandidatePlatform(cleanLiUrl ?? verifiedProfileUrl),
       selectPrompt,
+      displayPrompt,
     });
 
     if (results.length >= 4) break;

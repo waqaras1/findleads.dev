@@ -54,6 +54,7 @@ import {
   buildExaPeopleRequestBody,
   buildNameCompanySerperQueries,
   expandFirstNameVariants,
+  extractCompanyFromHeadline,
   extractCorporateIntelFromSnippets,
   extractLinkedInAnchorFromSerperResult,
   filterAndValidateCandidateOptions,
@@ -508,7 +509,7 @@ test("sanitizeLeadHeadline rejects prompt URLs and extracts clean role from site
   );
 });
 
-test("buildDeterministicBriefMarkdown produces structured Markdown Key Findings with bullets", () => {
+test("buildDeterministicBriefMarkdown produces concise natural prose without rigid Key Findings bullets", () => {
   const brief = buildDeterministicBriefMarkdown({
     fullName: "Jordan Mazer",
     headline: "Graphic Designer | Web Designer | Branding Designer",
@@ -532,10 +533,10 @@ test("buildDeterministicBriefMarkdown produces structured Markdown Key Findings 
   });
 
   assert.match(brief, /\*\*Jordan Mazer\*\*/);
-  assert.match(brief, /\*\*Key Findings\*\*/);
-  assert.match(brief, /- \*\*Primary contact:\*\* `jordanmgraphics@gmail\.com` \(public email\)/);
-  assert.match(brief, /- \*\*Active presence:\*\*/);
-  assert.match(brief, /- \*\*Positioning angle:\*\*/);
+  assert.match(brief, /`jordanmgraphics@gmail\.com` \(public email\)/);
+  assert.equal(/\*\*Key Findings\*\*/i.test(brief), false);
+  assert.equal(/\*\*Active presence:\*\*/i.test(brief), false);
+  assert.equal(/\(\s*pattern\s*\)/i.test(brief), false);
 });
 
 test("extractLinkedInAnchorFromSerperResult locks exact slug and rejects homonym slugs", () => {
@@ -1361,7 +1362,57 @@ test("filterAndValidateCandidateOptions removes historical Wikipedia articles an
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].fullName, "Mairaj Shoaib");
   assert.equal(candidates[0].companyDomain, "outsourceorigin.com");
-  assert.equal(candidates[0].selectPrompt, "https://www.linkedin.com/in/mairaj-shoaib");
+  assert.equal(candidates[0].profileUrl, "https://www.linkedin.com/in/mairaj-shoaib");
+  assert.equal(candidates[0].companyName, "Outsource Origin LLC");
+  assert.match(candidates[0].selectPrompt, /Mairaj Shoaib/);
+  assert.match(candidates[0].selectPrompt, /Outsource Origin LLC/);
+  assert.equal(/^https?:\/\//.test(candidates[0].selectPrompt), false);
+});
+
+test("extractCompanyFromHeadline parses comma, pipe, dash, and preposition employer styles", () => {
+  assert.equal(
+    extractCompanyFromHeadline("Founder, OneUpAI | Concierge Video"),
+    "OneUpAI"
+  );
+  assert.equal(
+    extractCompanyFromHeadline("CEO, Outsource Origin LLC"),
+    "Outsource Origin LLC"
+  );
+  assert.equal(
+    extractCompanyFromHeadline("Co-Founder & CTO, Cal.com"),
+    "Cal.com"
+  );
+  assert.equal(
+    extractCompanyFromHeadline("Partner @ a16z"),
+    "a16z"
+  );
+  assert.equal(
+    extractCompanyFromHeadline("Founder | OneUpAI"),
+    "OneUpAI"
+  );
+  assert.equal(
+    extractCompanyFromHeadline("CEO - BotraAI"),
+    "BotraAI"
+  );
+  assert.equal(extractCompanyFromHeadline("Marketing Copywriter"), null);
+  assert.equal(extractCompanyFromHeadline("Creator at LinkedIn"), null);
+  assert.equal(
+    extractCompanyFromHeadline("Founder | Helping B2B teams scale revenue"),
+    null
+  );
+
+  // Confirm LinkedIn SERP anchor extraction keeps comma-style company + slug together
+  const nickAnchor = extractLinkedInAnchorFromSerperResult(
+    {
+      title: "Nick Zarzycki - Founder, OneUpAI | Concierge Video | LinkedIn",
+      link: "https://www.linkedin.com/in/nick-zarzycki/",
+      snippet: "Founder, OneUpAI · Helping small businesses automate bookings.",
+    },
+    "nick-zarzycki"
+  );
+  assert.ok(nickAnchor);
+  assert.equal(nickAnchor.fullName, "Nick Zarzycki");
+  assert.equal(nickAnchor.companyName, "OneUpAI");
 });
 
 test("deterministic brief and brief sanitizer never print raw (pattern) jargon", () => {

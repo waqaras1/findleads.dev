@@ -25,6 +25,7 @@ import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import {
   buildNameCompanySerperQueries,
   expandFirstNameVariants,
+  extractCompanyFromHeadline,
   extractLinkedInAnchorFromSerperResult,
   extractPhoneFromSnippet,
   fetchGitHubProfile,
@@ -354,6 +355,37 @@ export async function runLeadResearchWaterfall(params: {
   const { input, onStep, trace } = params;
   const startedAt = Date.now();
   const hints = parseEntityHints(input.prompt, input.leadContext);
+  const selectedCand = input.selectedCandidate ?? null;
+  if (selectedCand) {
+    if (!hints.nameHint && selectedCand.fullName) {
+      hints.nameHint = selectedCand.fullName.trim();
+    }
+    const candSafeCompany =
+      sanitizeCompanyNameForEmployer(
+        selectedCand.companyName,
+        selectedCand.headline
+      ) || extractCompanyFromHeadline(selectedCand.headline);
+    if (!hints.companyHint && candSafeCompany) {
+      hints.companyHint = candSafeCompany;
+    }
+    if (
+      !hints.domain &&
+      selectedCand.companyDomain &&
+      !isSocialPlatformDomain(selectedCand.companyDomain)
+    ) {
+      hints.domain = selectedCand.companyDomain.trim().toLowerCase();
+    }
+    if (
+      !hints.linkedinUrl &&
+      selectedCand.profileUrl &&
+      /linkedin\.com\/in\//i.test(selectedCand.profileUrl)
+    ) {
+      const slug = extractLinkedInSlug(selectedCand.profileUrl);
+      if (slug) {
+        hints.linkedinUrl = `https://www.linkedin.com/in/${slug}`;
+      }
+    }
+  }
   const steps: ResearchTraceStep[] = [];
 
   const emitStep = (step: ResearchTraceStep) => {
@@ -460,11 +492,15 @@ export async function runLeadResearchWaterfall(params: {
       : undefined,
   });
 
-  const explicitUserLinkedIn = Boolean(
-    input.prompt && /linkedin\.com\/in\//i.test(input.prompt)
-  ) || Boolean(
-    input.leadContext?.url && /linkedin\.com\/in\//i.test(input.leadContext.url)
-  );
+  const explicitUserLinkedIn =
+    Boolean(input.prompt && /linkedin\.com\/in\//i.test(input.prompt)) ||
+    Boolean(
+      input.leadContext?.url && /linkedin\.com\/in\//i.test(input.leadContext.url)
+    ) ||
+    Boolean(
+      input.selectedCandidate?.profileUrl &&
+        /linkedin\.com\/in\//i.test(input.selectedCandidate.profileUrl)
+    );
   const expectedLinkedInSlug = extractLinkedInSlug(hints.linkedinUrl);
   let githubContext: {
     username: string;
@@ -473,17 +509,28 @@ export async function runLeadResearchWaterfall(params: {
   } | null = null;
   let websiteSnapshot: string | null = null;
 
+  const seedCompanyName =
+    sanitizeCompanyNameForEmployer(
+      hints.companyHint || selectedCand?.companyName || null,
+      selectedCand?.headline || headline
+    ) || extractCompanyFromHeadline(selectedCand?.headline || headline);
+  const seedHeadline = selectedCand?.headline?.trim() || null;
+
   const anchor: AnchorIdentity = {
     linkedinUrl: explicitUserLinkedIn ? hints.linkedinUrl : null,
     linkedinSlug: explicitUserLinkedIn ? expectedLinkedInSlug : null,
     xHandle: hints.xHandle,
     githubUsername: hints.githubUsername,
-    fullName: hints.nameHint || handoffAuthor?.fullName || null,
-    headline: null,
-    companyName: sanitizeCompanyNameForEmployer(hints.companyHint, headline),
-    companyAliases: buildCompanyAliases(
-      sanitizeCompanyNameForEmployer(hints.companyHint, headline),
+    fullName:
+      hints.nameHint ||
+      selectedCand?.fullName ||
+      handoffAuthor?.fullName ||
       null,
+    headline: seedHeadline,
+    companyName: seedCompanyName,
+    companyAliases: buildCompanyAliases(
+      seedCompanyName,
+      seedHeadline,
       null
     ),
     companyDomain: isSocialPlatformDomain(hints.domain) ? null : hints.domain,
@@ -491,7 +538,8 @@ export async function runLeadResearchWaterfall(params: {
     isLocked: Boolean(
       (explicitUserLinkedIn && expectedLinkedInSlug) ||
         hints.xHandle ||
-        hints.githubUsername
+        hints.githubUsername ||
+        (selectedCand && (seedCompanyName || hints.domain))
     ),
   };
 
@@ -703,6 +751,18 @@ export async function runLeadResearchWaterfall(params: {
       url: ghRes.profileUrl,
       kind: "github",
     });
+  }
+
+  // Extract company name from LinkedIn/profile headline if still missing after Phase 1A
+  // (handles comma/pipe/dash headlines like "Founder, OneUpAI | Concierge Video")
+  if (!anchor.companyName && (anchor.headline || headline)) {
+    const inferredCompany = extractCompanyFromHeadline(
+      anchor.headline || headline
+    );
+    if (inferredCompany) {
+      companyName = companyName || inferredCompany;
+      lockAnchorFields({ companyName: inferredCompany });
+    }
   }
 
   // Emit locked anchor feedback right away
@@ -1500,13 +1560,8 @@ export async function runLeadResearchWaterfall(params: {
     "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate.",
     "When bestEmail is null, write natural human prose (e.g. 'No direct work email surfaced yet, so LinkedIn is the cleanest way in.'). NEVER print raw system strings like 'Primary contact: `None` (unavailable)'.",
     "bioSummary: Write a crisp 2-sentence plain-text overview about this person (<= 260 chars, zero emojis, zero markdown).",
-    "briefMarkdown: Write a crisp, scannable Markdown executive brief (strictly <= 140 words, zero emojis, 100% grounded in verified facts) using this exact structure:",
-    "**{Full Name}**{if headline: is a **{Role/Headline}**}{if non-platform companyDomain or companyName: at **{Domain/Company}**}. {1 concrete sentence about what THIS person specifically focuses on, writes about, or speaks about.}",
-    "",
-    "**Key Findings**",
-    "- **Best route:** {if bestEmail exists: `{bestEmail}` ({status}); else: natural suggestion like LinkedIn or website — NEVER write None or unavailable}",
-    "- **Active presence:** {ONLY personal verified platforms & notable talks/posts/repos}",
-    "- **Positioning angle:** {1 crisp factual observation tied directly to their specific posts, talks, or repos}",
+    "briefMarkdown: Write 2 to 3 crisp, natural conversational sentences like a sharp human researcher speaking beside the Contact Profile panel (strictly <= 85 words, zero emojis, zero bullet lists, 100% grounded in verified facts). DO NOT print headings like 'Key Findings' or rigid fields like 'Best route:', 'Active presence:', or 'Positioning angle:' because those details already appear in the Contact Profile card beside this chat.",
+    "Example style: \"Found **Nick Zarzycki**, Founder of **OneUpAI** (`oneupai.com`), where he builds concierge video and AI automation tools. Best route is `nick@oneupai.com` (catch-all) — with `start@oneupai.com` and `+1-833-663-8724` publicly listed as backups — or a direct note on LinkedIn.\"",
     "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",
     "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
     'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
@@ -1519,6 +1574,7 @@ export async function runLeadResearchWaterfall(params: {
     companyDomain: baseDossier.companyDomain,
     location: baseDossier.location,
     emailCount: baseDossier.emails.length,
+    phone: baseDossier.phone ?? null,
     bestEmail: baseDossier.bestEmail
       ? {
           email: baseDossier.bestEmail.email,
@@ -1527,6 +1583,10 @@ export async function runLeadResearchWaterfall(params: {
           ).toLowerCase(),
         }
       : null,
+    alternateEmails: baseDossier.emails
+      .filter((e) => e.email !== baseDossier.bestEmail?.email)
+      .slice(0, 2)
+      .map((e) => e.email),
     personalSocials: Object.keys(baseDossier.socials).filter(
       (key) => Boolean(baseDossier.socials[key as keyof LeadSocials])
     ),

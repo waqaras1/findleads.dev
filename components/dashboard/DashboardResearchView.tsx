@@ -38,6 +38,7 @@ import type {
   OutreachDraftPayload,
   ResearchChatMessage,
   ResearchTraceStep,
+  SelectedCandidateContext,
 } from "@/lib/research/types";
 import {
   buildStructuredOutreachDraft,
@@ -71,7 +72,10 @@ interface DashboardResearchViewProps {
   savingDossierId: string | null;
   onSubmitPrompt: (
     prompt: string,
-    options?: { forceRefresh?: boolean }
+    options?: {
+      forceRefresh?: boolean;
+      selectedCandidate?: SelectedCandidateContext;
+    }
   ) => void;
   onSelectDossier: (record: DossierHistoryRecord) => void;
   onDeleteDossier?: (id: string) => void | Promise<void>;
@@ -404,6 +408,9 @@ export function DashboardResearchView({
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [expandedTraceKey, setExpandedTraceKey] = useState<string | null>(null);
   const [expandedEmailsKey, setExpandedEmailsKey] = useState<string | null>(null);
+  const [selectedCandidateByMsgId, setSelectedCandidateByMsgId] = useState<
+    Record<string, string>
+  >({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const composerInput =
@@ -1249,6 +1256,9 @@ export function DashboardResearchView({
                 msg.candidates.length > 0 && (
                   <div className="space-y-2.5 pt-1">
                     {msg.candidates.map((candidate) => {
+                      const chosenId = selectedCandidateByMsgId[msg.id];
+                      const isSelected = chosenId === candidate.id;
+                      const isDimmed = Boolean(chosenId && !isSelected);
                       const roleAndCompany = [
                         candidate.headline,
                         candidate.companyName &&
@@ -1260,6 +1270,28 @@ export function DashboardResearchView({
                       ]
                         .filter(Boolean)
                         .join(" · ");
+                      const humanPrompt =
+                        candidate.displayPrompt ||
+                        (roleAndCompany
+                          ? `${candidate.fullName} · ${roleAndCompany}`
+                          : candidate.fullName);
+
+                      const handleSelectCandidate = () => {
+                        if (isBusy) return;
+                        setSelectedCandidateByMsgId((prev) => ({
+                          ...prev,
+                          [msg.id]: candidate.id,
+                        }));
+                        onSubmitPrompt(humanPrompt, {
+                          selectedCandidate: {
+                            fullName: candidate.fullName,
+                            companyName: candidate.companyName ?? null,
+                            companyDomain: candidate.companyDomain ?? null,
+                            headline: candidate.headline ?? null,
+                            profileUrl: candidate.profileUrl ?? null,
+                          },
+                        });
+                      };
 
                       return (
                         <div
@@ -1267,22 +1299,22 @@ export function DashboardResearchView({
                           role="button"
                           tabIndex={isBusy ? -1 : 0}
                           aria-disabled={isBusy}
-                          onClick={() => {
-                            if (isBusy) return;
-                            onSubmitPrompt(candidate.selectPrompt);
-                          }}
+                          aria-pressed={isSelected}
+                          onClick={handleSelectCandidate}
                           onKeyDown={(e) => {
                             if (isBusy) return;
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
-                              onSubmitPrompt(candidate.selectPrompt);
+                              handleSelectCandidate();
                             }
                           }}
-                          className={`group/cand flex w-full flex-col justify-between gap-3 rounded-2xl border border-white/[0.09] bg-[#101014] p-4 text-left transition-all sm:flex-row sm:items-start sm:gap-4 ${
-                            isBusy
-                              ? "cursor-not-allowed opacity-60"
-                              : "cursor-pointer hover:border-white/[0.22] hover:bg-[#14141A]"
-                          }`}
+                          className={`group/cand flex w-full flex-col justify-between gap-3 rounded-2xl border p-4 text-left transition-all sm:flex-row sm:items-start sm:gap-4 ${
+                            isSelected
+                              ? "border-white/[0.20] bg-[#14141A]"
+                              : isDimmed
+                                ? "border-white/[0.07] bg-[#101014] opacity-50 hover:opacity-90 hover:border-white/[0.16]"
+                                : "border-white/[0.09] bg-[#101014] hover:border-white/[0.22] hover:bg-[#14141A]"
+                          } ${isBusy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
                         >
                           <div className="flex min-w-0 flex-1 items-start gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
@@ -1347,9 +1379,24 @@ export function DashboardResearchView({
                                 <ExternalLinkIcon className="h-3.5 w-3.5" />
                               </a>
                             )}
-                            <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.10] bg-[#0D0D10] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors group-hover/cand:border-[#10B981]/50 group-hover/cand:text-white">
-                              <span>Find Contact</span>
-                              <ArrowRightIcon className="h-3 w-3 text-[#10B981]" />
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                isSelected
+                                  ? "border-white/[0.16] bg-[#0D0D10] text-white"
+                                  : "border-white/[0.10] bg-[#0D0D10] text-zinc-300 group-hover/cand:border-[#10B981]/50 group-hover/cand:text-white"
+                              }`}
+                            >
+                              {isSelected ? (
+                                <>
+                                  <span>Selected</span>
+                                  <CheckIcon className="h-3 w-3 text-[#10B981]" />
+                                </>
+                              ) : (
+                                <>
+                                  <span>Find Contact</span>
+                                  <ArrowRightIcon className="h-3 w-3 text-[#10B981]" />
+                                </>
+                              )}
                             </span>
                           </div>
                         </div>
@@ -1418,25 +1465,40 @@ export function DashboardResearchView({
                 </div>
               )}
 
-              {/* Sleek Quick-Reply Chips ONLY after a resolved dossier brief */}
+              {/* Sleek Channel-Consistent Quick-Reply Chips after a resolved brief */}
               {artifact && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    disabled={outreachBusy || isBusy}
-                    onClick={() => void onDraftOutreach("cold_email")}
-                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span>Draft Cold Email</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={outreachBusy || isBusy}
-                    onClick={() => void onDraftOutreach("linkedin_note")}
-                    className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span>LinkedIn Note</span>
-                  </button>
+                  {artifact.bestEmail ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={outreachBusy || isBusy}
+                        onClick={() => void onDraftOutreach("cold_email")}
+                        className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <span>Draft Cold Email</span>
+                      </button>
+                      {artifact.socials.linkedin && (
+                        <button
+                          type="button"
+                          disabled={outreachBusy || isBusy}
+                          onClick={() => void onDraftOutreach("linkedin_note")}
+                          className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <span>LinkedIn Note</span>
+                        </button>
+                      )}
+                    </>
+                  ) : artifact.socials.linkedin ? (
+                    <button
+                      type="button"
+                      disabled={outreachBusy || isBusy}
+                      onClick={() => void onDraftOutreach("linkedin_note")}
+                      className="fl-sweep [--sweep-bg:#1F1F26] cursor-pointer rounded-full border border-white/[0.09] bg-[#111114] px-3 py-1 text-[11.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>LinkedIn Note</span>
+                    </button>
+                  ) : null}
                   {artifact.socials.x && (
                     <button
                       type="button"
@@ -1978,7 +2040,7 @@ export function DashboardResearchView({
                       </h2>
                       {(activeDossier.headline ||
                         activeDossier.companyName) && (
-                        <p className="mt-1 text-[14px] text-zinc-300">
+                        <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-zinc-300">
                           {activeDossier.headline ||
                             activeDossier.companyName}
                         </p>
@@ -2193,46 +2255,68 @@ export function DashboardResearchView({
                   )}
                 </div>
 
-                {/* 3. Conversation Starters */}
-                {conversationStarters.length > 0 && (
-                  <div className="space-y-2.5">
-                    <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
-                      Conversation Starters
-                    </p>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {conversationStarters.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={outreachBusy || isBusy}
-                          onClick={() =>
-                            void onDraftOutreach("cold_email", item.anglePrompt)
-                          }
-                          className="group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#111114] p-3.5 text-left transition-all hover:border-white/[0.18] hover:bg-[#141418] disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <div className="space-y-1.5">
-                            {item.source && (
-                              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-zinc-400">
-                                <MediaSourceIcon
-                                  source={item.source}
-                                  url={item.url}
-                                />
-                                <span>{item.source}</span>
-                              </span>
-                            )}
-                            <p className="text-[12.5px] leading-relaxed text-zinc-200 group-hover:text-white">
-                              {item.text}
-                            </p>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 group-hover:text-[#10B981]">
-                            <span>Draft email</span>
-                            <ArrowRightIcon className="h-3 w-3" />
-                          </span>
-                        </button>
-                      ))}
+                {/* 3. Conversation Starters (channel-consistent!) */}
+                {conversationStarters.length > 0 && (() => {
+                  const primaryOutreachChannel:
+                    | "cold_email"
+                    | "linkedin_note"
+                    | "x_dm" = activeDossier.bestEmail
+                    ? "cold_email"
+                    : activeDossier.socials.linkedin
+                      ? "linkedin_note"
+                      : activeDossier.socials.x
+                        ? "x_dm"
+                        : "cold_email";
+                  const starterCtaLabel =
+                    primaryOutreachChannel === "linkedin_note"
+                      ? "Draft LinkedIn note"
+                      : primaryOutreachChannel === "x_dm"
+                        ? "Draft X DM"
+                        : "Draft email";
+
+                  return (
+                    <div className="space-y-2.5">
+                      <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                        Conversation Starters
+                      </p>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        {conversationStarters.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            disabled={outreachBusy || isBusy}
+                            onClick={() =>
+                              void onDraftOutreach(
+                                primaryOutreachChannel,
+                                item.anglePrompt
+                              )
+                            }
+                            className="group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#111114] p-3.5 text-left transition-all hover:border-white/[0.18] hover:bg-[#141418] disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <div className="space-y-1.5">
+                              {item.source && (
+                                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-zinc-400">
+                                  <MediaSourceIcon
+                                    source={item.source}
+                                    url={item.url}
+                                  />
+                                  <span>{item.source}</span>
+                                </span>
+                              )}
+                              <p className="text-[12.5px] leading-relaxed text-zinc-200 group-hover:text-white">
+                                {item.text}
+                              </p>
+                            </div>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 group-hover:text-[#10B981]">
+                              <span>{starterCtaLabel}</span>
+                              <ArrowRightIcon className="h-3 w-3" />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* 4. Verified Sources */}
                 {cleanSources.length > 0 && (

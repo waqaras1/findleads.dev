@@ -19,6 +19,7 @@ import {
 import { PricingSection } from "@/components/hero/PricingSection";
 import { ReplyStudioSection } from "@/components/hero/ReplyStudioSection";
 import { ContactAgentShowcase } from "@/components/landing/ContactAgentShowcase";
+import { FaqSection } from "@/components/landing/FaqSection";
 import { PlatformPillarsStrip } from "@/components/landing/PlatformPillarsStrip";
 import {
   CheckIcon,
@@ -828,31 +829,31 @@ export function LandingShell() {
           onOpenPipeline={() => router.push("/dashboard?view=pipeline")}
           onOpenUpgrade={handleOpenUpgrade}
         />
-        <div className="relative mx-auto max-w-[1120px] border-white/[0.045] lg:border-x">
+        <div className="relative mx-auto max-w-[1120px] lg:border-x border-white/[0.075]">
           {/* Frontier Engine Trust Bar */}
-          <div className="mx-auto mt-6 max-w-[1040px] border-t border-white/[0.05] px-4 pt-5 pb-2 sm:px-6">
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[12.5px] text-zinc-400">
+          <div className="mx-auto mt-5 max-w-[1040px] px-4 sm:px-6">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 rounded-2xl border border-white/[0.07] bg-[#0B0B0F]/80 px-5 py-3 text-[12.5px]">
               <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-zinc-500">
                 Multi-Model Engine
               </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-200">
-                <GeminiSparkIcon className="h-[15px] w-[15px] shrink-0" />
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <GeminiSparkIcon className="h-4 w-4 shrink-0" />
                 <span>Gemini 4</span>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-200">
-                <ClaudeBurstIcon className="h-[15px] w-[15px] shrink-0" />
-                <span>Claude 5.5</span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <ClaudeBurstIcon className="h-4 w-4 shrink-0" />
+                <span>Opus 5.5</span>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-200">
-                <OpenAIMarkIcon className="h-[15px] w-[15px] shrink-0" />
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <OpenAIMarkIcon className="h-4 w-4 shrink-0" />
                 <span>GPT-6.2</span>
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <GoogleSearchIcon className="h-[15px] w-[15px] shrink-0" />
+                <GoogleSearchIcon className="h-4 w-4 shrink-0" />
                 <span>Live Google Search</span>
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                <CheckIcon className="h-4 w-4 shrink-0 text-[#10B981]" />
                 <span>Live Mailbox Checks</span>
               </span>
             </div>
@@ -897,6 +898,10 @@ export function LandingShell() {
               onFocusScanBar={handleFocusCommandBar}
               onUpgradeClick={handleOpenUpgrade}
             />
+          </div>
+
+          <div className="relative border-t border-white/[0.06]">
+            <FaqSection />
           </div>
 
           <div className="border-t border-white/[0.06]">

@@ -1,5 +1,6 @@
 "use client";
 
+import { getDisplayCompetitors } from "@/lib/radar/domain";
 import { CheckIcon, PlatformIcon } from "@/components/icons/PlatformIcons";
 import { SiteFavicon } from "@/components/icons/SiteFavicon";
 import {
@@ -122,10 +123,12 @@ export function StreamingRadarProgress({
                   {understoodProfile.pricingSignal}
                 </span>
               )}
-              {understoodProfile.competitors.length > 0 && (
+              {getDisplayCompetitors(understoodProfile).length > 0 && (
                 <span>
                   <span className="text-zinc-500">Comparing: </span>
-                  {understoodProfile.competitors.slice(0, 3).join(", ")}
+                  {getDisplayCompetitors(understoodProfile)
+                    .slice(0, 3)
+                    .join(", ")}
                 </span>
               )}
             </div>

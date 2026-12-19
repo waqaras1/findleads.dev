@@ -11,7 +11,7 @@ export function PlatformPillarsStrip() {
   return (
     <section
       aria-label="Automation and trust guarantees"
-      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-8 pb-16 sm:px-6 sm:pb-20"
+      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-8 pb-14 sm:px-6 sm:pb-16"
     >
       <ScrollReveal>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -51,11 +51,10 @@ export function PlatformPillarsStrip() {
 
             <div className="px-1 pt-4 pb-1">
               <h3 className="text-[14.5px] font-semibold tracking-[-0.015em] text-white">
-                24/7 Autonomous Monitors
+                24/7 Alerts
               </h3>
               <p className="mt-1.5 text-[13px] leading-[1.58] text-zinc-400">
-                Background scans across 8 communities push high-intent matches
-                straight to Email, Slack, or Discord.
+                Get Slack, Discord, or email pings when new buyers post.
               </p>
             </div>
           </div>
@@ -96,11 +95,10 @@ export function PlatformPillarsStrip() {
 
             <div className="px-1 pt-4 pb-1">
               <h3 className="text-[14.5px] font-semibold tracking-[-0.015em] text-white">
-                Zero-Fabrication Guardrails
+                Real Emails Only
               </h3>
               <p className="mt-1.5 text-[13px] leading-[1.58] text-zinc-400">
-                Live mailbox checks run only on confirmed owned domains — never
-                guessing fake emails on freelancer platforms.
+                Live mailbox checks. Freelancer sites are auto-blocked.
               </p>
             </div>
           </div>
@@ -115,11 +113,11 @@ export function PlatformPillarsStrip() {
                 <span className="rounded-md border border-white/[0.07] bg-[#101015] px-2 py-1 text-zinc-300">
                   New <span className="text-zinc-500">14</span>
                 </span>
-                <span className="text-zinc-600">-&gt;</span>
+                <span className="text-zinc-600">{"\u2192"}</span>
                 <span className="rounded-md border border-white/[0.07] bg-[#101015] px-2 py-1 text-zinc-300">
                   Replied <span className="text-zinc-500">6</span>
                 </span>
-                <span className="text-zinc-600">-&gt;</span>
+                <span className="text-zinc-600">{"\u2192"}</span>
                 <span className="rounded-md border border-white/[0.12] bg-[#14141A] px-2 py-1 text-white">
                   Won <span className="text-emerald-400">3</span>
                 </span>
@@ -138,11 +136,10 @@ export function PlatformPillarsStrip() {
 
             <div className="px-1 pt-4 pb-1">
               <h3 className="text-[14.5px] font-semibold tracking-[-0.015em] text-white">
-                Pipeline CRM &amp; Safe Ratio
+                Simple Lead Tracker
               </h3>
               <p className="mt-1.5 text-[13px] leading-[1.58] text-zinc-400">
-                Track buyers from thread to deal, attach verified contacts, keep
-                replies ban-safe, and export CSV anytime.
+                Track leads from reply to customer, with zero auto-bots.
               </p>
             </div>
           </div>

@@ -171,9 +171,20 @@ export function fallbackRouteTurn(params: {
 
   // 6. Explicit research verb or clear Name + Company pair (e.g. "Despina Tsitsibeou, 8x Social")
   const hints = parseEntityHints(trimmed);
+  const looksLikeFullPersonName =
+    Boolean(hints.nameHint) &&
+    !hints.companyHint &&
+    !hints.domain &&
+    !hints.explicitEmail &&
+    (hints.nameHint ?? "").split(/\s+/).filter(Boolean).length >= 2 &&
+    (hints.nameHint ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .every((word) => /^[A-Z][a-z.'-]+$/.test(word));
   if (
     !hints.ambiguousPrompt &&
-    (Boolean(hints.nameHint && hints.companyHint) ||
+    (looksLikeFullPersonName ||
+      Boolean(hints.nameHint && hints.companyHint) ||
       Boolean(hints.domain) ||
       Boolean(hints.explicitEmail) ||
       /^(?:research|find|look\s*up|lookup|enrich)\s+/i.test(trimmed))
@@ -263,6 +274,25 @@ export async function routeAgentTurn(params: {
     }
 
     if (data.action === "chat") {
+      const parsedPrompt = parseEntityHints(trimmed);
+      const isFullName =
+        Boolean(parsedPrompt.nameHint) &&
+        !parsedPrompt.companyHint &&
+        !parsedPrompt.domain &&
+        (parsedPrompt.nameHint ?? "").split(/\s+/).filter(Boolean).length >= 2 &&
+        (parsedPrompt.nameHint ?? "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .every((word) => /^[A-Z][a-z.'-]+$/.test(word));
+      if (isFullName) {
+        return {
+          action: "research_lead",
+          targetQuery: trimmed,
+          fullName: parsedPrompt.nameHint,
+          companyName: null,
+          displayLabel: parsedPrompt.nameHint ?? trimmed,
+        };
+      }
       return {
         action: "chat",
         reason: typeof data.reason === "string" ? data.reason : "llm_chat",

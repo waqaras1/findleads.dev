@@ -45,7 +45,7 @@ export function formatResearchModelLabel(
 ): string {
   const base =
     provider === "claude"
-      ? "Claude 5.5"
+      ? "Opus 5.5"
       : provider === "openai"
         ? "GPT-6.2"
         : "Gemini 4";

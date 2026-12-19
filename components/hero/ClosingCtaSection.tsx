@@ -44,40 +44,20 @@ export function ClosingCtaSection({
   return (
     <section
       aria-labelledby="closing-cta-heading"
-      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-16 sm:px-6 sm:pt-20"
+      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-14 sm:px-6 sm:pt-16"
     >
       <ScrollReveal>
         <div
           ref={cardRef}
           onMouseMove={handleMouseMove}
-          className="group/closing relative overflow-hidden rounded-[26px] border border-white/[0.09] bg-[#0D0D10] px-6 pt-14 pb-20 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] sm:px-12 sm:pt-18 sm:pb-24"
+          className="group/closing fl-specular-rim relative overflow-hidden rounded-[26px] border border-white/[0.09] bg-[#0D0D10] px-6 pt-14 pb-20 text-center sm:px-12 sm:pt-18 sm:pb-24"
         >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "radial-gradient(ellipse 65% 45% at 50% 0%, rgba(16, 185, 129, 0.09), transparent 72%)",
-            }}
-          />
-
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover/closing:opacity-100"
-            style={{
-              background:
-                "radial-gradient(480px circle at var(--cta-mx, 50%) var(--cta-my, 40%), rgba(16, 185, 129, 0.08), transparent 72%)",
-            }}
-          />
-
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-[calc(100%-52px)] left-1/2 h-[1600px] w-[1600px] -translate-x-1/2 rounded-full border border-emerald-400/55 bg-gradient-to-b from-emerald-500/[0.12] via-transparent to-transparent shadow-[0_-18px_70px_-8px_rgba(16,185,129,0.42)]"
-            style={{
-              maskImage:
-                "radial-gradient(ellipse 52% 18% at 50% 0%, #000 22%, transparent 80%)",
-              WebkitMaskImage:
-                "radial-gradient(ellipse 52% 18% at 50% 0%, #000 22%, transparent 80%)",
+                "radial-gradient(68% 72% at 50% 100%, rgba(16,185,129,0.16), transparent 72%)",
             }}
           />
 
@@ -141,8 +121,7 @@ export function ClosingCtaSection({
             </SectionHeadline>
 
             <p className="mx-auto mt-3 max-w-[520px] text-balance text-[15px] leading-relaxed text-zinc-400">
-              Surface live buyer threads across 8 communities, find verified
-              contacts with frontier AI, and close deals in one workspace.
+              Paste your URL and see real buyer posts in 30 seconds.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">

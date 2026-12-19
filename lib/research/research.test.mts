@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildGroundedDeterministicHooks,
   generateResearchTextWithModelChoice,
+  runLeadResearchWaterfall,
   sanitizeSynthesizedDossier,
 } from "./agent.ts";
 import {
@@ -26,8 +27,13 @@ import {
   humanizeEmailStatusText,
   isFreeEmailDomain,
   isLegacyGreetingContactRow,
+  isLikelyDirectoryOrListingUrl,
+  isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
+  isNewPersonInExistingThread,
   isThirdPartyLinkedInPostTitle,
+  normalizeEmployerDomain,
+  shouldRetryWithNameOnlySearch,
   looksLikeNewResearchTarget,
   normalizePersonSearchName,
   promoteVerifiedSocialsFromCitations,
@@ -61,6 +67,7 @@ import {
 import {
   type AnchorIdentity,
   isCandidateSourceConsistentWithAnchor,
+  isLikelyPersonalPortfolioHit,
   isPersonalHandleForPerson,
   matchesExactLinkedInSlug,
 } from "./disambiguate.ts";
@@ -2173,4 +2180,290 @@ test("cleanAndDeduplicateDossiers collapses credential duplicates and strips fab
   assert.equal(singleCleaned.length, 1);
   assert.equal(singleCleaned[0].bestEmail, null);
   assert.equal(singleCleaned[0].dossier.emails.length, 0);
+});
+
+
+test("himalayas.app and theorg.com are blocked as employer domains unless the employer is that platform", () => {
+  assert.equal(isMarketplaceOrPlatformDomain("himalayas.app"), true);
+  assert.equal(isMarketplaceOrPlatformDomain("theorg.com"), true);
+  assert.equal(isMarketplaceOrPlatformDomain("btabcorp.com"), false);
+
+  // Directory hosts are never the employer domain for BTAB Group or ISCA.
+  assert.equal(normalizeEmployerDomain("himalayas.app", "BTAB Group"), null);
+  assert.equal(normalizeEmployerDomain("theorg.com", "BTAB Group"), null);
+  assert.equal(normalizeEmployerDomain("himalayas.app", "ISCA"), null);
+  assert.equal(normalizeEmployerDomain("theorg.com", "ISCA"), null);
+  assert.equal(normalizeEmployerDomain("btabcorp.com", "BTAB Group"), "btabcorp.com");
+
+  // Confirmed employee exception still works: someone who actually works at Himalayas.
+  assert.equal(
+    normalizeEmployerDomain("himalayas.app", "Himalayas", { confirmedEmployee: true }),
+    "himalayas.app"
+  );
+  assert.equal(normalizeEmployerDomain("himalayas.app", "Himalayas"), "himalayas.app");
+  assert.equal(normalizeEmployerDomain("theorg.com", "The Org"), "theorg.com");
+
+  // No corporate guessing on directory domains for non-employees.
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "himalayas.app",
+      relationshipType: "founder",
+      companyName: "BTAB Group",
+      headline: "Founder at BTAB Group",
+      knownUrls: ["https://himalayas.app/talent/asim-nizam"],
+    }),
+    false
+  );
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "theorg.com",
+      relationshipType: "employee",
+      companyName: "ISCA",
+      headline: "Member at ISCA",
+      knownUrls: ["https://theorg.com/org/isca/org-chart/asim-nizam"],
+    }),
+    false
+  );
+});
+
+test("footer stripping and tag-to-space normalization prevent logohi@himalayas.app artifacts", () => {
+  const html = `
+    <html><body>
+      <header><a href="mailto:hi@himalayas.app">Contact</a></header>
+      <main>
+        <h1>Asim Nizam</h1>
+        <p>Founder at BTAB Group</p>
+      </main>
+      <footer>
+        <img alt="Himalayas logo" src="/logo.png"><a href="mailto:hi@himalayas.app">hi@himalayas.app</a>
+      </footer>
+    </body></html>
+  `;
+  const emails = extractEmailsFromText(html, "https://himalayas.app/talent/asim-nizam", "Directory profile");
+  assert.equal(emails.some((e) => e.email === "logohi@himalayas.app"), false);
+  assert.equal(emails.some((e) => e.email === "hi@himalayas.app"), false);
+  assert.equal(emails.length, 0);
+
+  // Inline image alt text next to a mailto link must never merge into an address.
+  const adjacency = `<img alt="Himalayas logo"><a href="mailto:hi@himalayas.app">hi@himalayas.app</a>`;
+  const adjacencyEmails = extractEmailsFromText(adjacency, "https://himalayas.app/talent/asim-nizam");
+  assert.equal(adjacencyEmails.some((e) => e.email.includes("logohi")), false);
+
+  // Platform/generic email filter rejects footer role addresses and concatenation artifacts.
+  assert.equal(
+    isLikelyPlatformOrGenericEmail("hi@himalayas.app", {
+      employerDomain: "btabcorp.com",
+      employerName: "BTAB Group",
+      sourceUrl: "https://himalayas.app/talent/asim-nizam",
+      personName: "Asim Nizam",
+    }),
+    true
+  );
+  assert.equal(
+    isLikelyPlatformOrGenericEmail("logohi@himalayas.app", {
+      sourceUrl: "https://himalayas.app/talent/asim-nizam",
+    }),
+    true
+  );
+  assert.equal(
+    isLikelyPlatformOrGenericEmail("asim@btabcorp.com", {
+      employerDomain: "btabcorp.com",
+      employerName: "BTAB Group",
+      sourceUrl: "https://btabcorp.com/about",
+      personName: "Asim Nizam",
+    }),
+    false
+  );
+});
+
+test("unknown directory and listing paths are rejected as employer domains", () => {
+  assert.equal(
+    isLikelyDirectoryOrListingUrl("https://himalayas.app/talent/asim-nizam"),
+    true
+  );
+  assert.equal(
+    isLikelyDirectoryOrListingUrl("https://theorg.com/org/btab-group/org-chart/asim-nizam"),
+    true
+  );
+  assert.equal(
+    isLikelyDirectoryOrListingUrl("https://newdirectory.example/people/asim-nizam"),
+    true
+  );
+  assert.equal(
+    isLikelyDirectoryOrListingUrl("https://btabcorp.com/about"),
+    false
+  );
+
+  // Directory URL host that doesn't match employer name cannot become companyDomain.
+  assert.equal(
+    normalizeEmployerDomain("newdirectory.example", "BTAB Group", {
+      sourceUrl: "https://newdirectory.example/people/asim-nizam",
+    }),
+    null
+  );
+  // Same directory host is allowed only when the employer name matches the host token.
+  assert.equal(
+    normalizeEmployerDomain("himalayas.app", "Himalayas", {
+      confirmedEmployee: true,
+      sourceUrl: "https://himalayas.app/talent/asim-nizam",
+    }),
+    "himalayas.app"
+  );
+});
+
+
+test("Arslan Jan Soomro keeps directory/personal sources while blocking directory employer domains", async () => {
+  const anchor: AnchorIdentity = {
+    linkedinUrl: null,
+    linkedinSlug: null,
+    xHandle: null,
+    githubUsername: null,
+    fullName: "Arslan Jan Soomro",
+    headline: null,
+    companyName: "Revonix",
+    companyAliases: ["revonix"],
+    companyDomain: "revonix.com",
+    location: null,
+    isLocked: true,
+  };
+
+  // Directory profile hits explicitly naming the person are valid identity sources.
+  for (const hit of [
+    {
+      url: "https://theorg.com/org/revonix-1/person/arslan-jan-soomro",
+      title: "Arslan Jan Soomro - Revonix | The Org",
+      snippet: "Arslan Jan Soomro at Revonix.",
+    },
+    {
+      url: "https://himalayas.app/@arslanjansoomro",
+      title: "Arslan Jan Soomro — Himalayas",
+      snippet: "Product engineer at Revonix.",
+    },
+  ]) {
+    assert.equal(
+      isCandidateSourceConsistentWithAnchor(hit, anchor),
+      true,
+      `should keep matching profile source: ${hit.url}`
+    );
+  }
+
+  // Personal portfolio is recognized even when employer domain differs.
+  assert.equal(
+    isLikelyPersonalPortfolioHit(
+      {
+        url: "https://arslanjs.dev",
+        title: "Arslan Jan Soomro — Software Engineer",
+        snippet: "Personal portfolio of Arslan Jan Soomro.",
+      },
+      "Arslan Jan Soomro"
+    ),
+    true
+  );
+  assert.equal(
+    isCandidateSourceConsistentWithAnchor(
+      {
+        url: "https://arslanjs.dev",
+        title: "Arslan Jan Soomro — Software Engineer",
+        snippet: "Personal portfolio and projects.",
+      },
+      anchor
+    ),
+    true
+  );
+
+  // Directory hosts remain blocked from companyDomain and corporate email guessing.
+  assert.equal(normalizeEmployerDomain("theorg.com", "Revonix"), null);
+  assert.equal(normalizeEmployerDomain("himalayas.app", "Revonix"), null);
+  assert.equal(normalizeEmployerDomain("contactout.com", "Revonix"), null);
+  assert.equal(normalizeEmployerDomain("revonix.com", "Revonix"), "revonix.com");
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "theorg.com",
+      relationshipType: "founder",
+      companyName: "Revonix",
+      knownUrls: ["https://theorg.com/org/revonix-1/person/arslan-jan-soomro"],
+    }),
+    false
+  );
+
+  // End-to-end waterfall (no API keys): profile hits survive as verified sources.
+  const hitSet = [
+    {
+      title: "Arslan Jan Soomro — Portfolio",
+      link: "https://arslanjs.dev",
+      snippet: "Arslan Jan Soomro is a software engineer. Email: arslanjs.dev@gmail.com",
+    },
+    {
+      title: "Arslan Jan Soomro - Revonix | The Org",
+      link: "https://theorg.com/org/revonix-1/person/arslan-jan-soomro",
+      snippet: "Arslan Jan Soomro at Revonix.",
+    },
+    {
+      title: "Arslan Jan Soomro — Himalayas",
+      link: "https://himalayas.app/@arslanjansoomro",
+      snippet: "Arslan Jan Soomro on Himalayas.",
+    },
+  ];
+  const prevSerper = process.env.SERPER_API_KEY;
+  delete process.env.SERPER_API_KEY;
+  try {
+    const res = await runLeadResearchWaterfall({
+      input: {
+        prompt: "Arslan Jan Soomro, Revonix",
+        prefetchedSerpHits: hitSet,
+      },
+    });
+    assert.ok(res.dossier);
+    assert.ok((res.dossier?.sources.length ?? 0) >= 2, "should keep matching profile sources");
+    assert.equal(res.dossier?.companyDomain, null);
+    assert.ok(
+      res.dossier?.sources.every((s) => !/theorg\.com|himalayas\.app/.test(s.url) || s.kind !== "website")
+    );
+  } finally {
+    if (prevSerper === undefined) delete process.env.SERPER_API_KEY;
+    else process.env.SERPER_API_KEY = prevSerper;
+  }
+});
+
+test("inferred company with zero sources triggers unconstrained name-only fallback", () => {
+  assert.equal(
+    shouldRetryWithNameOnlySearch({
+      prompt: "Arslan Jan Soomro",
+      inferredCompany: "Revonix",
+      verifiedSourceCount: 0,
+    }),
+    true
+  );
+  assert.equal(
+    shouldRetryWithNameOnlySearch({
+      prompt: "Arslan Jan Soomro",
+      inferredCompany: "Revonix",
+      verifiedSourceCount: 2,
+    }),
+    false
+  );
+  // If user explicitly typed the company, do not silently strip it.
+  assert.equal(
+    shouldRetryWithNameOnlySearch({
+      prompt: "Arslan Jan Soomro, Revonix",
+      inferredCompany: "Revonix",
+      verifiedSourceCount: 0,
+    }),
+    false
+  );
+});
+
+test("multi-turn switch from Asim Nizam to Arslan Jan Soomro is detected as a new person", () => {
+  assert.equal(
+    isNewPersonInExistingThread("Asim Nizam", "Arslan Jan Soomro"),
+    true
+  );
+  assert.equal(
+    isNewPersonInExistingThread("Asim Nizam", "Asim Nizam"),
+    false
+  );
+  assert.equal(
+    isNewPersonInExistingThread("Asim Nizam", null),
+    false
+  );
 });

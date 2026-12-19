@@ -665,9 +665,11 @@ export function buildDeterministicBriefMarkdown(params: {
     params.companyName,
     params.headline
   );
-  const safeDomain = isSocialPlatformDomain(params.companyDomain)
-    ? null
-    : params.companyDomain;
+  const safeDomain =
+    isSocialPlatformDomain(params.companyDomain) ||
+    isMarketplaceOrPlatformDomain(params.companyDomain)
+      ? null
+      : params.companyDomain;
   const orgLabel = safeDomain || safeCompany || null;
 
   const siteTitle = extractTitleFromSiteSnapshot(params.websiteSnapshot);
@@ -981,7 +983,7 @@ export function sanitizeCompanyNameForEmployer(
   const clean = companyName.replace(/\s+/g, " ").trim();
   if (!clean) return null;
   const lower = clean.toLowerCase();
-  if (SOCIAL_PLATFORM_COMPANY_BLOCKLIST.has(lower)) {
+  if (SOCIAL_PLATFORM_COMPANY_BLOCKLIST.has(lower) || isMarketplaceOrPlatformName(clean)) {
     const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const explicitEmployerRe = new RegExp(`(?:@|\\bat\\b|\\bfor\\b)\\s*${escaped}\\b`, "i");
     if (headline && explicitEmployerRe.test(headline)) {
@@ -993,6 +995,79 @@ export function sanitizeCompanyNameForEmployer(
 }
 
 export const MARKETPLACE_OR_CREATOR_DOMAINS = new Set([
+  // ── Job Boards & Talent Directories ─────────────────────────────────────
+  "himalayas.app",
+  "remoteok.com",
+  "weworkremotely.com",
+  "indeed.com",
+  "glassdoor.com",
+  "ziprecruiter.com",
+  "monster.com",
+  "flexjobs.com",
+  "workingnomads.com",
+  "remotive.com",
+  "arc.dev",
+  "turing.com",
+  "gun.io",
+  "angel.co",
+  // ── Org-Chart, Company & People Databases ───────────────────────────────
+  "theorg.com",
+  "zoominfo.com",
+  "apollo.io",
+  "lusha.com",
+  "signalhire.com",
+  "contactout.com",
+  "clay.earth",
+  "crunchbase.com",
+  "pitchbook.com",
+  "tracxn.com",
+  "dnb.com",
+  "opencorporates.com",
+  "craft.co",
+  "growjo.com",
+  "leadiq.com",
+  "clearbit.com",
+  "hunter.io",
+  "snov.io",
+  "adapt.io",
+  "datanyze.com",
+  "owler.com",
+  "cbinsights.com",
+  "clutch.co",
+  "g2.com",
+  "capterra.com",
+  "trustpilot.com",
+  "sortlist.com",
+  "goodfirms.co",
+  // ── Publishing / Bio / Social Hosts ─────────────────────────────────────
+  "producthunt.com",
+  "dev.to",
+  "hashnode.dev",
+  "read.cv",
+  "threads.net",
+  "news.ycombinator.com",
+  "rocketreach.co",
+  "linkedin.com",
+  "x.com",
+  "twitter.com",
+  "reddit.com",
+  "github.com",
+  "gitlab.com",
+  "stackoverflow.com",
+  "bsky.app",
+  "indiehackers.com",
+  "medium.com",
+  "substack.com",
+  "behance.net",
+  "dribbble.com",
+  "about.me",
+  "linktr.ee",
+  "bento.me",
+  "carrd.co",
+  "youtube.com",
+  "tiktok.com",
+  "instagram.com",
+  "facebook.com",
   // Freelance & gig marketplaces
   "fiverr.com",
   "upwork.com",
@@ -1081,6 +1156,212 @@ function normalizeDomainOnly(raw: string | null | undefined): string | null {
     .split(/[/?#]/)[0]
     ?.trim();
   return cleaned || null;
+}
+
+const DIRECTORY_OR_LISTING_PATH_RE =
+  /\/(?:talent|org|people|profiles?|candidates|members|users|companies|company|directory|jobs|resume|in|u)(?:\/|$)/i;
+
+export function isLikelyDirectoryOrListingUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (isMarketplaceOrPlatformDomain(host) || isSocialPlatformDomain(host)) {
+      return true;
+    }
+    return DIRECTORY_OR_LISTING_PATH_RE.test(parsed.pathname);
+  } catch {
+    return DIRECTORY_OR_LISTING_PATH_RE.test(url);
+  }
+}
+
+export function hostMatchesEmployerName(host: string, employerName?: string | null): boolean {
+  if (!employerName) return false;
+  const cleanHost = host.toLowerCase().replace(/^www\./, "").split(".")[0] ?? "";
+  const hostCompact = cleanHost.replace(/[^a-z0-9]/g, "");
+  const tokens = employerName
+    .toLowerCase()
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|group|the|of|and)\b/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 2);
+  if (!hostCompact || tokens.length === 0) return false;
+  const employerCompact = tokens.join("");
+  if (hostCompact === employerCompact) return true;
+  if (hostCompact.length >= 3 && employerCompact.includes(hostCompact)) return true;
+  if (employerCompact.length >= 3 && hostCompact.includes(employerCompact)) return true;
+  const acronym = tokens.map((tok) => tok[0]).join("");
+  if (acronym.length >= 2 && hostCompact === acronym) return true;
+  return tokens.some((tok) => tok.length >= 4 && hostCompact.startsWith(tok));
+}
+
+export function getEmployerDomainStem(domain?: string | null): string {
+  return (domain ?? "").toLowerCase().replace(/^www\./, "").split(".")[0] ?? "";
+}
+
+const GENERIC_ROLE_LOCAL_PARTS = new Set([
+  "info",
+  "contact",
+  "hello",
+  "office",
+  "admin",
+  "support",
+  "sales",
+  "service",
+  "services",
+  "team",
+  "help",
+  "billing",
+  "enquiries",
+  "enquiry",
+  "mail",
+  "leads",
+  "marketing",
+  "hr",
+  "jobs",
+  "careers",
+  "accounting",
+  "accounts",
+  "webmaster",
+  "press",
+  "media",
+  "security",
+  "privacy",
+  "legal",
+  "start",
+  "hi",
+  "hey",
+  "founders",
+  "growth",
+  "partners",
+]);
+
+export function isGenericRoleEmail(email: string): boolean {
+  const local = (email.toLowerCase().split("@")[0] ?? "").trim();
+  return GENERIC_ROLE_LOCAL_PARTS.has(local);
+}
+
+export function isPlaceholderOrJunkEmail(rawEmail: string): boolean {
+  const email = (rawEmail ?? "").trim().toLowerCase();
+  if (!email || !email.includes("@")) return true;
+  if (email.length <= 5 || email.length >= 90) return true;
+  const [local, domain] = email.split("@");
+  if (!local || !domain || !domain.includes(".")) return true;
+  if (/(\.png|\.jpg|\.jpeg|\.gif|\.webp|\.svg)$/i.test(email)) return true;
+  if (/(sentry|wixpress|noreply\.)/i.test(email)) return true;
+  return false;
+}
+
+export function isLikelyPlatformOrGenericEmail(
+  email: string,
+  context?: {
+    employerDomain?: string | null;
+    employerName?: string | null;
+    sourceUrl?: string | null;
+    personName?: string | null;
+  }
+): boolean {
+  if (!email || !email.includes("@")) return true;
+  const [local, domain] = email.toLowerCase().split("@");
+  if (!local || !domain) return true;
+  const sourceHost = (() => {
+    try {
+      return new URL(context?.sourceUrl ?? "").hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  })();
+  const employerDomain = (context?.employerDomain ?? "").toLowerCase().replace(/^www\./, "");
+  const isConfirmedEmployerDomain =
+    Boolean(employerDomain) &&
+    (domain === employerDomain || domain.endsWith(`.${employerDomain}`));
+  const platformDomain =
+    isMarketplaceOrPlatformDomain(domain) ||
+    (sourceHost &&
+      (sourceHost === domain || sourceHost.endsWith(`.${domain}`)) &&
+      isMarketplaceOrPlatformDomain(sourceHost));
+
+  // If the email belongs to the employee's confirmed employer, allow role mailboxes like info@ or hi@.
+  if (isConfirmedEmployerDomain) return false;
+
+  // Malformed tag-concatenation artifacts like "logohi", "iconhi", "emailinfo", "mailinfo".
+  if (/^(?:logo|icon|img|image|brand|site)(?:hi|hello|info|contact|mail|email|support|team|admin)$/i.test(local)) {
+    return true;
+  }
+  if (/(?:hi|info|contact|hello|mail|email)$/i.test(local) && local.length >= 6 && !/[._-]/.test(local)) {
+    const stem = local.replace(/(?:hi|info|contact|hello|mail|email)$/i, "");
+    if (stem.length >= 3 && (stem === "logo" || stem === "icon" || stem === "image" || stem === "brand" || stem === "email" || stem === "mail")) {
+      return true;
+    }
+  }
+
+  // On third-party profile/directory pages, reject the platform's own site-wide footer addresses
+  // and generic role boxes.
+  const isThirdPartyDirectoryPage =
+    platformDomain || (sourceHost && isMarketplaceOrPlatformDomain(sourceHost));
+  if (isThirdPartyDirectoryPage) {
+    if (GENERIC_ROLE_LOCAL_PARTS.has(local)) return true;
+    // Allow only a personal free-mail address explicitly present in the bio.
+    if (isFreeEmailDomain(email)) return false;
+    return true;
+  }
+
+  // If the email matches neither the person's name, employer, nor a free personal domain, flag it.
+  const personTokens = (context?.personName ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3);
+  if (personTokens.length > 0 && !isFreeEmailDomain(email)) {
+    const match = personTokens.some((tok) => local.includes(tok) || domain.includes(tok));
+    if (!match) return true;
+  }
+  return false;
+}
+
+export function normalizeEmployerDomain(
+  candidateDomain: string | null | undefined,
+  employerName?: string | null,
+  options?: { confirmedEmployee?: boolean; sourceUrl?: string | null }
+): string | null {
+  const clean = (candidateDomain ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .split(/[/?#]/)[0];
+  if (!clean || !clean.includes(".")) return null;
+  if (isSocialPlatformDomain(clean) || isFreeEmailDomain(`probe@${clean}`)) return null;
+  const sourceUrl = options?.sourceUrl ?? "";
+  const sourceIsDirectoryListing =
+    Boolean(sourceUrl) &&
+    isLikelyDirectoryOrListingUrl(sourceUrl) &&
+    !isMarketplaceOrPlatformDomain(sourceUrl);
+  if (!isMarketplaceOrPlatformDomain(clean)) {
+    if (sourceIsDirectoryListing) {
+      try {
+        const sourceHost = new URL(sourceUrl).hostname
+          .toLowerCase()
+          .replace(/^www\./, "");
+        if (sourceHost === clean) {
+          const allowedEmployee =
+            options?.confirmedEmployee === true ||
+            hostMatchesEmployerName(clean, employerName);
+          if (!allowedEmployee) return null;
+        }
+      } catch {
+        // keep normal domain
+      }
+    }
+    return clean;
+  }
+  if (options?.confirmedEmployee || hostMatchesEmployerName(clean, employerName)) {
+    return clean;
+  }
+  // If the employer name explicitly matches the platforms (e.g. "Himalayas" or "The Org"), allow.
+  const name = (employerName ?? "").toLowerCase();
+  if (name.includes("himalayas") || name.includes("the org") || name.includes("theorg")) {
+    return clean;
+  }
+  return null;
 }
 
 export function isMarketplaceOrPlatformDomain(
@@ -1547,4 +1828,30 @@ export function classifyPromptForUi(prompt: string): {
     isGreeting: false,
     label: stripped.slice(0, 44) || "New Research",
   };
+}
+
+
+export function isNewPersonInExistingThread(
+  existingFullName: string | null | undefined,
+  incomingPersonName: string | null | undefined
+): boolean {
+  const cleanExisting = (existingFullName ?? "").trim().toLowerCase();
+  const cleanIncoming = (incomingPersonName ?? "").trim().toLowerCase();
+  if (!cleanExisting || !cleanIncoming) return false;
+  return (
+    cleanExisting !== cleanIncoming &&
+    !cleanIncoming.includes(cleanExisting) &&
+    !cleanExisting.includes(cleanIncoming)
+  );
+}
+
+export function shouldRetryWithNameOnlySearch(params: {
+  prompt: string;
+  inferredCompany: string | null | undefined;
+  verifiedSourceCount: number;
+}): boolean {
+  const company = (params.inferredCompany ?? "").trim();
+  if (!company) return false;
+  if (params.verifiedSourceCount > 0) return false;
+  return !params.prompt.toLowerCase().includes(company.toLowerCase());
 }

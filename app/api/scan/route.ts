@@ -6,9 +6,12 @@ import { getDismissedUrlsForUser } from "@/lib/radar/dismissed";
 import { fetchAllPlatforms } from "@/lib/radar/fetchers";
 import { sanitizeExcludeKeywords } from "@/lib/radar/filters";
 import {
+  buildBroaderCategoryProfile,
   buildCompetitorProfile,
   extractProductProfile,
+  getDisplayCompetitors,
 } from "@/lib/radar/profiler";
+import { isStealthSelfPromo } from "@/lib/radar/scorer";
 import { buildScanResponse } from "@/lib/radar/response";
 import { scoreCandidates } from "@/lib/radar/scorer";
 import { scrapeProductPage, validateTargetUrl } from "@/lib/radar/scrape";
@@ -228,13 +231,73 @@ async function executeScanPipeline(params: {
     previousUrlsPromise,
   ]);
 
+  let finalScoredLeadsRaw = scoredLeads;
+  let finalMarketBrief = marketBrief;
+  let finalScorerLlm = scorerLlm;
+  let finalCandidatesCount = candidates.length;
+
+  // Zero-survival cliff guard: if discovery found threads but strict scoring
+  // dropped every one, run a safe broader category pass with a slightly lower
+  // threshold while keeping anti-shill/spam blocks strict.
+  if (candidates.length > 0 && scoredLeads.length === 0) {
+    const broaderProfile = buildBroaderCategoryProfile(profile);
+    const broaderFetch = await fetchAllPlatforms(broaderProfile, {
+      timeWindow,
+      excludeKeywords,
+      dismissedUrls,
+    });
+    const broaderScored = await scoreCandidates(
+      broaderFetch.candidates,
+      broaderProfile,
+      aiTrace,
+      { minScore: 4.0, relaxedPass: true }
+    );
+    finalCandidatesCount += broaderFetch.candidates.length;
+    if (broaderScored.leads.length > 0) {
+      finalScoredLeadsRaw = broaderScored.leads;
+      finalMarketBrief = broaderScored.marketBrief;
+      finalScorerLlm = broaderScored.llmUsed ?? finalScorerLlm;
+    }
+  }
+
+  // Diagnostic breakdown for server logs (never exposed to the client).
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const cutoffSeconds =
+    timeWindow === "7d"
+      ? nowSeconds - 7 * 86_400
+      : timeWindow === "30d"
+        ? nowSeconds - 30 * 86_400
+        : null;
+  const droppedByDate =
+    cutoffSeconds === null
+      ? 0
+      : candidates.filter(
+          (c) => c.postedTimestamp !== null && c.postedTimestamp < cutoffSeconds
+        ).length;
+  const droppedByAntiShill = candidates.filter((c) =>
+    isStealthSelfPromo(`${c.title} ${c.fullBodyPreview || c.snippet}`)
+  ).length;
+  const finalCount = finalScoredLeadsRaw.length;
+  console.info("[scan] pipeline breakdown", {
+    host: cacheKeyHost,
+    mode: scanMode,
+    timeWindow,
+    discovered: finalCandidatesCount,
+    droppedByDate,
+    droppedByRelevance: Math.max(0, finalCandidatesCount - finalCount),
+    droppedByAntiShill,
+    finalCount,
+    extractedCategory: profile.category,
+    extractedCompetitors: getDisplayCompetitors(profile),
+  });
+
   const finalScoredLeads =
     previousUrls.size > 0
-      ? scoredLeads.map((lead) => ({
+      ? finalScoredLeadsRaw.map((lead) => ({
           ...lead,
           isNew: !previousUrls.has(normalizeLeadUrlForDiff(lead.url)),
         }))
-      : scoredLeads;
+      : finalScoredLeadsRaw;
 
   const record = await saveCompletedScan(
     {
@@ -243,7 +306,7 @@ async function executeScanPipeline(params: {
       durationMs: Math.max(1, Date.now() - startedAt),
       timeWindow,
       excludeKeywords,
-      marketBrief,
+      marketBrief: finalMarketBrief,
       profile: publicProfile,
       sourcesUsed: {
         serper: fetchSources.serper,
@@ -255,7 +318,7 @@ async function executeScanPipeline(params: {
         nativeX: fetchSources.nativeX,
         nativeLinkedIn: fetchSources.nativeLinkedIn,
         voyageRerank: fetchSources.voyageRerank,
-        llm: scorerLlm ?? profilerLlm,
+        llm: finalScorerLlm ?? profilerLlm,
       },
       scoredLeads: finalScoredLeads,
     },

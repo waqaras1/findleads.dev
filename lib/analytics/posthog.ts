@@ -31,6 +31,7 @@ export function initPostHog(): void {
     capture_pageview: true,
     autocapture: true,
     capture_exceptions: true,
+    disable_scroll_properties: true,
   });
 
   initialized = true;

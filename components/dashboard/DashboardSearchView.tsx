@@ -25,6 +25,7 @@ import { ShareReportButton } from "@/components/radar/ShareReportButton";
 import { StreamingRadarProgress } from "@/components/radar/StreamingRadarProgress";
 import type { AlertFrequency } from "@/lib/auth/plan";
 import { formatBuyerContext } from "@/lib/radar/author-meta";
+import { getDisplayCompetitors } from "@/lib/radar/domain";
 import { sanitizeExcludeKeywords } from "@/lib/radar/filters";
 import { sortPublicLeads, type LeadSortMode } from "@/lib/radar/sort";
 import { canResearchLeadAuthor } from "@/lib/research/handoff";
@@ -401,6 +402,10 @@ export function DashboardSearchView({
   const activePainLeadIds = activePainCluster
     ? new Set(activePainCluster.leadIds)
     : null;
+
+  const displayCompetitors = scanData
+    ? getDisplayCompetitors(scanData.profile)
+    : [];
 
   const filteredLeads = (scanData?.leads ?? []).filter((lead) => {
     if (platformFilter !== "all" && lead.platform !== platformFilter) {
@@ -1011,11 +1016,11 @@ export function DashboardSearchView({
                         <span className="text-xs text-zinc-500">
                           {scanData.profile.category}
                         </span>
-                        {scanData.profile.competitors.length > 0 && (
+                        {displayCompetitors.length > 0 && (
                           <span className="text-xs text-zinc-500">
                             · Comparing:{" "}
                             <span className="text-zinc-300">
-                              {scanData.profile.competitors.join(", ")}
+                              {displayCompetitors.join(", ")}
                             </span>
                           </span>
                         )}
@@ -1031,7 +1036,7 @@ export function DashboardSearchView({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs leading-[1.5] text-zinc-400">
+                      <p className="line-clamp-2 max-w-[560px] text-xs leading-[1.5] text-zinc-400">
                         {scanData.profile.oneLiner}
                       </p>
                     </div>
@@ -1351,11 +1356,53 @@ export function DashboardSearchView({
                   )}
 
                 {filteredLeads.length === 0 ? (
-                  <div className="px-4 py-12 text-center sm:px-6">
-                    <p className="text-xs text-zinc-400">
-                      No matching threads found for this filter.
-                    </p>
-                  </div>
+                  (scanData.stats.totalFound ?? 0) === 0 ? (
+                    <div className="px-4 py-12 text-center sm:px-6">
+                      <p className="mx-auto max-w-md text-xs leading-relaxed text-zinc-300">
+                        No high-intent threads matched within{" "}
+                        {effectiveTimeWindow === "30d"
+                          ? "Past 30d"
+                          : effectiveTimeWindow === "7d"
+                            ? "Past 7d"
+                            : "Evergreen GEO"}
+                        . Try switching to Evergreen GEO or clicking Refine
+                        target.
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        {effectiveTimeWindow !== "evergreen" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTimeWindow("evergreen");
+                              onRescan({
+                                customCompetitors: scanData.profile.competitors,
+                                excludeKeywords: scanData.excludeKeywords,
+                                timeWindow: "evergreen",
+                                diffAgainstPrevious: false,
+                              });
+                            }}
+                            className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#10B981] px-4 py-1.5 text-xs font-semibold text-[#04120C] hover:text-[#04120C]"
+                          >
+                            <span>Re-run with Evergreen GEO</span>
+                            <ArrowRightIcon className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleToggleRefine}
+                          className="inline-flex cursor-pointer items-center rounded-full border border-white/[0.12] bg-white/[0.03] px-4 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                        >
+                          <span>Refine target</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="px-4 py-12 text-center sm:px-6">
+                      <p className="text-xs text-zinc-400">
+                        No matching threads found for this filter.
+                      </p>
+                    </div>
+                  )
                 ) : (
                   <div className="divide-y divide-white/[0.06]">
                     {unlockedLeads.map((lead) => {

@@ -565,10 +565,17 @@ export function extractBookingUrl(text: string): string | null {
   return match[0].replace(/[).,;'"\]>]+$/, "");
 }
 
-function stripHtmlToVisibleText(html: string): string {
+export function stripHtmlToVisibleText(html: string): string {
   return html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+    .replace(/\balt\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -710,13 +717,20 @@ export async function expandLinkInBioHub(hubUrl: string): Promise<{
   }
 
   const emailSet = new Set<string>();
+  const addHubEmail = (raw: string) => {
+    const em = raw.toLowerCase().trim();
+    if (/^(?:logo|icon|img|image|brand|site)(?:hi|hello|info|contact|mail|email|support|team|admin)$/i.test(em.split("@")[0] ?? "")) {
+      return;
+    }
+    emailSet.add(em);
+  };
   for (const m of page.text.matchAll(/mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/gi)) {
-    emailSet.add(m[1].toLowerCase());
+    addHubEmail(m[1]);
   }
   for (const m of page.text.matchAll(/\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b/g)) {
     const em = m[0].toLowerCase();
     if (!/\.(?:png|jpg|jpeg|webp|svg|gif)$/i.test(em) && !/sentry\.io|wixpress|example\.com/i.test(em)) {
-      emailSet.add(em);
+      addHubEmail(em);
     }
   }
 

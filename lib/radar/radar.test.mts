@@ -24,7 +24,17 @@ import {
   parseScrapeCreatorsRedditPosts,
   parseTwitterApiIoTweets,
 } from "./native-fetchers.ts";
-import { buildCompetitorProfile } from "./profiler.ts";
+import {
+  buildCompetitorProfile,
+  extractProductProfile,
+  getDisplayCompetitors,
+  buildBroaderCategoryProfile,
+} from "./profiler.ts";
+import {
+  isSelfBrandCompetitor,
+  sanitizeCompetitorsForProduct,
+  truncateAtWord,
+} from "./domain.ts";
 import { applyServerPaywall } from "./redact.ts";
 import {
   applyDiversityCap,
@@ -855,4 +865,87 @@ test("parseNativeRedditComments extracts comment buyer asks and buildRedditSearc
   });
   assert.ok(q.length <= 65);
   assert.equal(/[()"]/.test(q), false);
+});
+
+
+test("URL mode never sets the scanned product's own brand as a comparing target", () => {
+  assert.equal(isSelfBrandCompetitor("Botraai alternatives", "botraai.com", "Botraai"), true);
+  assert.equal(isSelfBrandCompetitor("botraai", "botraai.com", "Botraai"), true);
+  assert.equal(isSelfBrandCompetitor("botraai.com", "botraai.com", "Botraai"), true);
+  assert.equal(isSelfBrandCompetitor("Intercom", "botraai.com", "Botraai"), false);
+
+  const cleaned = sanitizeCompetitorsForProduct(
+    ["Botraai alternatives", "botraai", "Intercom", "Chatbase"],
+    "botraai.com",
+    "Botraai"
+  );
+  assert.deepEqual(cleaned, ["Intercom", "Chatbase"]);
+});
+
+test("BotraAI meta description yields a real category and clean 4-5 competitor set", async () => {
+  const scraped = {
+    ok: true,
+    url: "https://botraai.com",
+    host: "botraai.com",
+    title: "BotraAI — AI website support chatbot",
+    description:
+      "BotraAI learns your website and answers customer questions 24/7 with an AI support chatbot.",
+    headings: ["BotraAI learns your website", "Answer customer questions 24/7"],
+    bodyExcerpt:
+      "BotraAI learns your website and answers customer questions 24/7. Add one script tag to give visitors instant AI support, capture leads, and reduce ticket volume without hiring more agents.",
+    pagesAnalyzed: ["/"],
+    usedJinaFallback: false,
+  };
+
+  // No LLM keys in unit tests -> deterministic heuristic extraction path.
+  const { profile } = await extractProductProfile(scraped, undefined, undefined);
+  assert.equal(profile.scanMode, "url");
+  assert.notEqual(profile.category.toLowerCase(), "learns website");
+  assert.ok(profile.category.length >= 3 && profile.category.split(/\s+/).length <= 4);
+  assert.ok(profile.category.toLowerCase().includes("support"));
+  assert.ok(profile.competitors.length >= 3);
+  assert.ok(!profile.competitors.some((c) => c.toLowerCase().includes("botra")));
+  assert.ok(profile.queries.reddit.every((q) => !q.toLowerCase().includes("botraai")));
+  assert.ok(profile.queries.reddit.some((q) => /chatbot|intercom|customer support/i.test(q)));
+  assert.equal(
+    isSelfBrandCompetitor(profile.competitors[0], "botraai.com", profile.productName),
+    false
+  );
+  assert.deepEqual(getDisplayCompetitors(profile), profile.competitors);
+});
+
+test("truncateAtWord never cuts a word in half", () => {
+  const text = "BotraAI learns your website and answers customer questions 24/7";
+  const cut = truncateAtWord(text, 24);
+  assert.ok(cut.length <= 24);
+  assert.ok(!cut.endsWith("boo"));
+  assert.ok(text.includes(cut.replace(/\.\.\.$/, "")));
+  assert.ok(cut.endsWith("..."));
+  assert.equal(truncateAtWord("Short text", 40), "Short text");
+});
+
+test("broader category profile strips self-brand competitors", () => {
+  const broader = buildBroaderCategoryProfile({
+    url: "https://botraai.com",
+    host: "botraai.com",
+    productName: "Botraai",
+    oneLiner: "AI support chatbot",
+    category: "AI Customer Support Chatbot",
+    isTechnical: false,
+    scanMode: "url",
+    competitors: ["Botraai alternatives", "Intercom"],
+    painKeywords: ["support chatbot"],
+    queries: {
+      reddit: ["\"Botraai alternative\""],
+      x: [],
+      linkedin: [],
+      hn: [],
+      bluesky: [],
+      github: [],
+      indiehackers: [],
+      stackoverflow: [],
+    },
+  });
+  assert.deepEqual(broader.competitors, ["Intercom"]);
+  assert.ok(broader.queries.reddit.every((q) => !/botraai/i.test(q)));
 });

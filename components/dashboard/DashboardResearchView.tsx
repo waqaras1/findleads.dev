@@ -10,6 +10,7 @@ import {
   BehanceIcon,
   BlueskyIcon,
   BookmarkIcon,
+  BriefcaseIcon,
   CalendarBookIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -125,8 +126,8 @@ const RESEARCH_MODEL_OPTIONS: Array<{
   },
   {
     id: "claude",
-    label: "Claude 5.5",
-    subtitle: "Anthropic · Natural human outreach",
+    label: "Opus 5.5",
+    subtitle: "Anthropic · Deep human outreach",
   },
   {
     id: "openai",
@@ -150,7 +151,7 @@ function ResearchModelIcon({
 
 function ModelAttributionBadge({ label }: { label: string }) {
   const lower = label.toLowerCase();
-  const modelId: ResearchModelChoice = lower.includes("claude")
+  const modelId: ResearchModelChoice = lower.includes("claude") || lower.includes("opus")
     ? "claude"
     : lower.includes("gpt")
       ? "openai"
@@ -382,7 +383,7 @@ function OmniboxLeadingIcon({ preview }: { preview: ResearchInputPreview }) {
         <BlueskyIcon className="h-3.5 w-3.5" />
       ) : (preview.kind === "website" || preview.kind === "email") &&
         preview.domain ? (
-        <SiteFavicon urlOrDomain={preview.domain} className="h-4 w-4" />
+        <SiteFavicon urlOrDomain={preview.domain} className="h-4 w-4" fallback="globe" />
       ) : (
         <UserSearchIcon className="h-3.5 w-3.5 text-zinc-400" />
       )}
@@ -419,6 +420,7 @@ function MediaSourceIcon({
       <SiteFavicon
         urlOrDomain={extractDomainFromUrl(url)}
         className="h-3.5 w-3.5"
+        fallback="globe"
       />
     );
   }
@@ -443,6 +445,55 @@ function formatRelativeDate(iso: string): string {
 
 function getDossierDisplayName(dossier: LeadDossier): string {
   return formatSafeDossierTitle(dossier);
+}
+
+function getEmployerDomainForDisplay(dossier: {
+  companyDomain?: string | null;
+  fullName?: string | null;
+  socials?: { website?: string | null };
+}): string | null {
+  const domain = (dossier.companyDomain ?? "").trim().toLowerCase().replace(/^www\./, "");
+  if (!domain || !domain.includes(".")) return null;
+  if (/(?:vercel\.app|netlify\.app|github\.io|pages\.dev)$/i.test(domain)) {
+    return null;
+  }
+  const websiteHost = normalizeHostUrl(dossier.socials?.website ?? "");
+  if (websiteHost && websiteHost === domain) {
+    return null;
+  }
+  const hostStem = domain.split(".")[0] ?? "";
+  const nameTokens = (dossier.fullName ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3);
+  if (
+    nameTokens.length > 0 &&
+    nameTokens.some((tok) => hostStem.includes(tok) || tok.includes(hostStem))
+  ) {
+    return null;
+  }
+  return domain;
+}
+
+function getGitHubAvatarUrl(githubUrl: string | null | undefined): string | null {
+  if (!githubUrl) return null;
+  const handle = githubUrl
+    .replace(/^https?:\/\/(?:www\.)?github\.com\//i, "")
+    .split(/[/?#]/)[0]
+    ?.replace(/^@/, "")
+    .trim();
+  if (!handle) return null;
+  return `https://github.com/${encodeURIComponent(handle)}.png?size=96`;
+}
+
+function getResearchedSubtitle(dossier: LeadDossier): string {
+  const headline = (dossier.headline ?? "").trim();
+  const company = (dossier.companyName ?? "").trim();
+  const base = formatContactCardSubtitle(dossier);
+  if (headline && company && !headline.toLowerCase().includes(company.toLowerCase())) {
+    return `${headline} · ${company}`;
+  }
+  return base;
 }
 
 function getInitials(name: string): string {
@@ -789,6 +840,18 @@ export function DashboardResearchView({
     streamError?.code === "RESEARCH_QUOTA_EXCEEDED";
 
   const bestEmailAddress = activeDossier?.bestEmail?.email ?? null;
+  const activeEmployerDomain = activeDossier
+    ? getEmployerDomainForDisplay(activeDossier)
+    : null;
+  const activePortfolioDomain =
+    activeDossier?.companyDomain &&
+    !activeEmployerDomain
+      ? activeDossier.companyDomain
+      : activeDossier?.socials?.website &&
+          normalizeHostUrl(activeDossier.socials.website) !==
+            normalizeHostUrl(activeDossier.companyDomain ?? "")
+        ? activeDossier.socials.website
+        : null;
   const secondaryEmails = activeDossier?.emails?.length
     ? activeDossier.emails.filter(
         (item) =>
@@ -1793,37 +1856,54 @@ export function DashboardResearchView({
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
-                      {getInitials(getDossierDisplayName(artifact))}
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.10] bg-zinc-900 text-[13px] font-semibold text-zinc-200">
+                      {getGitHubAvatarUrl(artifact.socials.github) ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={getGitHubAvatarUrl(artifact.socials.github) ?? ""}
+                          alt=""
+                          aria-hidden="true"
+                          className="h-full w-full object-cover"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            target.style.display = "none";
+                            const parent = target.parentElement;
+                            if (parent) {
+                              parent.textContent = getInitials(getDossierDisplayName(artifact));
+                            }
+                          }}
+                        />
+                      ) : (
+                        getInitials(getDossierDisplayName(artifact))
+                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="truncate text-[13.5px] font-semibold text-white">
                         {getDossierDisplayName(artifact)}
                       </p>
                       <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-zinc-400">
-                        {artifact.companyDomain && (
+                        {getEmployerDomainForDisplay(artifact) ? (
                           <SiteFavicon
-                            urlOrDomain={artifact.companyDomain}
+                            urlOrDomain={getEmployerDomainForDisplay(artifact) ?? ""}
                             size={16}
                             className="h-4 w-4 shrink-0 rounded-[4px]"
+                            fallback="briefcase"
                           />
+                        ) : (
+                          <BriefcaseIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                         )}
                         <span className="truncate">
-                          {formatContactCardSubtitle(artifact)}
+                          {getResearchedSubtitle(artifact)}
                         </span>
                       </p>
                       {artifact.bestEmail && (
                         <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-300">
-                          <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              artifact.bestEmail.status === "verified"
-                                ? "bg-[#10B981]"
-                                : artifact.bestEmail.status === "public"
-                                  ? "bg-white"
-                                  : artifact.bestEmail.status === "catch_all"
-                                    ? "bg-amber-400"
-                                    : "bg-zinc-400"
+                          <MailIcon
+                            className={`h-[13px] w-[13px] shrink-0 ${
+                              artifact.bestEmail.status === "verified" ||
+                              artifact.bestEmail.status === "public"
+                                ? "text-emerald-400"
+                                : "text-zinc-400"
                             }`}
                           />
                           <span className="truncate">
@@ -1923,15 +2003,22 @@ export function DashboardResearchView({
                                 candidate.companyDomain ||
                                 candidate.location) && (
                                 <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-zinc-300">
-                                  {candidate.companyDomain ? (
+                                  {getEmployerDomainForDisplay({
+                                    companyDomain: candidate.companyDomain,
+                                    fullName: candidate.fullName,
+                                  }) ? (
                                     <SiteFavicon
-                                      urlOrDomain={candidate.companyDomain}
+                                      urlOrDomain={getEmployerDomainForDisplay({
+                                        companyDomain: candidate.companyDomain,
+                                        fullName: candidate.fullName,
+                                      }) ?? ""}
                                       size={16}
                                       className="h-4 w-4 shrink-0 rounded-[4px]"
+                                      fallback="briefcase"
                                     />
-                                  ) : candidate.platform === "linkedin" ? (
-                                    <LinkedInIcon className="h-3.5 w-3.5 shrink-0" />
-                                  ) : null}
+                                  ) : (
+                                    <BriefcaseIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                                  )}
                                   {roleAndCompany && (
                                     <span className="truncate">
                                       {roleAndCompany}
@@ -1967,9 +2054,9 @@ export function DashboardResearchView({
                                 aria-label={`Open public source for ${candidate.fullName}`}
                                 title="Open source"
                                 onClick={(e) => e.stopPropagation()}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0D0D10] text-zinc-500 transition-colors hover:border-white/[0.20] hover:text-zinc-200"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0D0D10] text-zinc-500 transition-all hover:border-emerald-400/40 hover:bg-emerald-500/[0.08] hover:text-emerald-300"
                               >
-                                <ExternalLinkIcon className="h-3.5 w-3.5" />
+                                <ExternalLinkIcon className="h-3.5 w-3.5 transition-transform group-hover/cand:scale-110" />
                               </a>
                             )}
                             <span
@@ -2260,6 +2347,7 @@ export function DashboardResearchView({
                           urlOrDomain={launchpadPreview.domain}
                           size={18}
                           className="h-[18px] w-[18px]"
+                          fallback="globe"
                         />
                       ) : (
                         <UserSearchIcon className="h-4 w-4 text-zinc-400" />
@@ -2338,6 +2426,7 @@ export function DashboardResearchView({
                         urlOrDomain={item.domain}
                         size={14}
                         className="h-3.5 w-3.5 shrink-0"
+                        fallback="globe"
                       />
                     ) : null}
                     <span>{item.label}</span>
@@ -2360,16 +2449,7 @@ export function DashboardResearchView({
                 <div className={contactGridClass}>
                   {dossiers.slice(0, 6).map((record) => {
                     const name = getDossierDisplayName(record.dossier);
-                    const subtitle = formatContactCardSubtitle(record.dossier);
                     const bestEmail = record.dossier.bestEmail;
-                    const emailDotClass =
-                      bestEmail?.status === "verified"
-                        ? "bg-[#10B981]"
-                        : bestEmail?.status === "public"
-                          ? "bg-[#FAFAFA]"
-                          : bestEmail?.status === "catch_all"
-                            ? "bg-[#F59E0B]"
-                            : "bg-[#71717A]";
                     const hasPersonalIcons = Boolean(
                       record.dossier.socials.linkedin ||
                         record.dossier.socials.x ||
@@ -2387,22 +2467,41 @@ export function DashboardResearchView({
                           className="block w-full cursor-pointer text-left"
                         >
                           <div className="flex items-start gap-3 pr-6">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-gradient-to-b from-[#1B1B22] to-[#121216] text-[13px] font-semibold text-zinc-100">
-                              {getInitials(name)}
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.10] bg-zinc-900 text-[13px] font-semibold text-zinc-200">
+                              {getGitHubAvatarUrl(record.dossier.socials.github) ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={getGitHubAvatarUrl(record.dossier.socials.github) ?? ""}
+                                  alt=""
+                                  aria-hidden="true"
+                                  className="h-full w-full object-cover"
+                                  onError={(e) => {
+                                    const target = e.currentTarget;
+                                    target.style.display = "none";
+                                    const parent = target.parentElement;
+                                    if (parent) parent.textContent = getInitials(name);
+                                  }}
+                                />
+                              ) : (
+                                getInitials(name)
+                              )}
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-[14px] font-semibold text-white">
                                 {name}
                               </p>
                               <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
-                                {record.dossier.companyDomain && (
+                                {getEmployerDomainForDisplay(record.dossier) ? (
                                   <SiteFavicon
-                                    urlOrDomain={record.dossier.companyDomain}
+                                    urlOrDomain={getEmployerDomainForDisplay(record.dossier) ?? ""}
                                     size={16}
                                     className="h-4 w-4 shrink-0 rounded-[4px]"
+                                    fallback="briefcase"
                                   />
+                                ) : (
+                                  <BriefcaseIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                                 )}
-                                <span className="truncate">{subtitle}</span>
+                                <span className="truncate">{getResearchedSubtitle(record.dossier)}</span>
                               </p>
                             </div>
                           </div>
@@ -2410,9 +2509,12 @@ export function DashboardResearchView({
                           <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
                             {bestEmail?.email ? (
                               <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-zinc-300">
-                                <span
-                                  aria-hidden="true"
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${emailDotClass}`}
+                                <MailIcon
+                                  className={`h-[13px] w-[13px] shrink-0 ${
+                                    bestEmail.status === "verified" || bestEmail.status === "public"
+                                      ? "text-emerald-400"
+                                      : "text-zinc-400"
+                                  }`}
                                 />
                                 <span className="truncate">
                                   {bestEmail.email}
@@ -2653,7 +2755,7 @@ export function DashboardResearchView({
                           key={host}
                           className="fl-step-enter inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#13131A] px-2.5 py-1 text-[11.5px] text-zinc-200"
                         >
-                          <SiteFavicon urlOrDomain={host} size={14} className="h-3.5 w-3.5" />
+                          <SiteFavicon urlOrDomain={host} size={14} className="h-3.5 w-3.5" fallback="globe" />
                           <span>{host}</span>
                         </span>
                       ))
@@ -2683,15 +2785,44 @@ export function DashboardResearchView({
                 <div className="space-y-4">
                   <div className="flex items-start gap-4">
                     <div className="relative h-14 w-14 shrink-0">
-                      <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/[0.12] bg-gradient-to-b from-[#1E1E24] to-[#111115] font-mono text-[18px] font-semibold text-white">
-                        {getInitials(getDossierDisplayName(activeDossier))}
+                      <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-zinc-900 font-mono text-[18px] font-semibold text-zinc-200">
+                        {getGitHubAvatarUrl(activeDossier.socials.github) ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={getGitHubAvatarUrl(activeDossier.socials.github) ?? ""}
+                            alt=""
+                            aria-hidden="true"
+                            className="h-full w-full object-cover"
+                            onError={(e) => {
+                              const target = e.currentTarget;
+                              target.style.display = "none";
+                              const parent = target.parentElement;
+                              if (parent) {
+                                parent.textContent = getInitials(
+                                  getDossierDisplayName(activeDossier)
+                                );
+                              }
+                            }}
+                          />
+                        ) : (
+                          getInitials(getDossierDisplayName(activeDossier))
+                        )}
                       </div>
-                      {activeDossier.companyDomain && (
-                        <div className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.14] bg-[#16161C] shadow-md ring-2 ring-[#0B0B0E]">
+                      {activeEmployerDomain && (
+                        <div id={`corner-badge-${activeDossier.id ?? activeDossier.cacheKey}`} className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.14] bg-[#16161C] shadow-md ring-2 ring-[#0B0B0E]">
                           <SiteFavicon
-                            urlOrDomain={activeDossier.companyDomain}
+                            urlOrDomain={activeEmployerDomain ?? ""}
                             size={16}
                             className="h-4 w-4"
+                            fallback="none"
+                            onLoadStatus={(loaded) => {
+                              if (!loaded) {
+                                const el = document.getElementById(
+                                  `corner-badge-${activeDossier.id ?? activeDossier.cacheKey}`
+                                );
+                                if (el) el.style.display = "none";
+                              }
+                            }}
                           />
                         </div>
                       )}
@@ -2704,8 +2835,14 @@ export function DashboardResearchView({
                       {(activeDossier.headline ||
                         activeDossier.companyName) && (
                         <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-zinc-300">
-                          {activeDossier.headline ||
-                            activeDossier.companyName}
+                          {activeDossier.headline &&
+                          activeDossier.companyName &&
+                          !activeDossier.headline
+                            .toLowerCase()
+                            .includes(activeDossier.companyName.toLowerCase())
+                            ? `${activeDossier.headline} · ${activeDossier.companyName}`
+                            : activeDossier.headline ||
+                              activeDossier.companyName}
                         </p>
                       )}
                       {activeDossier.location && (
@@ -2717,7 +2854,7 @@ export function DashboardResearchView({
                   </div>
 
                   {/* Inline Personal & Company Pills */}
-                  {(profileLinks.length > 0 || activeDossier.companyDomain) && (
+                  {(profileLinks.length > 0 || activeEmployerDomain || activePortfolioDomain) && (
                     <div className="flex flex-wrap items-center gap-2">
                       {profileLinks.map((profile) => (
                         <a
@@ -2758,6 +2895,13 @@ export function DashboardResearchView({
                             <RedditIcon className="h-3 w-3" />
                           ) : profile.id === "bluesky" ? (
                             <BlueskyIcon className="h-3 w-3" />
+                          ) : profile.id === "website" ? (
+                            <SiteFavicon
+                              urlOrDomain={profile.href}
+                              size={14}
+                              className="h-3.5 w-3.5"
+                              fallback="globe"
+                            />
                           ) : (
                             <GlobeIcon className="h-3 w-3 text-zinc-300" />
                           )}
@@ -2766,27 +2910,49 @@ export function DashboardResearchView({
                       ))}
 
                       {profileLinks.length > 0 &&
-                        activeDossier.companyDomain && (
+                        (activeEmployerDomain || activePortfolioDomain) && (
                           <span
                             aria-hidden="true"
                             className="mx-0.5 h-3.5 w-px bg-white/[0.10]"
                           />
                         )}
 
-                      {activeDossier.companyDomain && (
+                      {activeEmployerDomain && (
                         <a
-                          href={`https://${activeDossier.companyDomain}`}
+                          href={`https://${activeEmployerDomain}`}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
                         >
                           <SiteFavicon
-                            urlOrDomain={activeDossier.companyDomain}
+                            urlOrDomain={activeEmployerDomain}
                             className="h-3.5 w-3.5"
+                            fallback="building"
                           />
-                          <span>{activeDossier.companyDomain}</span>
+                          <span>{activeEmployerDomain}</span>
                         </a>
                       )}
+
+                      {!profileLinks.some((p) => p.id === "website") &&
+                        activePortfolioDomain && (
+                          <a
+                            href={
+                              activePortfolioDomain.startsWith("http")
+                                ? activePortfolioDomain
+                                : `https://${activePortfolioDomain}`
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1 font-mono text-[11.5px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                          >
+                            <SiteFavicon
+                              urlOrDomain={activePortfolioDomain}
+                              className="h-3.5 w-3.5"
+                              fallback="globe"
+                            />
+                            <span>{normalizeHostUrl(activePortfolioDomain)}</span>
+                          </a>
+                        )}
 
                       {activeDossier.bookingUrl && (
                         <a
@@ -2839,9 +3005,18 @@ export function DashboardResearchView({
                           </div>
                           <p
                             title={bestEmailAddress}
-                            className="mt-1 select-all truncate font-mono text-[14.5px] font-medium tracking-[-0.01em] text-white sm:text-[15.5px]"
+                            className="mt-1 flex items-center gap-1.5 select-all truncate font-mono text-[14.5px] font-medium tracking-[-0.01em] text-white sm:text-[15.5px]"
                           >
-                            {bestEmailAddress}
+                            <MailIcon
+                              aria-hidden="true"
+                              className={`h-[15px] w-[15px] shrink-0 ${
+                                activeDossier.bestEmail?.status === "verified" ||
+                                activeDossier.bestEmail?.status === "public"
+                                  ? "text-emerald-400"
+                                  : "text-zinc-400"
+                              }`}
+                            />
+                            <span className="truncate">{bestEmailAddress}</span>
                           </p>
                         </div>
 

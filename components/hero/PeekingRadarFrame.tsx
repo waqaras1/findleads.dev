@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { getDisplayCompetitors } from "@/lib/radar/domain";
 import type { ReactNode } from "react";
 import { trackEvent } from "@/lib/analytics/posthog";
 import {
@@ -587,11 +588,11 @@ export function PeekingRadarFrame({
                     <span className="text-xs text-zinc-500">
                       {scanData.profile.category}
                     </span>
-                    {scanData.profile.competitors.length > 0 && (
+                    {getDisplayCompetitors(scanData.profile).length > 0 && (
                       <span className="text-[11px] text-zinc-500">
                         Tracking:{" "}
                         <span className="text-zinc-300">
-                          {scanData.profile.competitors.join(", ")}
+                          {getDisplayCompetitors(scanData.profile).join(", ")}
                         </span>
                       </span>
                     )}

@@ -2,10 +2,7 @@
 
 import { useState } from "react";
 import { ScrollReveal } from "@/components/hero/ScrollReveal";
-import {
-  EmeraldMetallicText,
-  MetallicText,
-} from "@/components/hero/SectionHeadline";
+import { MetallicText } from "@/components/hero/SectionHeadline";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -36,20 +33,20 @@ const SHOWCASE_TONES: readonly ShowcaseToneMeta[] = [
     id: "helpful_peer",
     title: "Helpful Peer",
     description:
-      "Answers their question first and mentions your product naturally.",
+      "Helpful answer, then a soft mention.",
     badge: "Included",
   },
   {
     id: "founder_note",
     title: "Founder Note",
     description:
-      "Transparent founder disclosure with honest fit and trade-offs.",
+      "Honest founder note with trade-offs.",
     badge: "Pro",
   },
   {
     id: "balanced_options",
     title: "Balanced Options",
-    description: "Compares 2–3 real tools neutrally for strict communities.",
+    description: "Compares real tools with no pitch.",
     badge: "Pro",
   },
 ];
@@ -63,11 +60,11 @@ const SHOWCASE_PLATFORMS: readonly ShowcasePlatformMeta[] = [
       "Looking for a Calendly alternative that handles team round-robin routing without paying $16/seat...",
     drafts: {
       helpful_peer:
-        "Per-seat round-robin adds up fast once an outbound team crosses 5 or 6 reps. Before migrating, audit whether you actually need weighted routing or simple timezone availability — most teams pay for calendar add-ons they never touch.\n\nIf you want clean team round-robin without $16 per seat, Cal.com handles multi-rep queues out of the box and stays flexible if you ever want to self-host.",
+        "Check if you need weighted routing or just simple availability first.\nMost teams pay for add-ons they never use.\nIf you want team round-robin without $16 per seat, Cal.com handles it out of the box.\nYou can self-host it too.",
       founder_note:
-        "Full disclosure, I help build Cal.com. We see a lot of 8-person sales teams switch for this exact reason — paying per seat just for round-robin routing gets steep fast.\n\nYou get collective availability, round-robin queues, and CRM webhooks without enterprise tier gates. Only caveat: if you need heavy custom Salesforce territory rules out of the box, plan 20 minutes for webhook setup.",
+        "Full disclosure, I help build Cal.com.\n8-person teams switch here to avoid steep per-seat routing fees.\nYou get round-robin queues and CRM webhooks without an enterprise plan.\nOnly catch: custom Salesforce rules take about 20 minutes to set up.",
       balanced_options:
-        "For an 8-rep team trying to avoid per-seat round-robin fees, three practical options stand out depending on your stack: SavvyCal if link UX matters most, Chili Piper if you need deep Salesforce lead scoring, and Cal.com if you want predictable team round-robin pricing with an open-source core.\n\nTesting your top two booking flows with real timezone edge cases usually makes the choice obvious.",
+        "Three options fit an 8-rep team well.\nSavvyCal if link design matters most.\nChili Piper if you need deep Salesforce routing.\nCal.com if you want predictable team pricing and an open-source core.",
     },
   },
   {
@@ -78,11 +75,11 @@ const SHOWCASE_PLATFORMS: readonly ShowcasePlatformMeta[] = [
       "Anyone switched off Calendly lately? Paying $16/seat just to round-robin demo calls across 6 reps feels wild.",
     drafts: {
       helpful_peer:
-        "Audit weighted vs simple availability first so you do not overpay for CRM extras. For 6 reps needing round-robin without heavy per-seat jumps, Cal.com handles team queues cleanly (cal.com).",
+        "Check if you need weighted routing or simple availability first.\nFor 6 reps on round-robin, Cal.com handles team queues cleanly (cal.com).",
       founder_note:
-        "Full disclosure, I work on Cal.com. We built team round-robin and routing forms specifically so outbound teams do not hit steep $16/seat walls just to assign demos cleanly.",
+        "Full disclosure, I work on Cal.com.\nWe built team round-robin and routing forms so teams avoid $16/seat walls just to assign demos.",
       balanced_options:
-        "Three clean options to compare: SavvyCal for polished link UX, Chili Piper if you need deep Salesforce routing, or Cal.com for open-source team round-robin without enterprise bloat.",
+        "Three clean options to compare.\nSavvyCal for polished links.\nChili Piper for deep Salesforce routing.\nCal.com for open-source round-robin without enterprise pricing.",
     },
   },
   {
@@ -93,11 +90,11 @@ const SHOWCASE_PLATFORMS: readonly ShowcasePlatformMeta[] = [
       "Ask HN: What scheduling tool are you actually running in production for multi-rep sales demos?",
     drafts: {
       helpful_peer:
-        "In production for sales demos, the real failure mode is usually calendar webhook drift and timezone edge cases rather than UI polish. Whichever stack you pick, verify OAuth token refresh and idempotent CRM handoffs before routing inbound traffic.\n\nCal.com is the most battle-tested open-source option for multi-rep round-robin, though self-hosting still requires keeping an eye on worker queues.",
+        "In production, the real failure is usually calendar sync drift, not UI.\nCheck OAuth refresh and retry-safe CRM handoffs before routing traffic.\nCal.com is the most tested open-source option for multi-rep round-robin.\nSelf-hosting still needs care around worker queues.",
       founder_note:
-        "Full disclosure, I help maintain Cal.com. We focused heavily on deterministic round-robin assignment and webhook retries after seeing teams drop inbound leads during Google Calendar sync blips.\n\nSelf-hosting works cleanly via Docker if you want full data ownership, while managed cloud removes the Redis and cron maintenance overhead.",
+        "Full disclosure, I help maintain Cal.com.\nWe focused on reliable round-robin and webhook retries after seeing leads drop during calendar sync blips.\nDocker self-hosting works if you want full data ownership.\nManaged cloud removes the upkeep.",
       balanced_options:
-        "Most engineering-led teams end up choosing between three paths: building thin Google Calendar API availability in-house if you have zero routing rules, TidyCal/SavvyCal for lighter seat budgets, or Cal.com when you want open-source workflows plus multi-rep round-robin webhooks.",
+        "Engineering teams usually pick one of three paths.\nBuild thin calendar availability in-house if you have no routing rules.\nTidyCal or SavvyCal for lighter budgets.\nCal.com for open-source workflows and round-robin webhooks.",
     },
   },
   {
@@ -108,11 +105,11 @@ const SHOWCASE_PLATFORMS: readonly ShowcasePlatformMeta[] = [
       "Setting up round-robin demo booking for our small team without paying enterprise seat tax — any favorites?",
     drafts: {
       helpful_peer:
-        "Check whether you need CRM ownership lookup or strict round-robin fairness first. If you want lean team scheduling without per-seat lock-in, Cal.com (cal.com) is worth testing alongside lighter link tools.",
+        "First decide if you need CRM lookup or strict round-robin fairness.\nFor lean team scheduling without per-seat lock-in, test Cal.com (cal.com) alongside lighter tools.",
       founder_note:
-        "Disclosure: I work on Cal.com. Keeping round-robin queues accessible without forcing teams onto an enterprise plan was a core goal for us—happy to share how routing forms work.",
+        "Disclosure: I work on Cal.com.\nWe kept round-robin queues out of enterprise plans on purpose.\nHappy to share how routing forms work.",
       balanced_options:
-        "SavvyCal is great for personalized links, Calendly fits teams already deep in its ecosystem, and Cal.com gives you open-source team round-robin if you want predictable pricing.",
+        "SavvyCal is great for personal links.\nCalendly fits teams already in its ecosystem.\nCal.com gives you open-source round-robin and predictable pricing.",
     },
   },
 ];
@@ -187,7 +184,7 @@ export function ReplyStudioSection({
     <section
       id="reply-studio"
       aria-labelledby="reply-studio-section-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-16 sm:px-6 sm:pt-20"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-14 sm:px-6 sm:pt-16"
     >
       <ScrollReveal>
         <div className="mx-auto mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -199,14 +196,17 @@ export function ReplyStudioSection({
               id="reply-studio-section-heading"
               className="mt-2.5 max-w-[560px] text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] sm:text-[38px]"
             >
-              <MetallicText>Sound like a founder, not a</MetallicText>{" "}
-              <EmeraldMetallicText>spam bot.</EmeraldMetallicText>
+              <MetallicText>Sound like a founder,</MetallicText>
+              <br className="hidden sm:block" />{" "}
+              <MetallicText>not a</MetallicText>{" "}
+              <span className="text-emerald-400 whitespace-nowrap">
+                spam bot.
+              </span>
             </h2>
           </div>
 
           <p className="max-w-[380px] text-[14.5px] leading-relaxed text-zinc-400 lg:text-right">
-            Pick a community and tone below to see how FindLeads adapts every
-            reply to local norms without triggering bans.
+            Write helpful replies that fit each community — never copy-paste spam.
           </p>
         </div>
 

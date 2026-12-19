@@ -432,10 +432,18 @@ function buildGroundedMarketBrief(
   };
 }
 
+export interface ScoreCandidatesOptions {
+  minScore?: number;
+  relaxedPass?: boolean;
+}
+
+export const DEFAULT_MIN_SCORE = MIN_SCORE;
+
 export async function scoreCandidates(
   candidates: RawCandidatePost[],
   profile: ProductProfile,
-  trace?: Omit<LlmTraceContext, "name">
+  trace?: Omit<LlmTraceContext, "name">,
+  options?: ScoreCandidatesOptions
 ): Promise<{
   leads: ScoredLead[];
   marketBrief: MarketBrief | null;
@@ -576,8 +584,21 @@ export async function scoreCandidates(
     }
   }
 
+  const effectiveMinScore = options?.minScore ?? MIN_SCORE;
   const filtered = Array.from(scoredById.values())
-    .filter((lead) => lead.score >= MIN_SCORE)
+    .filter((lead) => {
+      if (lead.score < effectiveMinScore) return false;
+      if (options?.relaxedPass) {
+        // Keep anti-shill and spam blocks strict even in the broader secondary pass.
+        if (isStealthSelfPromo(`${lead.title} ${lead.fullBodyPreview || lead.snippet}`)) {
+          return false;
+        }
+        if (NOISE_PATTERNS.some((pattern) => pattern.test(lead.title))) {
+          return false;
+        }
+      }
+      return true;
+    })
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       return (b.postedTimestamp ?? 0) - (a.postedTimestamp ?? 0);

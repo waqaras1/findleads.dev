@@ -179,6 +179,27 @@ export function LinkedInIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function BriefcaseIcon({ className, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true" {...props}>
+      <rect x="3" y="7.5" width="18" height="12" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M8.5 7.5V5.8A1.8 1.8 0 0 1 10.3 4h3.4a1.8 1.8 0 0 1 1.8 1.8v1.7" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M3 12.6h18" stroke="currentColor" strokeWidth="1.5" opacity="0.7" />
+    </svg>
+  );
+}
+
+export function BuildingIcon({ className, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true" {...props}>
+      <path d="M4.5 20V6.2c0-.8.6-1.4 1.4-1.4h7.2c.8 0 1.4.6 1.4 1.4V20" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M14.5 10.2h3.6c.8 0 1.4.6 1.4 1.4V20" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M3.5 20h17" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M8 8.2h1.6M8 11.5h1.6M8 14.8h1.6M11.2 8.2h1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function GlobeIcon({ className, ...props }: IconProps) {
   return (
     <svg
@@ -981,6 +1002,33 @@ export function DribbbleIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function MediumIcon({ className, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <ellipse cx="7" cy="12" rx="5" ry="5.2" />
+      <ellipse cx="15.4" cy="12" rx="2.6" ry="4.6" />
+      <ellipse cx="20.2" cy="12" rx="1.3" ry="4.1" />
+    </svg>
+  );
+}
+
+export function SubstackIcon({ className, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <path d="M5 4h14v2.6H5V4Zm0 4.2h14V21l-7-3.3L5 21V8.2Z" />
+    </svg>
+  );
+}
+
+export function DevToIcon({ className, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={className} aria-hidden="true" {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2.4" />
+      <path d="M6.5 9.2v5.6M6.5 9.2h1.6a2.8 2.8 0 0 1 0 5.6H6.5M12 12.1h2.7a1.5 1.5 0 0 0 0-2.9H12v5.6h2.8a1.5 1.5 0 0 0 0-2.9H12" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function GoogleSearchIcon({ className, ...props }: IconProps) {
   return <GoogleGIcon className={className} {...props} />;
 }
@@ -1078,14 +1126,26 @@ export function GeminiSparkIcon(props: IconProps) {
 }
 
 export function ClaudeBurstIcon(props: IconProps) {
+  const rayLengths = [10.2, 9.0, 8.4, 10.2, 9.0, 8.4, 10.2, 9.0, 8.4, 10.2, 9.0, 8.4];
   return (
     <svg
       viewBox="0 0 24 24"
-      fill="#D97757"
+      fill="none"
       {...getSvgAccessibilityProps(props)}
       {...props}
     >
-      <path d="M11.15 2.15c-.12-.52.23-.9.76-.86.52.04.88.45.88.98l.02 6.08 4.4-4.27c.38-.36.93-.35 1.29.02.37.38.34.93-.06 1.28l-4.44 4.02 5.95-1.18c.52-.1.99.2 1.09.72.1.52-.24.99-.75 1.11l-5.73 1.38 4.95 3.19c.45.29.59.84.33 1.29-.27.45-.83.62-1.29.36l-5.05-2.97 2.28 5.4c.21.49-.02 1.04-.52 1.24-.49.2-1.05-.03-1.26-.52l-2.36-5.48-1.91 5.69c-.17.5-.71.78-1.22.62-.5-.17-.77-.71-.61-1.22l1.82-5.72-4.63 3.74c-.42.34-1.01.29-1.36-.12-.34-.42-.28-1.01.14-1.35l4.66-3.71-5.86.18c-.54.02-.97-.38-.99-.9-.02-.53.39-.96.92-.98l5.86-.23-4.6-3.6c-.42-.33-.5-.92-.17-1.34.33-.42.92-.5 1.34-.18l4.74 3.55-1.45-5.64c-.14-.52.17-1.05.69-1.18.52-.14 1.04.18 1.18.7l1.5 5.67.5-6.11Z" />
+      <g stroke="#D97757" strokeWidth="1.8" strokeLinecap="round">
+        {rayLengths.map((length, index) => (
+          <line
+            key={index}
+            x1="12"
+            y1="12"
+            x2="12"
+            y2={12 - length}
+            transform={`rotate(${index * 30} 12 12)`}
+          />
+        ))}
+      </g>
     </svg>
   );
 }

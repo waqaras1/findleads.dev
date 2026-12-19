@@ -5,7 +5,6 @@ import type { FormEvent, MouseEvent, RefObject } from "react";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
-  CheckIcon,
   HackerNewsIcon,
   LinkedInIcon,
   PlatformIcon,
@@ -29,12 +28,6 @@ const PLACEHOLDER_DOMAINS = [
 const SAMPLE_PRESETS = [
   { name: "Linear", domain: "linear.app", url: "https://linear.app" },
   { name: "Cal.com", domain: "cal.com", url: "https://cal.com" },
-] as const;
-
-const MICRO_PROOF_ITEMS = [
-  "No signup required",
-  "Real live threads",
-  "3 free leads + 1 contact lookup",
 ] as const;
 
 const LEFT_SQUIRCLE_ITEMS: SquircleItem[] = [
@@ -321,9 +314,8 @@ export function HeroSection({
           style={{ animationDelay: "130ms" }}
           className="fl-rise-in mx-auto mt-3.5 max-w-[600px] text-balance text-center text-[15px] leading-[1.58] text-zinc-400 sm:text-[16px]"
         >
-          Paste any product URL to surface live buyer threads across 8
-          communities, uncover verified contacts with our AI Contact Agent, and
-          draft human outreach in seconds.
+          Paste your website. Find people asking for your product across 8
+          communities.
         </p>
 
         <form
@@ -431,14 +423,6 @@ export function HeroSection({
             ))}
           </div>
 
-          <ul className="mt-3.5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-400">
-            {MICRO_PROOF_ITEMS.map((item) => (
-              <li key={item} className="inline-flex items-center gap-1.5">
-                <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       </div>
     </section>

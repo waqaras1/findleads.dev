@@ -27,6 +27,9 @@ import {
   areNameTokensFuzzyMatch,
   normalizeCitationUrl,
   normalizePersonSearchName,
+  isLikelyDirectoryOrListingUrl,
+  isMarketplaceOrPlatformDomain,
+  normalizeEmployerDomain,
   sanitizeCompanyNameForEmployer,
 } from "./utils.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
@@ -150,6 +153,7 @@ function extractDomainIfCompany(rawHost: string): string | null {
   for (const blocked of SOCIAL_OR_COMMUNITY_HOSTS) {
     if (clean === blocked || clean.endsWith(`.${blocked}`)) return null;
   }
+  if (isMarketplaceOrPlatformDomain(clean)) return null;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) return null;
   return collapseToRootCompanyDomain(clean);
 }
@@ -275,6 +279,7 @@ export function parseEntityHints(
   )) {
     const rawHost = urlMatch[1];
     if (!rawHost) continue;
+    if (isLikelyDirectoryOrListingUrl(urlMatch[0])) continue;
     const candidateDomain = extractDomainIfCompany(rawHost);
     if (candidateDomain) {
       domain = domain ?? candidateDomain;
@@ -498,6 +503,8 @@ function normalizeCompanyDomainFromUrl(rawUrl: string | null | undefined): strin
       ? rawUrl.trim()
       : `https://${rawUrl.trim()}`;
     const host = new URL(candidate).hostname.toLowerCase().replace(/^www\./, "");
+    if (isMarketplaceOrPlatformDomain(host)) return null;
+    if (isLikelyDirectoryOrListingUrl(candidate)) return null;
     return extractDomainIfCompany(host);
   } catch {
     return null;
@@ -1198,7 +1205,7 @@ export function extractCorporateIntelFromSnippets(
 
   for (const hit of hits) {
     const dom = normalizeCompanyDomainFromUrl(hit.link);
-    if (dom && !NON_COMPANY_DIRECTORY_HOSTS_RE.test(dom)) {
+    if (dom && !isMarketplaceOrPlatformDomain(dom) && !NON_COMPANY_DIRECTORY_HOSTS_RE.test(dom)) {
       const domCompact = dom.replace(/\.[a-z]+$/i, "").replace(/[^a-z0-9]/g, "");
       const titleCompact = hit.title.toLowerCase().replace(/[^a-z0-9]/g, "");
       if (brandSlug && domCompact === brandSlug && !exactDomain) {
@@ -1230,7 +1237,11 @@ export function extractCorporateIntelFromSnippets(
       ) {
         seenEmails.add(email.email);
         emails.push(email);
-        if (!exactDomain && !NON_COMPANY_DIRECTORY_HOSTS_RE.test(emailDomain)) {
+        if (
+          !exactDomain &&
+          !isMarketplaceOrPlatformDomain(emailDomain) &&
+          !NON_COMPANY_DIRECTORY_HOSTS_RE.test(emailDomain)
+        ) {
           exactDomain = emailDomain;
         }
       }
@@ -1352,6 +1363,8 @@ export function buildSerperXRayResultFromHits(
       const companyDom = normalizeCompanyDomainFromUrl(link);
       if (
         companyDom &&
+        !isMarketplaceOrPlatformDomain(companyDom) &&
+        !isLikelyDirectoryOrListingUrl(link) &&
         !NON_COMPANY_DIRECTORY_HOSTS_RE.test(companyDom) &&
         !candidateDomains.includes(companyDom)
       ) {
@@ -1751,16 +1764,21 @@ export function filterAndValidateCandidateOptions(
       !SOCIAL_OR_COMMUNITY_HOSTS.has(rawDomain)
         ? rawDomain
         : null;
-    if (!companyDomain && verifiedProfileUrl) {
+    if (!companyDomain && verifiedProfileUrl && !isLikelyDirectoryOrListingUrl(verifiedProfileUrl)) {
       const derived = normalizeCompanyDomainFromUrl(verifiedProfileUrl);
       if (
         derived &&
         !NON_COMPANY_DIRECTORY_HOSTS_RE.test(derived) &&
-        !SOCIAL_OR_COMMUNITY_HOSTS.has(derived)
+        !SOCIAL_OR_COMMUNITY_HOSTS.has(derived) &&
+        !isMarketplaceOrPlatformDomain(derived)
       ) {
         companyDomain = derived;
       }
     }
+    companyDomain = normalizeEmployerDomain(companyDomain, companyName, {
+      confirmedEmployee: false,
+      sourceUrl: verifiedProfileUrl,
+    });
     if (companyDomain && !allowedHosts.has(companyDomain)) {
       const domainMentioned = allowedHits.some((hit) =>
         `${hit.link} ${hit.title} ${hit.snippet}`
@@ -2010,6 +2028,7 @@ export async function discoverCandidatePeopleForBareName(
     "GROUP results belonging to the SAME person into ONE candidate entry (do NOT list the same person twice for their website and LinkedIn).",
     "Extract up to 4 distinct real people. Copy profileUrl EXACTLY from the provided hit links (never invent URLs).",
     "Prefer a person's LinkedIn /in/ URL as profileUrl if it appears in the results; otherwise use their company website or best bio page.",
+    "NEVER use job boards, talent directories, org-chart sites, or people databases (himalayas.app, theorg.com, wellfound.com, remoteok.com, rocketreach.co, zoominfo.com, apollo.io, crunchbase.com, etc.) as companyName or companyDomain — they are profile sources only.",
     'Return valid JSON only: {"candidates":[{"fullName":"...","headline":"...","companyName":"...","companyDomain":"example.com or null","location":"City, Country or null","bioSnippet":"1 short factual line","profileUrl":"exact link from results or null"}]}',
   ].join("\n");
 

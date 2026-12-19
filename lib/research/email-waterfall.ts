@@ -2,7 +2,11 @@ import { resolveMx } from "node:dns/promises";
 import { isPlausiblePersonName, splitFullName } from "./person-name.ts";
 import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { DiscoveredEmail } from "./types.ts";
-import { shouldAllowCorporateEmailGuessing } from "./utils.ts";
+import {
+  isLikelyPlatformOrGenericEmail,
+  isMarketplaceOrPlatformDomain,
+  shouldAllowCorporateEmailGuessing,
+} from "./utils.ts";
 
 const FETCH_TIMEOUT_MS = 5_500;
 const MAX_BYTES = 256 * 1024;
@@ -124,6 +128,9 @@ export function isPlaceholderOrJunkEmail(rawEmail: string): boolean {
   if (!domain.includes(".")) return true;
 
   if (DUMMY_EMAIL_LOCAL_PARTS.has(local)) return true;
+  if (/^(?:logo|icon|img|image|brand)(?:hi|hello|info|contact|mail|email|support|team|admin)$/i.test(local)) {
+    return true;
+  }
   if (DUMMY_EMAIL_DOMAINS.has(domain)) return true;
   for (const blockedDomain of DUMMY_EMAIL_DOMAINS) {
     if (domain.endsWith(`.${blockedDomain}`)) return true;
@@ -155,7 +162,18 @@ function stripPlaceholdersAndScripts(html: string): string {
   return html
     .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-    .replace(/\b(?:aria-)?placeholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
+    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<header\b[\s\S]*?<\/header>/gi, " ")
+    .replace(/<footer\b[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<nav\b[\s\S]*?<\/nav>/gi, " ")
+    .replace(/\b(?:aria-)?placeholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ")
+    .replace(/\balt\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
+}
+
+function stripTagsToSpaces(input: string): string {
+  return input.replace(/<[^>]+>/g, " ");
 }
 
 export function extractEmailsFromText(
@@ -173,6 +191,10 @@ export function extractEmailsFromText(
       .replace(/^['"\\]+/, "")
       .replace(/[.,;:)>\\'"]+$/, "");
     if (isPlaceholderOrJunkEmail(email) || found.has(email)) return;
+    const emailDomain = email.split("@")[1] ?? "";
+    // Never attribute a directory/platform's own site footer address to a listed person.
+    if (isMarketplaceOrPlatformDomain(emailDomain)) return;
+    if (isLikelyPlatformOrGenericEmail(email, { sourceUrl })) return;
     found.set(email, {
       email,
       status: "public",
@@ -191,7 +213,7 @@ export function extractEmailsFromText(
     if (decoded) add(decoded);
   }
 
-  const plain = sanitized
+  const plain = stripTagsToSpaces(sanitized)
     .replace(/\s*\[\s*at\s*\]\s*/gi, "@")
     .replace(/\s*\(\s*at\s*\)\s*/gi, "@")
     .replace(/\s*\[\s*dot\s*\]\s*/gi, ".")
@@ -595,7 +617,7 @@ export async function runEmailDiscoveryWaterfall(params: {
     );
 
   const pageUrls: string[] = [];
-  if (cleanDomain && canGuessCorporate) {
+  if (cleanDomain && canGuessCorporate && !isMarketplaceOrPlatformDomain(cleanDomain)) {
     try {
       const origin = validatePublicUrlSyntax(`https://${cleanDomain}`).origin;
       pageUrls.push(origin);
@@ -641,6 +663,14 @@ export async function runEmailDiscoveryWaterfall(params: {
       nameParts.firstName,
       nameParts.lastName,
       cleanDomain
+    ).filter(
+      (candidate) =>
+        !isLikelyPlatformOrGenericEmail(candidate, {
+          employerDomain: cleanDomain,
+          employerName: params.companyName ?? null,
+          sourceUrl: cleanDomain ? `https://${cleanDomain}` : null,
+          personName: params.fullName,
+        })
     );
     const variantFirsts = (params.firstNameVariants ?? [])
       .map((v) => sanitizeNameToken(v))

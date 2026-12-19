@@ -3,10 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ScrollReveal } from "@/components/hero/ScrollReveal";
-import {
-  EmeraldMetallicText,
-  MetallicText,
-} from "@/components/hero/SectionHeadline";
+import { MetallicText } from "@/components/hero/SectionHeadline";
 import {
   ArrowRightIcon,
   AutoRouteIcon,
@@ -70,8 +67,8 @@ const MODEL_BUTTONS: Array<{
   },
   {
     id: "claude",
-    label: "Claude 5.5",
-    attribution: "Claude 5.5 · Google Search",
+    label: "Opus 5.5",
+    attribution: "Opus 5.5 · Google Search",
   },
   {
     id: "openai",
@@ -100,29 +97,29 @@ const SAMPLE_TARGETS: SampleTarget[] = [
       { id: "site", label: "a16z.com" },
     ],
     summary:
-      "Partner at Andreessen Horowitz focused on enterprise AI infrastructure and applied GTM workflows. Disambiguated cleanly from homonym design portfolios in Philadelphia, with verified corporate inbox confirmed on a16z.com.",
+      "Partner at a16z focused on AI and go-to-market. Corporate inbox confirmed on a16z.com.",
     starters: [
       {
         source: "LinkedIn",
-        title: "Enterprise AI rollout bottlenecks across post-Series A teams",
+        title: "AI rollout bottlenecks after Series A",
       },
       {
         source: "a16z.com",
-        title: "How technical GTM tools win bottom-up developer adoption",
+        title: "How dev tools win bottom-up adoption",
       },
     ],
     drafts: {
       gemini: {
-        subject: "Signal-led GTM notes for portfolio teams",
-        body: "Hi Jordan — noticed your focus on applied AI GTM stacks. We track live buyer requests across 8 communities and verify contacts directly from owned domains before outreach. Open to a 2-minute look for your portfolio founders?",
+        subject: "GTM notes for portfolio teams",
+        body: "Hi Jordan — saw your focus on applied AI GTM. We find live buyer posts and verify work emails before outreach. Open to a quick look?",
       },
       claude: {
-        subject: "Quick note on how portfolio teams source warm buyers",
-        body: "Hey Jordan, I've been following your writing around enterprise AI distribution. A few lean teams we work with replaced cold list blasts with live thread monitoring and verified founder contacts — happy to share what actually converted if helpful.",
+        subject: "Warm buyers for portfolio teams",
+        body: "Hey Jordan — lean teams we work with replaced cold lists with live buyer posts and verified contacts. Happy to share what converted.",
       },
       openai: {
-        subject: "Outbound efficiency for a16z portfolio",
-        body: "Jordan — one pattern we keep seeing across seed and Series A teams: replies jump 3x when outreach starts from an active buying thread instead of a scraped list. Worth sending a concise breakdown?",
+        subject: "Outbound for a16z teams",
+        body: "Jordan — replies jump 3x when outreach starts from a live buyer post. Want a short breakdown?",
       },
     },
   },
@@ -145,29 +142,29 @@ const SAMPLE_TARGETS: SampleTarget[] = [
       { id: "site", label: "8x.social" },
     ],
     summary:
-      "Leads growth and partner acquisition at 8x Social, working directly with B2B founders scaling social-led pipeline. Direct corporate mailbox verified on 8x.social with active LinkedIn presence.",
+      "Growth lead at 8x Social. Verified work inbox on 8x.social.",
     starters: [
       {
         source: "LinkedIn",
-        title: "Turning founder engagement into qualified pipeline without spam",
+        title: "Founder engagement into real pipeline",
       },
       {
         source: "8x.social",
-        title: "Playbook for high-trust LinkedIn and X outbound campaigns",
+        title: "High-trust LinkedIn and X outbound",
       },
     ],
     drafts: {
       gemini: {
-        subject: "Warm buying threads for 8x Social clients",
-        body: "Hi Despina — saw your work scaling founder-led pipeline at 8x Social. We surface real buyer intent threads and verify direct work emails in one workspace. Worth swapping notes this week?",
+        subject: "Warm buyer posts for 8x Social",
+        body: "Hi Despina — we surface live buyer posts and verify work emails in one place. Worth swapping notes?",
       },
       claude: {
-        subject: "Idea for your founder-led growth playbook",
-        body: "Hi Despina, really liked how 8x Social frames organic demand over noisy automation. We built a radar that flags high-intent social threads so teams reply while the topic is still fresh — glad to send a quick example tailored to your niche.",
+        subject: "Idea for your growth playbook",
+        body: "Hi Despina — we flag high-intent posts so teams reply while topics are fresh. Want a quick example?",
       },
       openai: {
-        subject: "Social intent -> verified contacts",
-        body: "Despina — quick question: are your clients capturing buyers already asking for alternatives on Reddit, X, and LinkedIn? We bundle thread discovery, verified emails, and drafts in one flow. Open to seeing a sample scan?",
+        subject: "Buyer posts to verified contacts",
+        body: "Despina — are your clients finding buyers already asking for alternatives? We bundle posts, emails, and drafts. Open to a sample scan?",
       },
     },
   },
@@ -193,29 +190,29 @@ const SAMPLE_TARGETS: SampleTarget[] = [
       { id: "site", label: "roycoughlan.com" },
     ],
     summary:
-      "Podcast coach and host of 10 shows across personal development and founder media, with four ranked in the global top 0.5%. Matched across LinkedIn, YouTube, podcast feeds, and a direct booking calendar.",
+      "Podcast coach and host of 10 shows. Matched across LinkedIn, YouTube, and his site.",
     starters: [
       {
         source: "Podcast",
-        title: "Growing authority shows through consistent guest partnerships",
+        title: "Growing shows through guest swaps",
       },
       {
         source: "YouTube",
-        title: "Roy Coughlan — Podcast coaching & show launch frameworks",
+        title: "Podcast coaching and launch tips",
       },
     ],
     drafts: {
       gemini: {
-        subject: "Quick note on your 10-show podcast network",
-        body: "Hi Roy — saw you run 10 shows including four in the global top 0.5%. We help founders spot live podcast guest requests and verified host contacts without manual digging. Happy to share a sample feed.",
+        subject: "Your 10-show podcast network",
+        body: "Hi Roy — we help founders spot live podcast guest requests and verify host emails. Want a sample feed?",
       },
       claude: {
-        subject: "Loved your take on building long-term show authority",
-        body: "Hey Roy, impressive seeing how consistently you've grown 10 different shows. I'm building FindLeads to surface real conversations where founders ask for podcast coaching and guests — thought you might enjoy seeing what came up this week.",
+        subject: "Building long-term show authority",
+        body: "Hey Roy — we surface real posts where founders ask for podcast coaching. Thought you'd like what came up this week.",
       },
       openai: {
         subject: "Warm leads for podcast coaching",
-        body: "Roy — founders ask for podcast launch and guest-booking advice every day on Reddit, X, and LinkedIn. We pull those threads together with direct contact profiles and drafts. Worth a 2-minute peek?",
+        body: "Roy — founders ask for podcast advice daily on Reddit, X, and LinkedIn. We pull those posts and contacts together. Worth a peek?",
       },
     },
   },
@@ -309,7 +306,7 @@ export function ContactAgentShowcase({
     <section
       id="contact-agent"
       aria-labelledby="contact-agent-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-16 sm:px-6 sm:py-20"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-14 sm:px-6 sm:py-16"
     >
       <ScrollReveal>
         <div className="mx-auto mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -321,15 +318,17 @@ export function ContactAgentShowcase({
               id="contact-agent-heading"
               className="mt-2.5 max-w-[600px] text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] sm:text-[38px]"
             >
-              <MetallicText>From live buyer thread to</MetallicText>{" "}
-              <EmeraldMetallicText>verified email</EmeraldMetallicText>{" "}
-              <MetallicText>in seconds.</MetallicText>
+              <MetallicText>Turn any buyer post</MetallicText>
+              <br className="hidden sm:block" />{" "}
+              <MetallicText>into a</MetallicText>{" "}
+              <span className="text-emerald-400 whitespace-nowrap">
+                verified email.
+              </span>
             </h2>
           </div>
 
           <p className="max-w-[380px] text-[14.5px] leading-relaxed text-zinc-400 lg:text-right">
-            Drop a LinkedIn URL, @handle, or name and company. Live web
-            grounding and mailbox verification across every frontier model.
+            See who posted, where they work, and their real work email.
           </p>
         </div>
       </ScrollReveal>
@@ -617,7 +616,7 @@ export function ContactAgentShowcase({
 
               <div className="mt-auto flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5">
                 <span className="text-[11.5px] text-zinc-500">
-                  1 free lookup included
+                  1 free lookup
                 </span>
                 <Link
                   href={ctaHref}

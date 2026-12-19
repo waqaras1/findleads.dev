@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { getDisplayCompetitors } from "@/lib/radar/domain";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthUpgradeModal } from "@/components/auth/AuthUpgradeModal";
@@ -355,9 +356,10 @@ export function SharedReportClient({
                     {scanData.profile.pricingSignal}
                   </span>
                 )}
-                {scanData.profile.competitors.length > 0 && (
+                {getDisplayCompetitors(scanData.profile).length > 0 && (
                   <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1">
-                    Comparing {scanData.profile.competitors.slice(0, 4).join(", ")}
+                    Comparing{" "}
+                    {getDisplayCompetitors(scanData.profile).slice(0, 4).join(", ")}
                   </span>
                 )}
               </div>

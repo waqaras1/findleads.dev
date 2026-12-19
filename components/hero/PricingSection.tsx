@@ -26,29 +26,29 @@ import {
 import { ALL_PLATFORMS, type Platform } from "@/lib/radar/types";
 
 const FREE_FEATURES = [
-  "Scan any product URL across 3 communities",
-  "First 3 live buyer threads unlocked",
-  "1 free AI Reply Studio draft",
-  "1 free AI Contact Agent lookup",
-  "Browse without creating an account",
+  "3 live buyer posts per scan",
+  "1 AI contact lookup",
+  "Reddit & Hacker News",
+  "AI reply drafts",
+  "No credit card needed",
 ] as const;
 
 const PRO_FEATURES = [
   {
-    text: "All 8 buyer communities unlocked + real-time intent scoring",
+    text: "Unlimited scans across all 8 communities",
   },
   {
-    text: "AI Contact Research Agent — 100 verified lookups/mo",
+    text: "Verified work email lookup",
   },
   {
-    text: "Switch between Gemini 4, Claude 5.5 & GPT-6.2 + Google Search",
+    text: "Opus 5.5, Gemini 4 & GPT-6.2 built in",
     showModelIcons: true,
   },
   {
-    text: "Unlimited Reply Studio drafts & saved Brand Voice",
+    text: "24/7 Slack, Discord & email alerts",
   },
   {
-    text: "24/7 autonomous monitors (Email, Slack, Discord) + Pipeline CRM & CSV",
+    text: "Lead tracker & ban-safe reply rules",
   },
 ] as const;
 
@@ -101,7 +101,7 @@ export function PricingSection({
     <section
       id="pricing"
       aria-labelledby="pricing-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-16 sm:px-6 sm:py-20"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-14 sm:px-6 sm:py-16"
     >
       <ScrollReveal>
         <div className="text-center">
@@ -117,10 +117,10 @@ export function PricingSection({
                 $99/mo listening + $49/mo enrichment
               </span>
               <span aria-hidden="true" className="text-zinc-500">
-                -&gt;
+                {"→"}
               </span>
               <span className="font-medium text-white">
-                One $29/mo workspace
+                $29/mo all-in
               </span>
             </div>
           </div>

@@ -1,3 +1,10 @@
+import {
+  getDisplayCompetitors,
+  getBrandKeys,
+  isSelfBrandCompetitor,
+  sanitizeCompetitorsForProduct,
+  truncateAtWord,
+} from "./domain.ts";
 import { callStructuredJson, type LlmTraceContext } from "./llm.ts";
 import type { ScrapedPage } from "./scrape.ts";
 import type { ProductProfile } from "./types.ts";
@@ -210,43 +217,282 @@ function titleCaseBrand(host: string): string {
   return root.charAt(0).toUpperCase() + root.slice(1);
 }
 
+const CATEGORY_VERB_PREFIXES = new Set([
+  "learns",
+  "learn",
+  "helps",
+  "help",
+  "turns",
+  "turn",
+  "answers",
+  "answer",
+  "lets",
+  "make",
+  "makes",
+  "gives",
+  "powers",
+  "builds",
+  "creates",
+  "automates",
+  "connects",
+  "finds",
+  "tracks",
+  "sends",
+  "manages",
+  "handles",
+  "generates",
+  "writes",
+  "reads",
+  "finds",
+  "get",
+  "gets",
+  "use",
+  "uses",
+  "try",
+  "trying",
+  "stop",
+  "start",
+  "grow",
+  "scale",
+  "ship",
+  "run",
+  "running",
+  "meet",
+  "easy",
+  "fast",
+  "simple",
+  "smart",
+  "better",
+  "best",
+]);
+
+const CATEGORY_STOP_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "your",
+  "that",
+  "this",
+  "from",
+  "into",
+  "more",
+  "most",
+  "best",
+  "build",
+  "modern",
+  "platform",
+  "software",
+  "tool",
+  "tools",
+  "app",
+  "home",
+  "welcome",
+  "website",
+  "websites",
+  "visitors",
+  "visitor",
+  "questions",
+  "question",
+  "24/7",
+  "24",
+  "hours",
+  "anytime",
+  "customers",
+  "customer",
+  "users",
+  "user",
+]);
+
+interface CategoryInference {
+  category: string;
+  competitors: string[];
+  painKeywords: string[];
+}
+
+const CATEGORY_RULES: Array<{
+  pattern: RegExp;
+  category: string;
+  competitors: string[];
+  painKeywords: string[];
+}> = [
+  {
+    pattern:
+      /(?:ai\s+)?(?:customer\s+)?(?:support|help\s?desk|chat(?:bot)?|live\s+chat|website\s+chat|answers?\s+(?:customer|visitor)\s+questions)/i,
+    category: "AI Customer Support Chatbot",
+    competitors: ["Intercom", "Chatbase", "Crisp", "Tidio", "Zendesk"],
+    painKeywords: [
+      "AI chatbot for website",
+      "customer support chatbot",
+      "Intercom alternative",
+    ],
+  },
+  {
+    pattern: /(?:issue\s+track|project\s+management|sprint\s+planning|roadmap)/i,
+    category: "Issue Tracking",
+    competitors: ["Jira", "Asana", "Linear", "Shortcut"],
+    painKeywords: ["issue tracker", "project management", "Jira alternative"],
+  },
+  {
+    pattern: /(?:scheduling|calendar\s+booking|round[- ]robin|appointment)/i,
+    category: "Scheduling Software",
+    competitors: ["Calendly", "SavvyCal", "Chili Piper", "Cal.com"],
+    painKeywords: ["scheduling tool", "Calendly alternative", "team scheduling"],
+  },
+  {
+    pattern: /(?:product\s+analytics|session\s+replay|feature\s+flags?|funnel\s+analytics)/i,
+    category: "Product Analytics",
+    competitors: ["Mixpanel", "Amplitude", "Hotjar", "PostHog"],
+    painKeywords: ["product analytics", "session replay", "Mixpanel alternative"],
+  },
+  {
+    pattern: /(?:transactional\s+email|email\s+api|email\s+deliverability|bulk\s+email)/i,
+    category: "Transactional Email",
+    competitors: ["SendGrid", "Postmark", "Mailgun", "Resend"],
+    painKeywords: ["transactional email", "email API", "SendGrid alternative"],
+  },
+  {
+    pattern: /(?:crm|sales\s+pipeline|lead\s+management|contact\s+management)/i,
+    category: "CRM Software",
+    competitors: ["HubSpot", "Salesforce", "Pipedrive", "Close"],
+    painKeywords: ["CRM software", "sales pipeline tool", "HubSpot alternative"],
+  },
+  {
+    pattern: /(?:email\s+marketing|newsletter|drip\s+campaign|email\s+automation)/i,
+    category: "Email Marketing",
+    competitors: ["Mailchimp", "ConvertKit", "Brevo", "Klaviyo"],
+    painKeywords: ["email marketing tool", "newsletter platform", "Mailchimp alternative"],
+  },
+  {
+    pattern: /(?:website\s+builder|landing\s+page|no[- ]code\s+site|web\s+design)/i,
+    category: "Website Builder",
+    competitors: ["Webflow", "Framer", "Wix", "Squarespace"],
+    painKeywords: ["website builder", "landing page builder", "Webflow alternative"],
+  },
+  {
+    pattern: /(?:video\s+(?:editing|repurpos)|clip\s+generation|podcast\s+clip)/i,
+    category: "Video Repurposing Tool",
+    competitors: ["OpusClip", "Descript", "CapCut", "Veed"],
+    painKeywords: ["AI video editor", "video repurposing tool", "OpusClip alternative"],
+  },
+  {
+    pattern: /(?:seo|keyword\s+research|backlink|content\s+optimization)/i,
+    category: "SEO Software",
+    competitors: ["Ahrefs", "Semrush", "Surfer SEO", "Moz"],
+    painKeywords: ["SEO tool", "keyword research tool", "Ahrefs alternative"],
+  },
+  {
+    pattern: /(?:support\s+ticket|help\s+desk|ticketing\s+system)/i,
+    category: "Help Desk Software",
+    competitors: ["Zendesk", "Freshdesk", "Help Scout", "Intercom"],
+    painKeywords: ["help desk software", "support ticket tool", "Zendesk alternative"],
+  },
+  {
+    pattern: /(?:onboarding|user\s+guide|walkthrough|product\s+tour|knowledge\s+base)/i,
+    category: "Customer Onboarding",
+    competitors: ["Userpilot", "Appcues", "Pendo", "WalkMe"],
+    painKeywords: ["user onboarding tool", "product tour software", "Appcues alternative"],
+  },
+  {
+    pattern: /(?:invoic|billing|subscription\s+management|payment)/i,
+    category: "Billing Software",
+    competitors: ["Stripe", "Chargebee", "Paddle", "Lemon Squeezy"],
+    painKeywords: ["billing software", "subscription billing tool", "Stripe alternative"],
+  },
+  {
+    pattern: /(?:monitor|alerting|uptime|incident|observability|logging)/i,
+    category: "Monitoring Software",
+    competitors: ["Datadog", "Sentry", "Better Stack", "New Relic"],
+    painKeywords: ["monitoring tool", "uptime monitoring", "Datadog alternative"],
+  },
+];
+
+function inferCategoryContext(text: string): CategoryInference | null {
+  for (const rule of CATEGORY_RULES) {
+    if (rule.pattern.test(text)) {
+      return {
+        category: rule.category,
+        competitors: rule.competitors,
+        painKeywords: rule.painKeywords,
+      };
+    }
+  }
+  return null;
+}
+
+export function buildBroaderCategoryProfile(
+  profile: ProductProfile
+): ProductProfile {
+  const category = profile.category + " tool";
+  const competitors = getDisplayCompetitors(profile);
+  const competitorClause = competitors
+    .slice(0, 3)
+    .map((comp) => `"${comp} alternative"`)
+    .join(" OR ");
+  const compOr = competitorClause || `"${profile.category}"`;
+  return {
+    ...profile,
+    competitors,
+    painKeywords: Array.from(
+      new Set([
+        profile.category,
+        ...profile.painKeywords,
+        "looking for",
+      ])
+    ).slice(0, 5),
+    queries: {
+      reddit: [
+        `(${compOr} OR "${category}") ("recommend" OR "looking for" OR "anyone using")`,
+        `"${profile.category}" ("alternative" OR "recommend" OR "suggestions" OR "what do you use")`,
+      ],
+      x: [
+        `(${compOr}) ("recommend" OR "looking for" OR "anyone using")`,
+        `"${profile.category}" ("alternative" OR "switch" OR "recommend")`,
+      ],
+      linkedin: [`("looking for" OR "recommendations") ("${profile.category}" OR ${compOr})`],
+      hn: [profile.category, competitors[0] ? `${competitors[0]} alternative` : `"${profile.category}"`],
+      bluesky: [`"${profile.category}" OR ${compOr}`],
+      github: [`"${profile.category}" ("alternative" OR "looking for")`],
+      indiehackers: [`"${profile.category}" ("recommend" OR "alternative")`],
+      stackoverflow: profile.isTechnical
+        ? [`${profile.category} alternative`]
+        : [],
+    },
+  };
+}
+
 function extractTopicPhrase(scraped: ScrapedPage, brandName: string): string {
+  const combined = [
+    scraped.description,
+    scraped.headings.join(" "),
+    scraped.title,
+    scraped.bodyExcerpt,
+  ].join(" ");
+
+  const inferred = inferCategoryContext(combined);
+  if (inferred) {
+    return inferred.category;
+  }
+
   const candidates = [scraped.description, scraped.headings[0] ?? "", scraped.title]
     .join(" ")
     .replace(new RegExp(`\\b${brandName}\\b`, "gi"), " ")
     .replace(/[^a-zA-Z0-9\s-]/g, " ");
 
-  const stopWords = new Set([
-    "the",
-    "and",
-    "for",
-    "with",
-    "your",
-    "that",
-    "this",
-    "from",
-    "into",
-    "more",
-    "most",
-    "best",
-    "build",
-    "modern",
-    "platform",
-    "software",
-    "tool",
-    "tools",
-    "app",
-    "home",
-    "welcome",
-  ]);
-
   const tokens = candidates
     .toLowerCase()
     .split(/\s+/)
-    .filter((token) => token.length >= 3 && !stopWords.has(token));
+    .filter(
+      (token) =>
+        token.length >= 3 &&
+        !CATEGORY_STOP_WORDS.has(token) &&
+        !CATEGORY_VERB_PREFIXES.has(token)
+    );
 
   const picked = tokens.slice(0, 2);
-  return picked.length > 0 ? picked.join(" ") : "SaaS tool";
+  return picked.length > 0
+    ? picked.map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(" ")
+    : "Business Software";
 }
 
 function extractPricingSignal(text: string): string | null {
@@ -296,51 +542,69 @@ function buildFallbackProfile(scraped: ScrapedPage): ProductProfile {
       : brandName;
 
   const oneLiner =
-    scraped.description.slice(0, 120) ||
-    scraped.headings[0]?.slice(0, 120) ||
+    truncateAtWord(scraped.description, 120) ||
+    truncateAtWord(scraped.headings[0] ?? "", 120) ||
     `${productName} (${scraped.host}) software solution.`;
 
   const isTechnical = inferTechnicalProduct(combinedSource);
   const topicPhrase = extractTopicPhrase(scraped, productName);
+  const inferred = inferCategoryContext(combinedSource);
+  const category = inferred?.category ?? topicPhrase;
+  const competitors =
+    inferred?.competitors.slice(0, 3) ?? [];
+  const painKeywords =
+    inferred?.painKeywords.slice(0, 3) ?? [
+      category,
+      `${category} alternative`,
+    ];
   const differentiators = scraped.headings
-    .map((h) => h.trim().slice(0, 55))
+    .map((h) => truncateAtWord(h, 55))
     .filter((h) => h.length >= 6 && h.toLowerCase() !== productName.toLowerCase())
     .slice(0, 3);
+
+  const primaryComp = competitors[0];
+  const compClause = competitors
+    .slice(0, 3)
+    .map((comp) => `"${comp} alternative"`)
+    .join(" OR ");
+  const compOrCategory = compClause
+    ? `${compClause} OR "${category}"`
+    : `"${category}"`;
 
   return {
     url: scraped.url,
     host: scraped.host,
     productName,
     oneLiner,
-    category: topicPhrase,
+    category,
     isTechnical,
     scanMode: "url",
     targetIcp: isTechnical
-      ? `Software engineers and technical teams adopting ${topicPhrase}`
-      : `Teams and founders evaluating ${topicPhrase}`,
+      ? `Software engineers and technical teams adopting ${category}`
+      : `Teams and founders evaluating ${category}`,
     pricingSignal: extractPricingSignal(
       `${scraped.pricingExcerpt ?? ""} ${scraped.bodyExcerpt}`
     ),
     differentiators:
-      differentiators.length > 0 ? differentiators : [oneLiner.slice(0, 55)],
+      differentiators.length > 0 ? differentiators : [truncateAtWord(oneLiner, 55)],
     pagesAnalyzed: scraped.pagesAnalyzed,
-    competitors: [`${productName} alternatives`],
-    painKeywords: [topicPhrase, `${productName} alternative`],
+    competitors,
+    painKeywords,
     queries: {
       reddit: [
-        `("${productName} alternative" OR "${topicPhrase}") ("recommend" OR "looking for")`,
-        `"${topicPhrase}" ("switching from" OR "what do you use")`,
+        `(${compOrCategory}) ("recommend" OR "looking for")`,
+        `"${category}" ("switching from" OR "what do you use" OR "alternative")`,
       ],
       x: [
-        `("${productName} alternative" OR "${topicPhrase}") ("looking for" OR "anyone recommend")`,
-        `"${topicPhrase}" ("alternative to" OR "recommend")`,
+        `(${compOrCategory}) ("looking for" OR "anyone recommend")`,
+        `"${category}" ("alternative to" OR "recommend")`,
       ],
-      linkedin: [`("looking for" OR "recommendations for") "${topicPhrase}"`],
-      hn: [`${topicPhrase} alternative`, topicPhrase],
-      bluesky: [`"${productName} alternative" OR "${topicPhrase}"`],
-      github: [`"${topicPhrase}" ("alternative" OR "looking for")`],
-      indiehackers: [`"${topicPhrase}" ("alternative" OR "recommend")`],
-      stackoverflow: isTechnical ? [`${topicPhrase} alternative api`] : [],
+      linkedin: [`("looking for" OR "recommendations for") (${compOrCategory})`],
+      hn: primaryComp ? [`${primaryComp} alternative`, category] : [category, `${category} alternative`],
+      bluesky: [`${compOrCategory}`],
+      github: [`"${category}" ("alternative" OR "looking for")`],
+      indiehackers: [`"${category}" ("alternative" OR "recommend")`],
+      stackoverflow: isTechnical ? [`${category} alternative api`] : [],
     },
   };
 }
@@ -368,7 +632,11 @@ function applyCustomCompetitors(
   profile: ProductProfile,
   customCompetitors?: string[]
 ): ProductProfile {
-  const cleaned = sanitizeCustomCompetitors(customCompetitors);
+  const cleaned = sanitizeCustomCompetitors(customCompetitors).filter(
+    (comp) =>
+      profile.scanMode !== "url" ||
+      !isSelfBrandCompetitor(comp, profile.host, profile.productName)
+  );
   if (cleaned.length === 0) {
     return profile;
   }
@@ -496,6 +764,47 @@ function sanitizeStringArray(
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
+function resolveCompetitors(
+  rawCompetitors: unknown,
+  scraped: ScrapedPage,
+  fallback: ProductProfile
+): string[] {
+  const candidateList = sanitizeStringArray(rawCompetitors, [], 5);
+  const external = sanitizeCompetitorsForProduct(
+    candidateList,
+    scraped.host,
+    fallback.productName
+  );
+  if (external.length > 0) {
+    return external;
+  }
+  const combined = [
+    scraped.title,
+    scraped.description,
+    scraped.headings.join(" "),
+    scraped.bodyExcerpt,
+  ].join(" ");
+  const inferred = inferCategoryContext(combined);
+  return (inferred?.competitors ?? fallback.competitors).slice(0, 3);
+}
+
+function stripSelfBrandQueries(
+  queries: string[],
+  scraped: ScrapedPage,
+  fallback: ProductProfile
+): string[] {
+  const brandKeys = getBrandKeys(scraped.host, fallback.productName);
+  const cleaned = queries.filter((query) => {
+    const lower = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ");
+    return !brandKeys.some((key) => {
+      const compact = key.replace(/[^a-z0-9]/g, "");
+      if (compact.length < 3) return false;
+      return lower.replace(/\s+/g, "").includes(compact);
+    });
+  });
+  return cleaned.length > 0 ? cleaned : [`"${fallback.category}"`];
+}
+
 export async function extractProductProfile(
   scraped: ScrapedPage,
   trace?: Omit<LlmTraceContext, "name">,
@@ -534,9 +843,11 @@ export async function extractProductProfile(
     "- targetIcp: concise 1-line ideal buyer profile (<= 90 chars).",
     "- pricingSignal: concise pricing summary e.g. 'Free tier + $15/mo' or null if unknown (<= 50 chars).",
     "- differentiators: 2 to 3 concrete strengths (<= 55 chars each).",
-    "- competitors: 2 to 3 direct named competitors.",
-    "- painKeywords: 2 to 3 short problem phrases.",
+    "- category: clean 2 to 4 word product category (Title Case). Never copy raw verb phrases like 'learns website' or the brand name.",
+    "- competitors: 3 to 5 real mainstream market competitors in this category (never the scanned product itself or '<ownBrand> alternatives'). Infer them if the site does not name any.",
+    "- painKeywords: 2 to 3 short problem/category phrases.",
     "- ALL queries must omit any site: operator.",
+    "- NEVER use '<ownBrand> alternatives' or the scanned product name in any query. Target buyers asking about the PROBLEM/CATEGORY or mainstream competitors (e.g. 'AI chatbot for website', 'customer support chatbot', 'Intercom alternative').",
     "- queries.reddit: exactly 2 buyer-intent queries.",
     "- queries.x: 1 to 2 buyer-intent queries.",
     "- queries.linkedin: exactly 1 buyer-intent query.",
@@ -547,12 +858,27 @@ export async function extractProductProfile(
     "- queries.stackoverflow: 1 concise technical phrase if isTechnical is true, else [].",
   ].join("\n");
 
+  const brief = [
+    `Title: ${scraped.title}`,
+    `Meta description: ${scraped.description}`,
+    scraped.headings.length > 0
+      ? `Headings: ${scraped.headings.join(" | ")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   const userPrompt = JSON.stringify({
     url: scraped.url,
     host: scraped.host,
     title: scraped.title,
     description: scraped.description,
     headings: scraped.headings,
+    brief,
+    inferredCategoryHint:
+      inferCategoryContext(
+        [scraped.title, scraped.description, scraped.headings.join(" "), scraped.bodyExcerpt].join(" ")
+      )?.category ?? null,
     bodyExcerpt: scraped.bodyExcerpt.slice(0, 1400),
     pricingExcerpt: scraped.pricingExcerpt?.slice(0, 800) ?? null,
     featuresExcerpt: scraped.featuresExcerpt?.slice(0, 800) ?? null,
@@ -594,10 +920,21 @@ export async function extractProductProfile(
       typeof raw.oneLiner === "string" && raw.oneLiner.trim()
         ? raw.oneLiner.trim().slice(0, 120)
         : fallback.oneLiner,
-    category:
-      typeof raw.category === "string" && raw.category.trim()
-        ? raw.category.trim().slice(0, 60)
-        : fallback.category,
+    category: (() => {
+      const rawCategory =
+        typeof raw.category === "string" ? raw.category.trim() : "";
+      if (rawCategory) {
+        const tokens = rawCategory.toLowerCase().split(/\s+/);
+        const startsWithVerb = CATEGORY_VERB_PREFIXES.has(tokens[0] ?? "");
+        const isBrandOnly = getBrandKeys(scraped.host, fallback.productName).some(
+          (key) => rawCategory.toLowerCase().replace(/[^a-z0-9]/g, "") === key.replace(/[^a-z0-9]/g, "")
+        );
+        if (!startsWithVerb && !isBrandOnly && rawCategory.split(/\s+/).length <= 4) {
+          return rawCategory.slice(0, 60);
+        }
+      }
+      return fallback.category;
+    })(),
     isTechnical,
     scanMode: "url",
     targetIcp:
@@ -614,47 +951,49 @@ export async function extractProductProfile(
       3
     ).map((item) => item.slice(0, 55)),
     pagesAnalyzed: scraped.pagesAnalyzed,
-    competitors: sanitizeStringArray(raw.competitors, fallback.competitors, 3),
+    competitors: resolveCompetitors(raw.competitors, scraped, fallback),
     painKeywords: sanitizeStringArray(raw.painKeywords, fallback.painKeywords, 3),
     queries: {
-      reddit: sanitizeStringArray(
-        raw.queries?.reddit,
-        fallback.queries.reddit,
-        2,
-        true
+      reddit: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.reddit, fallback.queries.reddit, 2, true),
+        scraped,
+        fallback
       ),
-      x: sanitizeStringArray(raw.queries?.x, fallback.queries.x, 2, true),
-      linkedin: sanitizeStringArray(
-        raw.queries?.linkedin,
-        fallback.queries.linkedin,
-        1,
-        true
+      x: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.x, fallback.queries.x, 2, true),
+        scraped,
+        fallback
       ),
-      hn: sanitizeStringArray(raw.queries?.hn, fallback.queries.hn, 2, true),
-      bluesky: sanitizeStringArray(
-        raw.queries?.bluesky,
-        fallback.queries.bluesky,
-        1,
-        true
+      linkedin: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.linkedin, fallback.queries.linkedin, 1, true),
+        scraped,
+        fallback
       ),
-      github: sanitizeStringArray(
-        raw.queries?.github,
-        fallback.queries.github,
-        1,
-        true
+      hn: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.hn, fallback.queries.hn, 2, true),
+        scraped,
+        fallback
       ),
-      indiehackers: sanitizeStringArray(
-        raw.queries?.indiehackers,
-        fallback.queries.indiehackers,
-        1,
-        true
+      bluesky: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.bluesky, fallback.queries.bluesky, 1, true),
+        scraped,
+        fallback
+      ),
+      github: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.github, fallback.queries.github, 1, true),
+        scraped,
+        fallback
+      ),
+      indiehackers: stripSelfBrandQueries(
+        sanitizeStringArray(raw.queries?.indiehackers, fallback.queries.indiehackers, 1, true),
+        scraped,
+        fallback
       ),
       stackoverflow: isTechnical
-        ? sanitizeStringArray(
-            raw.queries?.stackoverflow,
-            fallbackSoQueries,
-            1,
-            true
+        ? stripSelfBrandQueries(
+            sanitizeStringArray(raw.queries?.stackoverflow, fallbackSoQueries, 1, true),
+            scraped,
+            fallback
           )
         : [],
     },
@@ -665,3 +1004,11 @@ export async function extractProductProfile(
     llm: llmResult.provider,
   };
 }
+
+export {
+  truncateAtWord,
+  getBrandKeys,
+  isSelfBrandCompetitor,
+  sanitizeCompetitorsForProduct,
+  getDisplayCompetitors,
+};

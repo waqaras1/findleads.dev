@@ -50,6 +50,7 @@ export interface ResearchInput {
   prefetchedSerpHits?: PrefetchedSerpHit[];
   modelChoice?: ResearchModelChoice;
   forceRefresh?: boolean;
+  companyWasInferred?: boolean;
 }
 
 export interface DiscoveredEmail {

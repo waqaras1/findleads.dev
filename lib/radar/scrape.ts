@@ -702,6 +702,18 @@ async function scrapeDirectHtml(
   };
 }
 
+function hasSubstantiveBodyText(page: ScrapedPage): boolean {
+  const body = page.bodyExcerpt.trim();
+  if (body.length < 400) return false;
+  // Reject pages whose visible body is mostly a repeat of title/meta boilerplate.
+  const metaOnly = `${page.title} ${page.description}`.trim().toLowerCase();
+  const bodyLower = body.toLowerCase();
+  if (metaOnly.length > 0 && bodyLower.startsWith(metaOnly)) {
+    return body.length - metaOnly.length >= 400;
+  }
+  return true;
+}
+
 export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
   const validated = validateTargetUrl(rawUrl);
   if (!validated.ok) {
@@ -710,7 +722,7 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
 
   const { page: directResult, rawHtml } = await scrapeDirectHtml(validated);
 
-  if (directResult.ok && directResult.bodyExcerpt.length >= 400) {
+  if (directResult.ok && hasSubstantiveBodyText(directResult)) {
     const subpages = rawHtml
       ? discoverCandidateSubpages(rawHtml, directResult.url, directResult.host)
       : [];
@@ -771,7 +783,10 @@ export async function scrapeProductPage(rawUrl: string): Promise<ScrapedPage> {
       host: directResult.host,
       title: betterTitle,
       description: directResult.description || jina.bodyExcerpt.slice(0, 240),
-      headings: directResult.headings,
+      headings:
+        directResult.headings.length > 0
+          ? directResult.headings
+          : [jina.title].filter(Boolean),
       bodyExcerpt: jina.bodyExcerpt,
       pagesAnalyzed: ["/"],
       usedJinaFallback: true,

@@ -31,6 +31,8 @@ import {
   categorizeResearchError,
   hasVerifiedSubstance,
   isMarketplaceOrPlatformName,
+  isNewPersonInExistingThread,
+  shouldRetryWithNameOnlySearch,
 } from "@/lib/research/utils";
 
 export const dynamic = "force-dynamic";
@@ -175,6 +177,20 @@ export async function POST(request: Request) {
         const existing = dossierId
           ? await getDossierById(userId, dossierId)
           : null;
+        const earlyIncomingHints = parseEntityHints(prompt, leadContext);
+        const isNewPersonTurnEarly = Boolean(
+          existing &&
+            isNewPersonInExistingThread(
+              existing.dossier.fullName ?? existing.dossier.companyName,
+              earlyIncomingHints.nameHint
+            )
+        );
+        const effectiveRequestLeadContext = isNewPersonTurnEarly
+          ? undefined
+          : leadContext;
+        const effectiveRequestSelectedCandidate = isNewPersonTurnEarly
+          ? undefined
+          : selectedCandidate;
         const historyForRouter =
           clientHistory.length > 0
             ? clientHistory
@@ -184,33 +200,33 @@ export async function POST(request: Request) {
               }));
 
         // Explicit forceRefresh or Candidate Picker click skips router and locks straight onto target
-        const decision = selectedCandidate
+        const decision = effectiveRequestSelectedCandidate
           ? {
               action: "research_lead" as const,
               targetQuery:
-                selectedCandidate.profileUrl &&
-                /linkedin\.com\/in\//i.test(selectedCandidate.profileUrl)
-                  ? selectedCandidate.profileUrl
-                  : selectedCandidate.companyName
-                    ? `${selectedCandidate.fullName}, ${selectedCandidate.companyName}`
+                effectiveRequestSelectedCandidate.profileUrl &&
+                /linkedin\.com\/in\//i.test(effectiveRequestSelectedCandidate.profileUrl)
+                  ? effectiveRequestSelectedCandidate.profileUrl
+                  : effectiveRequestSelectedCandidate.companyName
+                    ? `${effectiveRequestSelectedCandidate.fullName}, ${effectiveRequestSelectedCandidate.companyName}`
                     : prompt,
-              fullName: selectedCandidate.fullName,
-              companyName: selectedCandidate.companyName ?? null,
-              displayLabel: selectedCandidate.companyName
-                ? `${selectedCandidate.fullName} · ${selectedCandidate.companyName}`
-                : selectedCandidate.fullName,
+              fullName: effectiveRequestSelectedCandidate.fullName,
+              companyName: effectiveRequestSelectedCandidate.companyName ?? null,
+              displayLabel: effectiveRequestSelectedCandidate.companyName
+                ? `${effectiveRequestSelectedCandidate.fullName} · ${effectiveRequestSelectedCandidate.companyName}`
+                : effectiveRequestSelectedCandidate.fullName,
             }
           : forceRefresh
             ? {
                 action: "research_lead" as const,
                 targetQuery: prompt,
-                displayLabel: parseEntityHints(prompt, leadContext).displayLabel,
+                displayLabel: parseEntityHints(prompt, effectiveRequestLeadContext).displayLabel,
               }
             : await routeAgentTurn({
               prompt,
               history: historyForRouter,
-              activeDossier: existing?.dossier ?? null,
-              leadContext,
+              activeDossier: isNewPersonTurnEarly ? null : existing?.dossier ?? null,
+              leadContext: effectiveRequestLeadContext,
               trace: {
                 name: "route_agent_turn",
                 traceId,
@@ -257,7 +273,8 @@ export async function POST(request: Request) {
         if (
           (decision.action === "draft_outreach" ||
             decision.action === "inspect_website") &&
-          existing
+          existing &&
+          !isNewPersonTurnEarly
         ) {
           send({ type: "mode", mode: "chat" });
           const followUpStartedAt = Date.now();
@@ -311,8 +328,29 @@ export async function POST(request: Request) {
         // ── 3. Research Lead (opens Artifact Panel + inline progress card!) ──
         let targetQuery =
           decision.action === "research_lead" ? decision.targetQuery : prompt;
-        if (!selectedCandidate && decision.action === "research_lead") {
-          const targetHints = parseEntityHints(targetQuery, leadContext);
+
+        // Multi-turn new-person transitions: when a different person's name is
+        // typed in an existing thread, drop prior lead context completely so the
+        // new lookup runs through full Turn-1 discovery.
+        const incomingNameHints = parseEntityHints(targetQuery);
+        const isNewPersonInThread = Boolean(
+          existing &&
+            isNewPersonInExistingThread(
+              existing.dossier.fullName ?? existing.dossier.companyName,
+              incomingNameHints.nameHint
+            )
+        );
+        const effectiveLeadContext = isNewPersonInThread
+          ? undefined
+          : effectiveRequestLeadContext;
+        const effectiveSelectedCandidate = isNewPersonInThread
+          ? undefined
+          : effectiveRequestSelectedCandidate;
+        if (isNewPersonInThread) {
+          targetQuery = prompt;
+        }
+        if (!effectiveSelectedCandidate && decision.action === "research_lead") {
+          const targetHints = parseEntityHints(targetQuery, effectiveLeadContext);
           if (
             decision.fullName &&
             decision.companyName &&
@@ -320,7 +358,7 @@ export async function POST(request: Request) {
           ) {
             targetQuery = `${decision.fullName}, ${decision.companyName}`;
           } else {
-            const promptHints = parseEntityHints(prompt, leadContext);
+            const promptHints = parseEntityHints(prompt, effectiveLeadContext);
             if (
               promptHints.nameHint &&
               promptHints.companyHint &&
@@ -330,7 +368,7 @@ export async function POST(request: Request) {
             }
           }
         }
-        let hints = parseEntityHints(targetQuery, leadContext);
+        let hints = parseEntityHints(targetQuery, effectiveLeadContext);
         let targetLabel =
           decision.action === "research_lead"
             ? decision.displayLabel
@@ -414,7 +452,7 @@ export async function POST(request: Request) {
           send({ type: "mode", mode: "research", targetLabel });
         }
 
-        const cacheKey = buildDossierCacheKey(hints, leadContext?.author);
+        const cacheKey = buildDossierCacheKey(hints, effectiveLeadContext?.author);
         if (!forceRefresh) {
           const cachedRecord = await findFreshDossierByCacheKey(
             userId,
@@ -476,11 +514,11 @@ export async function POST(request: Request) {
         }
 
         const waterfallStartedAt = Date.now();
-        const result = await runLeadResearchWaterfall({
+        let result = await runLeadResearchWaterfall({
           input: {
             prompt: targetQuery,
-            leadContext,
-            selectedCandidate,
+            leadContext: effectiveLeadContext,
+            selectedCandidate: effectiveSelectedCandidate,
             ...(prefetchedSerpHits.length > 0 ? { prefetchedSerpHits } : {}),
             modelChoice,
             forceRefresh,
@@ -493,10 +531,76 @@ export async function POST(request: Request) {
             distinctId: userId,
           },
         });
-        const waterfallDurationMs = Math.max(
+        let waterfallDurationMs = Math.max(
           400,
           Date.now() - waterfallStartedAt
         );
+
+        // If an inferred (user-unspecified) company constrained the search and
+        // dropped every source, retry cleanly with only the person's exact name.
+        let fallbackAttempted = false;
+        if (
+          !result.ambiguous &&
+          result.dossier &&
+          !hasVerifiedSubstance(result.dossier) &&
+          shouldRetryWithNameOnlySearch({
+            prompt,
+            inferredCompany: result.inferredCompanyName ?? null,
+            verifiedSourceCount: result.dossier.sources.length,
+          })
+        ) {
+          fallbackAttempted = true;
+          const nameOnlyQuery = hints.nameHint || prompt;
+          const retryResult = await runLeadResearchWaterfall({
+            input: {
+              prompt: nameOnlyQuery,
+              leadContext: undefined,
+              selectedCandidate: undefined,
+              modelChoice,
+              forceRefresh: true,
+              companyWasInferred: false,
+            },
+            onStep: (step) => send({ type: "step", step }),
+            trace: {
+              name: "lead_research_waterfall_fallback",
+              traceId,
+              sessionId: cacheKey,
+              distinctId: userId,
+            },
+          });
+          waterfallDurationMs = Math.max(
+            400,
+            Date.now() - waterfallStartedAt
+          );
+          if (retryResult.dossier && hasVerifiedSubstance(retryResult.dossier)) {
+            result = retryResult;
+            targetQuery = nameOnlyQuery;
+            targetLabel = retryResult.dossier.fullName || targetLabel;
+          }
+        }
+
+        console.info("[research] pipeline breakdown", {
+          query: targetQuery,
+          isNewPersonInThread,
+          inferredCompany: result.inferredCompanyName ?? null,
+          rawSearchHits: result.diagnostics?.rawSearchHits ?? 0,
+          keptSources: result.dossier?.sources.length ?? 0,
+          droppedSources: result.diagnostics?.droppedSources ?? 0,
+          personalSite: result.diagnostics?.personalSite ?? null,
+          companyDomain: result.dossier?.companyDomain ?? null,
+          emailsFound: result.dossier?.emails.length ?? 0,
+          durationMs: waterfallDurationMs,
+          fallbackAttempted,
+        });
+
+        if (
+          result.dossier &&
+          !hasVerifiedSubstance(result.dossier) &&
+          hints.nameHint &&
+          targetLabel.toLowerCase().includes("·")
+        ) {
+          targetLabel = hints.nameHint;
+        }
 
         if (result.ambiguous || !result.dossier) {
           const assistantMsg: ResearchChatMessage = {
@@ -521,7 +625,7 @@ export async function POST(request: Request) {
             trace: {
               steps: result.steps,
               durationMs: waterfallDurationMs,
-              sourceCount: 0,
+              sourceCount: result.dossier?.sources.length ?? 0,
               found: false,
             },
             content: `I couldn't find verified public records for **${targetLabel}** yet. Try pasting their LinkedIn \`/in/\` URL, X \`@handle\`, or website domain directly so I can lock onto the right profile.`,

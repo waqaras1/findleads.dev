@@ -12,6 +12,7 @@ export interface AnchorIdentity {
   companyDomain: string | null;
   location: string | null;
   isLocked: boolean;
+  companyInferred?: boolean;
 }
 
 const KNOWN_COMPANY_ALIAS_GROUPS: string[][] = [
@@ -166,6 +167,57 @@ const DISTINCT_US_CITIES = [
   "houston",
 ];
 
+const DIRECTORY_PROFILE_HOST_RE =
+  /(?:^|\.)(?:himalayas\.app|theorg\.com|wellfound\.com|angel\.co|remoteok\.com|weworkremotely\.com|indeed\.com|glassdoor\.com|ziprecruiter\.com|contactout\.com|rocketreach\.co|zoominfo\.com|apollo\.io|lusha\.com|signalhire\.com|clay\.earth|crunchbase\.com|pitchbook\.com|leadiq\.com|adapt\.io|clearbit\.com|hunter\.io|peopleperhour\.com|upwork\.com|fiverr\.com|freelancer\.com|contra\.com|arc\.dev|turing\.com|gun\.io|linkedin\.com|x\.com|twitter\.com|github\.com|stackoverflow\.com|bsky\.app|reddit\.com|producthunt\.com|about\.me|linktr\.ee|read\.cv|behance\.net|dribbble\.com)$/i;
+
+function candidateTextMentionsFullName(
+  candidate: { url: string; title?: string; snippet?: string; bodyText?: string },
+  fullName: string | null | undefined
+): boolean {
+  if (!fullName) return false;
+  const tokens = fullName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3);
+  if (tokens.length === 0) return false;
+  const hay = `${candidate.url} ${candidate.title ?? ""} ${candidate.snippet ?? ""}`.toLowerCase();
+  const compactHay = hay.replace(/[^a-z0-9]/g, "");
+  return tokens.every(
+    (tok) => hay.includes(tok) || compactHay.includes(tok)
+  );
+}
+
+export function isLikelyPersonalPortfolioHit(
+  candidate: { url: string; title?: string; snippet?: string },
+  fullName: string | null | undefined
+): boolean {
+  if (!fullName) return false;
+  let host = "";
+  try {
+    host = new URL(candidate.url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return false;
+  }
+  if (DIRECTORY_PROFILE_HOST_RE.test(host)) return false;
+  const hostCompact = host.replace(/[^a-z0-9]/g, "");
+  const tokens = fullName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3);
+  if (tokens.length === 0) return false;
+  const first = tokens[0];
+  const last = tokens[tokens.length - 1];
+  const hostHasName =
+    (hostCompact.includes(first) && hostCompact.includes(last)) ||
+    (first.length >= 1 && hostCompact.includes(`${first[0]}${last}`)) ||
+    (last.length >= 4 && hostCompact.includes(last));
+  const personalTld =
+    /\.(?:dev|me|app|io|co|xyz|site|tech)$/i.test(host) ||
+    /(?:vercel\.app|netlify\.app|github\.io|pages\.dev|web\.app|about\.me|read\.cv)$/i.test(host);
+  const mentionsName = candidateTextMentionsFullName(candidate, fullName);
+  return mentionsName && (hostHasName || personalTld);
+}
+
 export function isCandidateSourceConsistentWithAnchor(
   candidate: {
     url: string;
@@ -260,6 +312,30 @@ export function isCandidateSourceConsistentWithAnchor(
     if (conflictingCity) {
       return false;
     }
+  }
+
+  // Directory / platform profile pages explicitly matching the target's full name
+  // are valid identity sources even when they don't mention the employer.
+  let candidateHost = "";
+  try {
+    candidateHost = new URL(candidate.url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    candidateHost = "";
+  }
+  const mentionsPerson = candidateTextMentionsFullName(candidate, anchor.fullName);
+  if (candidateHost && DIRECTORY_PROFILE_HOST_RE.test(candidateHost) && mentionsPerson) {
+    return true;
+  }
+  // Personal portfolio sites matching the person's name remain first-class sources
+  // when the employer was only inferred (not explicitly typed by the user).
+  if (
+    mentionsPerson &&
+    isLikelyPersonalPortfolioHit(
+      { url: candidate.url, title: candidate.title, snippet: candidate.snippet },
+      anchor.fullName
+    )
+  ) {
+    return true;
   }
 
   // Strict positive corroboration required when anchor has locked company aliases

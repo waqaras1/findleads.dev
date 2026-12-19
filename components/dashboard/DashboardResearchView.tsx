@@ -1367,7 +1367,7 @@ export function DashboardResearchView({
         : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
     return (
-      <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[#09090B]">
+      <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-y-auto">
         {renderTopBar()}
         <div className="relative flex-1 overflow-hidden px-4 py-10 sm:px-8 sm:py-14">
           <DashboardRadarArt />
@@ -1592,7 +1592,7 @@ export function DashboardResearchView({
   // =========================================================================
   if (!shouldShowSplitArtifact) {
     return (
-      <div className="flex h-[calc(100vh-56px)] flex-col bg-[#09090B] lg:h-screen">
+      <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-hidden">
         {renderTopBar()}
 
         {streamError && (
@@ -1629,8 +1629,18 @@ export function DashboardResearchView({
   // =========================================================================
   // STATE 3: CLAUDE ARTIFACTS SPLIT VIEW (Left Chat + Right Dossier Panel)
   // =========================================================================
+  const availableOutreachChannels = profileLinks
+    .filter(
+      (p) =>
+        p.id === "linkedin" ||
+        p.id === "x" ||
+        p.id === "github" ||
+        p.id === "website"
+    )
+    .map((p) => (p.id === "linkedin" ? "LinkedIn" : p.id === "x" ? "X" : p.id === "github" ? "GitHub" : "their website"));
+
   return (
-    <div className="flex h-[calc(100vh-56px)] flex-col bg-[#09090B] lg:h-screen">
+    <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-hidden">
       {renderTopBar()}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto min-[900px]:grid-cols-12 min-[900px]:overflow-hidden">
@@ -1939,7 +1949,11 @@ export function DashboardResearchView({
                     </>
                   ) : (
                     <p className="text-[13px] text-zinc-400">
-                      No direct mailbox confirmed yet — use LinkedIn or X above.
+                      {availableOutreachChannels.length > 0
+                        ? `No direct mailbox confirmed yet — reach out via ${availableOutreachChannels
+                            .slice(0, 2)
+                            .join(" or ")} above.`
+                        : "No verified email or direct profile links confirmed yet — paste their LinkedIn /in/ URL or website to deepen this lookup."}
                     </p>
                   )}
 
@@ -2039,15 +2053,39 @@ export function DashboardResearchView({
           {/* Pinned Artifact Footer */}
           {activeDossier && (
             <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-white/[0.07] bg-[#0B0B0E] px-6 py-3.5">
-              <button
-                type="button"
-                disabled={outreachBusy || isBusy}
-                onClick={() => void onDraftOutreach("cold_email")}
-                className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <MailIcon className="h-3.5 w-3.5" />
-                <span>{outreachBusy ? "Drafting..." : "Draft Cold Email"}</span>
-              </button>
+              {bestEmailAddress ? (
+                <button
+                  type="button"
+                  disabled={outreachBusy || isBusy}
+                  onClick={() => void onDraftOutreach("cold_email")}
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <MailIcon className="h-3.5 w-3.5" />
+                  <span>{outreachBusy ? "Drafting..." : "Draft Cold Email"}</span>
+                </button>
+              ) : activeDossier.socials.linkedin ? (
+                <button
+                  type="button"
+                  disabled={outreachBusy || isBusy}
+                  onClick={() => void onDraftOutreach("linkedin_note")}
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <LinkedInIcon className="h-3.5 w-3.5" />
+                  <span>
+                    {outreachBusy ? "Drafting..." : "Draft LinkedIn Note"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={outreachBusy || isBusy}
+                  onClick={() => void onDraftOutreach("cold_email")}
+                  className="fl-sweep [--sweep-bg:#1F1F26] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-[#141418] px-4 py-2 text-[12.5px] font-medium text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <MailIcon className="h-3.5 w-3.5" />
+                  <span>{outreachBusy ? "Drafting..." : "Draft Outreach"}</span>
+                </button>
+              )}
 
               <button
                 type="button"

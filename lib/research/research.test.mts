@@ -7,6 +7,7 @@ import {
 import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
+  deduplicateSources,
   detectResearchInputPreview,
   extractExecutiveBriefOnly,
   formatEmailStatusLabel,
@@ -14,8 +15,10 @@ import {
   hasVerifiedSubstance,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
+  sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
 } from "./utils.ts";
+import { extractAuthorFromLeadContext } from "./handoff.ts";
 import {
   buildPriorityOwnerPatterns,
   decodeCloudflareEmail,
@@ -1065,4 +1068,81 @@ test("disambiguation accepts corroborated OneUpAI citations and rejects Toronto 
       `should reject homonym: ${homonym.url}`
     );
   }
+});
+
+test("extractAuthorFromLeadContext extracts Christine Joy Valencia cleanly from generic LinkedIn Post lead", () => {
+  const result = extractAuthorFromLeadContext({
+    platform: "linkedin",
+    author: "LinkedIn Post",
+    title: "Christine Joy Valencia posted on the topic",
+    url: "https://www.linkedin.com/posts/christine-joy-valencia_repurposing-podcasts-activity-7290000000000000000-abcd",
+    community: "LinkedIn",
+  });
+  assert.equal(result.fullName, "Christine Joy Valencia");
+  assert.equal(
+    result.derivedProfileUrl,
+    "https://www.linkedin.com/in/christine-joy-valencia"
+  );
+  assert.ok(result.displayPrompt.includes("Christine Joy Valencia"));
+  assert.equal(result.displayPrompt.includes("LinkedIn Post"), false);
+  assert.equal(result.cleanTopic, null);
+
+  const parsedHandoff = parseEntityHints(result.displayPrompt, {
+    platform: "linkedin",
+    author: "LinkedIn Post",
+    title: "Christine Joy Valencia posted on the topic",
+    url: "https://www.linkedin.com/posts/christine-joy-valencia_repurposing-podcasts-activity-7290000000000000000-abcd",
+    extractedFullName: result.fullName,
+    derivedProfileUrl: result.derivedProfileUrl,
+  });
+  assert.equal(parsedHandoff.nameHint, "Christine Joy Valencia");
+  assert.equal(parsedHandoff.companyHint, null);
+  assert.equal(parsedHandoff.displayLabel, "Christine Joy Valencia");
+});
+
+test("sanitizeCompanyNameForEmployer rejects social platforms unless explicitly in headline", () => {
+  assert.equal(sanitizeCompanyNameForEmployer("LinkedIn", "Content Strategist"), null);
+  assert.equal(sanitizeCompanyNameForEmployer("Reddit", "Founder"), null);
+  assert.equal(sanitizeCompanyNameForEmployer("X", "Marketing Lead"), null);
+  assert.equal(
+    sanitizeCompanyNameForEmployer("LinkedIn", "Staff Engineer @ LinkedIn"),
+    "LinkedIn"
+  );
+  assert.equal(sanitizeCompanyNameForEmployer("OneUpAI", "Founder"), "OneUpAI");
+});
+
+test("deduplicateSources collapses duplicate LinkedIn post URLs and hasVerifiedSubstance blocks Unresolved Contact", () => {
+  const deduped = deduplicateSources([
+    {
+      title: "Christine Joy Valencia posted on the topic",
+      url: "https://www.linkedin.com/posts/christine-joy-valencia_abc/?utm_source=share",
+      kind: "linkedin",
+    },
+    {
+      title: "Christine Joy Valencia posted on the topic",
+      url: "https://linkedin.com/posts/christine-joy-valencia_abc/",
+      kind: "linkedin",
+    },
+  ]);
+  assert.equal(deduped.length, 1);
+
+  assert.equal(
+    hasVerifiedSubstance({
+      cacheKey: "v5:q:deadbeef12345678",
+      fullName: null,
+      headline: null,
+      companyName: null,
+      companyDomain: null,
+      location: null,
+      bioSummary: "",
+      emails: [],
+      bestEmail: null,
+      socials: {},
+      recentSignals: [],
+      outreachHooks: [],
+      sources: deduped,
+      updatedAt: "2026-12-19T00:00:00.000Z",
+    }),
+    false
+  );
 });

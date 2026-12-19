@@ -126,10 +126,7 @@ export async function listDossiersForUser(
           .filter(
             (rec) =>
               hasVerifiedSubstance(rec.dossier) &&
-              !(
-                rec.cacheKey.includes(":q:") &&
-                isPlaceholderIdentityValue(rec.fullName)
-              )
+              !isPlaceholderIdentityValue(rec.fullName)
           );
         for (const rec of mapped) {
           putInMemoryStore(userId, rec);
@@ -142,7 +139,12 @@ export async function listDossiersForUser(
   }
 
   return [...getMemoryStore().values()]
-    .filter((entry) => entry.userId === userId)
+    .filter(
+      (entry) =>
+        entry.userId === userId &&
+        hasVerifiedSubstance(entry.record.dossier) &&
+        !isPlaceholderIdentityValue(entry.record.fullName)
+    )
     .map((entry) => entry.record)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .slice(0, limit);

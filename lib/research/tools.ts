@@ -8,6 +8,10 @@ import {
   isGenericRoleEmail,
   isPlaceholderOrJunkEmail,
 } from "./email-waterfall.ts";
+import {
+  extractAuthorFromLeadContext,
+  isGenericLeadAuthor,
+} from "./handoff.ts";
 import { isPlausiblePersonName } from "./person-name.ts";
 import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import type {
@@ -154,12 +158,40 @@ export function parseEntityHints(
   let nameHint: string | null = null;
   let companyHint: string | null = leadContext?.companyHint?.trim() || null;
 
+  const handoff = leadContext ? extractAuthorFromLeadContext(leadContext) : null;
+  if (handoff?.fullName && !nameHint) {
+    nameHint = handoff.fullName;
+  }
+  if (handoff?.derivedProfileUrl) {
+    if (
+      !linkedinUrl &&
+      /linkedin\.com\/in\//i.test(handoff.derivedProfileUrl)
+    ) {
+      linkedinUrl = handoff.derivedProfileUrl;
+    } else if (
+      !xHandle &&
+      /(?:x|twitter)\.com\//i.test(handoff.derivedProfileUrl) &&
+      handoff.handle
+    ) {
+      xHandle = handoff.handle.replace(/^@/, "");
+    } else if (
+      !redditHandle &&
+      /reddit\.com\/user\//i.test(handoff.derivedProfileUrl) &&
+      handoff.handle
+    ) {
+      redditHandle = handoff.handle.replace(/^u\//i, "");
+    }
+  }
+
   // 1. Scan prompt + optional leadContext URL/author for direct profile identifiers
   const combinedInspect = [
     trimmed,
     leadContext?.url ?? "",
-    leadContext?.author ?? "",
+    leadContext?.author && !isGenericLeadAuthor(leadContext.author)
+      ? leadContext.author
+      : "",
     leadContext?.authorHeadline ?? "",
+    handoff?.derivedProfileUrl ?? "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -297,13 +329,19 @@ export function parseEntityHints(
   if (sepSplit?.[1] && sepSplit?.[2]) {
     const candidatePerson = cleanText(sepSplit[1]);
     const candidateComp = cleanText(sepSplit[2])
-      .replace(/\b(?:email|contact|linkedin)\b/gi, "")
+      .replace(/^(?:from|on|via|in|at)\s+/i, "")
+      .replace(/\b(?:email|contact|linkedin|reddit|twitter|github|bluesky|stackoverflow|hacker\s+news)\b/gi, "")
       .replace(/[.,;]+$/, "")
       .trim();
     if (isPlausiblePersonName(candidatePerson)) {
       nameHint = candidatePerson;
     }
-    if (candidateComp && !companyHint) {
+    const isNoiseCompany =
+      !candidateComp ||
+      candidateComp.length < 2 ||
+      /^(?:from|on|via|in|at|the|post|author|web|x|hn)$/i.test(candidateComp) ||
+      isGenericLeadAuthor(candidateComp);
+    if (!isNoiseCompany && !companyHint) {
       companyHint = candidateComp;
     }
   } else {
@@ -317,6 +355,7 @@ export function parseEntityHints(
     } else if (
       !nameHint &&
       leadContext?.author &&
+      !isGenericLeadAuthor(leadContext.author) &&
       !leadContext.author.startsWith("@") &&
       !leadContext.author.startsWith("u/") &&
       isPlausiblePersonName(leadContext.author)
@@ -363,25 +402,26 @@ export function parseEntityHints(
       ? "Who are we researching? Share a full name + company, a LinkedIn /in/ URL, an @handle, or a domain."
       : null;
 
-  const displayLabel = linkedinUrl
-    ? `in/${linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "") ?? ""}`
-    : xHandle
-      ? `@${xHandle}`
-      : githubUsername
-        ? `github/${githubUsername}`
-        : nameHint && companyHint
-          ? `${nameHint} · ${companyHint}`
-          : nameHint && domain
-            ? `${nameHint} · ${domain}`
-            : nameHint
-              ? nameHint
-              : domain
-                ? domain
-                : explicitEmail
-                  ? explicitEmail
-                  : ambiguousPrompt
-                    ? "New Research"
-                    : strippedForName.slice(0, 44) || "New Research";
+  const displayLabel =
+    nameHint && companyHint
+      ? `${nameHint} · ${companyHint}`
+      : nameHint && domain
+        ? `${nameHint} · ${domain}`
+        : nameHint
+          ? nameHint
+          : linkedinUrl
+            ? `in/${linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "") ?? ""}`
+            : xHandle
+              ? `@${xHandle}`
+              : githubUsername
+                ? `github/${githubUsername}`
+                : domain
+                  ? domain
+                  : explicitEmail
+                    ? explicitEmail
+                    : ambiguousPrompt
+                      ? "New Research"
+                      : strippedForName.slice(0, 44) || "New Research";
 
   return {
     rawPrompt: trimmed,

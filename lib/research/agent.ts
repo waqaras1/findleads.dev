@@ -11,6 +11,10 @@ import {
 } from "./disambiguate.ts";
 import { buildWhatsAppUrl, lookupDomainRdap } from "./domain-intel.ts";
 import {
+  extractAuthorFromLeadContext,
+  extractCleanTopicFromTitle,
+} from "./handoff.ts";
+import {
   isGenericRoleEmail,
   isPlaceholderOrJunkEmail,
   rankDiscoveredEmails,
@@ -46,8 +50,12 @@ import type {
 import {
   buildDeterministicBriefMarkdown,
   buildStructuredOutreachDraft,
+  deduplicateSources,
   extractTitleFromSiteSnapshot,
   isPlaceholderIdentityValue,
+  isSocialPlatformDomain,
+  normalizeCitationUrl,
+  sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
 } from "./utils.ts";
 import {
@@ -148,7 +156,14 @@ function addCitation(
   citation: ResearchSourceCitation
 ): void {
   const cleanUrl = citation.url.trim();
-  if (!cleanUrl || citations.some((c) => c.url === cleanUrl)) return;
+  const normKey = normalizeCitationUrl(cleanUrl);
+  if (
+    !cleanUrl ||
+    !normKey ||
+    citations.some((c) => normalizeCitationUrl(c.url) === normKey)
+  ) {
+    return;
+  }
   citations.push({
     ...citation,
     title: stripEmojis(citation.title).slice(0, 90) || cleanUrl,
@@ -361,12 +376,20 @@ export async function runLeadResearchWaterfall(params: {
   }
 
   const cacheKey = buildDossierCacheKey(hints, input.leadContext?.author);
+  const handoffAuthor = input.leadContext
+    ? extractAuthorFromLeadContext(input.leadContext)
+    : null;
   let externalDiscoveryCalls = 0;
 
-  let fullName: string | null = hints.nameHint;
+  let fullName: string | null = hints.nameHint || handoffAuthor?.fullName || null;
   let headline: string | null = input.leadContext?.authorHeadline ?? null;
-  let companyName: string | null = hints.companyHint;
-  let companyDomain: string | null = hints.domain;
+  let companyName: string | null = sanitizeCompanyNameForEmployer(
+    hints.companyHint,
+    headline
+  );
+  let companyDomain: string | null = isSocialPlatformDomain(hints.domain)
+    ? null
+    : hints.domain;
   let location: string | null = null;
   let avatarUrl: string | null = null;
   let phone: string | null = null;
@@ -404,11 +427,14 @@ export async function runLeadResearchWaterfall(params: {
   }
 
   const recentSignals: LeadDossier["recentSignals"] = [];
-  if (input.leadContext?.title) {
+  const seedTopic = input.leadContext?.title
+    ? extractCleanTopicFromTitle(input.leadContext.title)
+    : null;
+  if (seedTopic) {
     recentSignals.push({
-      text: input.leadContext.title.slice(0, 180),
-      url: input.leadContext.url ?? null,
-      source: input.leadContext.community || "Buyer discussion",
+      text: seedTopic.slice(0, 180),
+      url: input.leadContext?.url ?? null,
+      source: input.leadContext?.community || "Buyer discussion",
     });
   }
 
@@ -431,6 +457,11 @@ export async function runLeadResearchWaterfall(params: {
       : undefined,
   });
 
+  const explicitUserLinkedIn = Boolean(
+    input.prompt && /linkedin\.com\/in\//i.test(input.prompt)
+  ) || Boolean(
+    input.leadContext?.url && /linkedin\.com\/in\//i.test(input.leadContext.url)
+  );
   const expectedLinkedInSlug = extractLinkedInSlug(hints.linkedinUrl);
   let githubContext: {
     username: string;
@@ -440,18 +471,31 @@ export async function runLeadResearchWaterfall(params: {
   let websiteSnapshot: string | null = null;
 
   const anchor: AnchorIdentity = {
-    linkedinUrl: hints.linkedinUrl,
-    linkedinSlug: expectedLinkedInSlug,
+    linkedinUrl: explicitUserLinkedIn ? hints.linkedinUrl : null,
+    linkedinSlug: explicitUserLinkedIn ? expectedLinkedInSlug : null,
     xHandle: hints.xHandle,
     githubUsername: hints.githubUsername,
-    fullName: hints.nameHint,
+    fullName: hints.nameHint || handoffAuthor?.fullName || null,
     headline: null,
-    companyName: hints.companyHint,
-    companyAliases: buildCompanyAliases(hints.companyHint, null, null),
-    companyDomain: hints.domain,
+    companyName: sanitizeCompanyNameForEmployer(hints.companyHint, headline),
+    companyAliases: buildCompanyAliases(
+      sanitizeCompanyNameForEmployer(hints.companyHint, headline),
+      null,
+      null
+    ),
+    companyDomain: isSocialPlatformDomain(hints.domain) ? null : hints.domain,
     location: null,
-    isLocked: Boolean(expectedLinkedInSlug || hints.xHandle || hints.githubUsername),
+    isLocked: Boolean(
+      (explicitUserLinkedIn && expectedLinkedInSlug) ||
+        hints.xHandle ||
+        hints.githubUsername
+    ),
   };
+
+  if (!explicitUserLinkedIn && hints.linkedinUrl) {
+    // Derived candidate from a /posts/ URL — clear until verified in Stage 1A/1B
+    delete socials.linkedin;
+  }
 
   const lockAnchorFields = (next: {
     fullName?: string | null;
@@ -461,19 +505,31 @@ export async function runLeadResearchWaterfall(params: {
     companyDomain?: string | null;
     location?: string | null;
   }) => {
+    const safeNextCompany = sanitizeCompanyNameForEmployer(
+      next.companyName,
+      next.headline ?? anchor.headline ?? headline
+    );
+    const safeNextDomain = isSocialPlatformDomain(next.companyDomain)
+      ? null
+      : next.companyDomain;
     if (next.fullName && !anchor.fullName) anchor.fullName = next.fullName;
     if (next.headline && !anchor.headline) anchor.headline = next.headline;
-    if (next.companyName && !anchor.companyName) {
-      anchor.companyName = next.companyName;
+    if (safeNextCompany && !anchor.companyName) {
+      anchor.companyName = safeNextCompany;
     }
-    if (next.companyDomain && !anchor.companyDomain) {
-      anchor.companyDomain = next.companyDomain;
+    if (safeNextDomain && !anchor.companyDomain) {
+      anchor.companyDomain = safeNextDomain;
     }
     if (next.location && !anchor.location) anchor.location = next.location;
     const mergedAliases = new Set([
       ...anchor.companyAliases,
-      ...(next.companyAliases ?? []),
-      ...buildCompanyAliases(next.companyName, next.headline, null),
+      ...(next.companyAliases ?? []).filter(
+        (alias) =>
+          !sanitizeCompanyNameForEmployer(alias, next.headline ?? headline)
+            ? false
+            : true
+      ),
+      ...buildCompanyAliases(safeNextCompany, next.headline, null),
     ]);
     anchor.companyAliases = [...mergedAliases];
     if (anchor.companyAliases.length > 0 || anchor.headline || anchor.linkedinSlug) {
@@ -684,8 +740,14 @@ export async function runLeadResearchWaterfall(params: {
     if (hints.redditHandle) {
       return `"u/${hints.redditHandle}" OR "${hints.redditHandle}" (site:github.com OR site:x.com OR site:linkedin.com/in)`;
     }
-    if (hints.nameHint && !expectedLinkedInSlug) {
-      return `"${hints.nameHint}" (site:linkedin.com/in OR site:x.com OR site:github.com)`;
+    if ((fullName || hints.nameHint) && !anchor.companyName && !companyDomain) {
+      const targetPerson = fullName || hints.nameHint!;
+      const topicHint = handoffAuthor?.cleanTopic
+        ? handoffAuthor.cleanTopic.split(/\s+/).slice(0, 4).join(" ")
+        : "";
+      return topicHint
+        ? `"${targetPerson}" ${topicHint} linkedin OR portfolio OR website`
+        : `"${targetPerson}" linkedin OR portfolio OR website`;
     }
     if (hints.domain) {
       return `site:${hints.domain} (founder OR ceo OR team OR contact OR about)`;
@@ -710,9 +772,11 @@ export async function runLeadResearchWaterfall(params: {
     !companyDomain && Boolean(anchor.companyName);
   const exactPairSerperQuery = nameCompanyPair
     ? nameCompanyPair.variantQuery
-    : !expectedLinkedInSlug && anchor.fullName && anchor.companyName
-      ? `"${anchor.fullName}" "${anchor.companyName}"`
-      : "";
+    : !anchor.companyName && !companyDomain && (fullName || hints.nameHint)
+      ? `"${fullName || hints.nameHint}" site:linkedin.com/in`
+      : !expectedLinkedInSlug && anchor.fullName && anchor.companyName
+        ? `"${anchor.fullName}" "${anchor.companyName}"`
+        : "";
 
   const [serper1Settled, exactPairSettled, exaSettled, resolvedCompanySettled] =
     await Promise.allSettled([
@@ -1045,11 +1109,15 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  // Always preserve locked anchor identity fields
-  fullName = anchor.fullName || fullName;
+  // Always preserve locked anchor identity fields & strictly reject social platforms as employer
+  fullName = anchor.fullName || fullName || handoffAuthor?.fullName || null;
   headline = anchor.headline || headline;
-  companyName = anchor.companyName || companyName;
-  companyDomain = anchor.companyDomain || companyDomain;
+  companyName = sanitizeCompanyNameForEmployer(
+    anchor.companyName || companyName,
+    headline
+  );
+  const rawCompDom = anchor.companyDomain || companyDomain;
+  companyDomain = isSocialPlatformDomain(rawCompDom) ? null : rawCompDom;
   location = anchor.location || location;
   if (anchor.linkedinUrl) {
     socials.linkedin = anchor.linkedinUrl;
@@ -1343,11 +1411,13 @@ export async function runLeadResearchWaterfall(params: {
         companyHomepageTitle
       );
 
-  // Final homonym purge on sources before returning/caching
-  const cleanCitations = citations.filter((citation) =>
-    isCandidateSourceConsistentWithAnchor(
-      { url: citation.url, title: citation.title },
-      anchor
+  // Final homonym purge & strict normalized URL deduplication on sources
+  const cleanCitations = deduplicateSources(
+    citations.filter((citation) =>
+      isCandidateSourceConsistentWithAnchor(
+        { url: citation.url, title: citation.title },
+        anchor
+      )
     )
   );
 
@@ -1366,26 +1436,34 @@ export async function runLeadResearchWaterfall(params: {
   const safeFullName = isPlaceholderIdentityValue(fullName)
     ? anchor.fullName && !isPlaceholderIdentityValue(anchor.fullName)
       ? anchor.fullName
-      : null
+      : handoffAuthor?.fullName && !isPlaceholderIdentityValue(handoffAuthor.fullName)
+        ? handoffAuthor.fullName
+        : null
     : fullName;
-  const safeCompanyName = isPlaceholderIdentityValue(companyName)
-    ? anchor.companyName && !isPlaceholderIdentityValue(anchor.companyName)
-      ? anchor.companyName
-      : null
-    : companyName;
+  const safeCompanyName = sanitizeCompanyNameForEmployer(
+    isPlaceholderIdentityValue(companyName)
+      ? anchor.companyName && !isPlaceholderIdentityValue(anchor.companyName)
+        ? anchor.companyName
+        : null
+      : companyName,
+    cleanHeadline
+  );
+  const safeCompanyDomain = isSocialPlatformDomain(companyDomain)
+    ? null
+    : companyDomain;
 
   const baseDossier: LeadDossier = {
     cacheKey,
     fullName: safeFullName,
     headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
     companyName: safeCompanyName,
-    companyDomain,
+    companyDomain: safeCompanyDomain,
     location,
     bioSummary: buildDeterministicSummary({
       fullName: safeFullName,
       headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
       companyName: safeCompanyName,
-      companyDomain,
+      companyDomain: safeCompanyDomain,
       bestEmail: waterfallResult.bestEmail,
       socials,
     }),
@@ -1421,13 +1499,15 @@ export async function runLeadResearchWaterfall(params: {
   const systemPrompt = [
     "You are an executive B2B lead researcher summarizing verified dossier findings.",
     "CRITICAL RULE: NEVER invent or guess any email address, phone number, job title, or URL that is not in the provided verified JSON.",
-    "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate like 'X is a venture capital firm investing in bold founders...'.",
+    "NEVER claim a person works at or is 'operating at LinkedIn', 'operating at Reddit', 'operating at X', or any social platform just because a post came from that platform!",
+    "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate.",
+    "When bestEmail is null, write natural human prose (e.g. 'No direct work email surfaced yet, so LinkedIn is the cleanest way in.'). NEVER print raw system strings like 'Primary contact: `None` (unavailable)'.",
     "bioSummary: Write a crisp 2-sentence plain-text overview about this person (<= 260 chars, zero emojis, zero markdown).",
     "briefMarkdown: Write a crisp, scannable Markdown executive brief (strictly <= 140 words, zero emojis, 100% grounded in verified facts) using this exact structure:",
-    "**{Full Name}** is a **{Role/Headline}** operating at **{Domain/Company}**. {1 concrete sentence about what THIS person specifically focuses on, writes about, or speaks about.}",
+    "**{Full Name}**{if headline: is a **{Role/Headline}**}{if non-platform companyDomain or companyName: at **{Domain/Company}**}. {1 concrete sentence about what THIS person specifically focuses on, writes about, or speaks about.}",
     "",
     "**Key Findings**",
-    "- **Primary contact:** `{bestEmail}` ({status}) — {optional alternate emails count or secondary channel}",
+    "- **Best route:** {if bestEmail exists: `{bestEmail}` ({status}); else: natural suggestion like LinkedIn or website — NEVER write None or unavailable}",
     "- **Active presence:** {ONLY personal verified platforms & notable talks/posts/repos}",
     "- **Positioning angle:** {1 crisp factual observation tied directly to their specific posts, talks, or repos}",
     "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",

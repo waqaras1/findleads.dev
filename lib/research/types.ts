@@ -22,6 +22,8 @@ export interface ResearchLeadContext {
   title?: string | null;
   url?: string | null;
   companyHint?: string | null;
+  extractedFullName?: string | null;
+  derivedProfileUrl?: string | null;
 }
 
 export interface ResearchInput {

@@ -3,6 +3,7 @@ import type {
   LeadDossier,
   LeadSocials,
   OutreachDraftPayload,
+  ResearchSourceCitation,
 } from "./types.ts";
 
 const FREE_EMAIL_DOMAINS = new Set([
@@ -236,7 +237,14 @@ export function buildDeterministicBriefMarkdown(params: {
 }): string {
   const subject = params.fullName || params.companyName || params.companyDomain || "This contact";
   const roleLabel = params.headline || "Operator";
-  const orgLabel = params.companyDomain || params.companyName || null;
+  const safeCompany = sanitizeCompanyNameForEmployer(
+    params.companyName,
+    params.headline
+  );
+  const safeDomain = isSocialPlatformDomain(params.companyDomain)
+    ? null
+    : params.companyDomain;
+  const orgLabel = safeDomain || safeCompany || null;
 
   const siteTitle = extractTitleFromSiteSnapshot(params.websiteSnapshot);
   const descLine = params.websiteSnapshot
@@ -519,20 +527,147 @@ export function formatSafeDossierTitle(
   return "Unresolved Contact";
 }
 
+export const SOCIAL_PLATFORM_COMPANY_BLOCKLIST = new Set([
+  "linkedin",
+  "linkedin post",
+  "x",
+  "twitter",
+  "reddit",
+  "github",
+  "youtube",
+  "instagram",
+  "facebook",
+  "tiktok",
+  "bluesky",
+  "hacker news",
+  "hn",
+  "stack overflow",
+  "stackoverflow",
+  "indie hackers",
+  "indiehackers",
+  "medium",
+  "substack",
+]);
+
+const SOCIAL_PLATFORM_DOMAIN_BLOCKLIST = new Set([
+  "linkedin.com",
+  "lnkd.in",
+  "x.com",
+  "twitter.com",
+  "t.co",
+  "reddit.com",
+  "github.com",
+  "youtube.com",
+  "youtu.be",
+  "instagram.com",
+  "facebook.com",
+  "tiktok.com",
+  "bsky.app",
+  "news.ycombinator.com",
+  "stackoverflow.com",
+  "indiehackers.com",
+  "medium.com",
+  "substack.com",
+]);
+
+export function sanitizeCompanyNameForEmployer(
+  companyName: string | null | undefined,
+  headline?: string | null
+): string | null {
+  if (!companyName) return null;
+  const clean = companyName.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (SOCIAL_PLATFORM_COMPANY_BLOCKLIST.has(lower)) {
+    const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const explicitEmployerRe = new RegExp(`(?:@|\\bat\\b|\\bfor\\b)\\s*${escaped}\\b`, "i");
+    if (headline && explicitEmployerRe.test(headline)) {
+      return clean;
+    }
+    return null;
+  }
+  return clean;
+}
+
+export function isSocialPlatformDomain(domain: string | null | undefined): boolean {
+  if (!domain) return false;
+  const clean = domain.trim().toLowerCase().replace(/^www\./, "");
+  for (const blocked of SOCIAL_PLATFORM_DOMAIN_BLOCKLIST) {
+    if (clean === blocked || clean.endsWith(`.${blocked}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function normalizeCitationUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    const keepParams: string[] = [];
+    parsed.searchParams.forEach((value, key) => {
+      const lowerKey = key.toLowerCase();
+      if (
+        lowerKey.startsWith("utm_") ||
+        lowerKey === "ref" ||
+        lowerKey === "ref_src" ||
+        lowerKey === "trk" ||
+        lowerKey === "rcm" ||
+        lowerKey === "fbclid" ||
+        lowerKey === "gclid" ||
+        lowerKey === "igshid"
+      ) {
+        return;
+      }
+      keepParams.push(`${lowerKey}=${value.toLowerCase()}`);
+    });
+    keepParams.sort();
+    const qs = keepParams.length > 0 ? `?${keepParams.join("&")}` : "";
+    return `${parsed.protocol}//${host}${path}${qs}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, "");
+  }
+}
+
+export function deduplicateSources(
+  sources: ResearchSourceCitation[]
+): ResearchSourceCitation[] {
+  const seen = new Set<string>();
+  const out: ResearchSourceCitation[] = [];
+  for (const source of sources) {
+    const key = normalizeCitationUrl(source.url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(source);
+  }
+  return out;
+}
+
 export function hasVerifiedSubstance(
   dossier: LeadDossier | null | undefined
 ): boolean {
   if (!dossier) return false;
-  if (dossier.sources && dossier.sources.length > 0) return true;
-  if (dossier.bestEmail !== null) return true;
-  const socials = dossier.socials;
-  if (
-    socials &&
-    Boolean(socials.linkedin || socials.x || socials.github || socials.website)
-  ) {
-    return true;
+  const hasRealName = !isPlaceholderIdentityValue(dossier.fullName);
+  const safeCompany = sanitizeCompanyNameForEmployer(
+    dossier.companyName,
+    dossier.headline
+  );
+  const hasRealCompany = !isPlaceholderIdentityValue(safeCompany);
+  if (!hasRealName && !hasRealCompany) {
+    return false;
   }
-  return false;
+
+  const hasVerifiedEmail = dossier.bestEmail !== null;
+  const socials = dossier.socials;
+  const hasPersonalSocial = Boolean(
+    socials &&
+      (socials.linkedin || socials.x || socials.github || socials.website)
+  );
+  const dedupedSources = deduplicateSources(dossier.sources ?? []);
+  return hasVerifiedEmail || hasPersonalSocial || dedupedSources.length > 0;
 }
 
 const UI_GREETING_RE =

@@ -41,6 +41,7 @@ import type { AlertFrequency } from "@/lib/auth/plan";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
+import { extractAuthorFromLeadContext } from "@/lib/research/handoff";
 import type {
   DossierHistoryRecord,
   LeadDossier,
@@ -1358,13 +1359,14 @@ export function DashboardShell({
   );
 
   const handleFindContactFromLead = (lead: UnlockedPublicLead) => {
-    const hasAuthor =
-      Boolean(lead.author) && !lead.community.includes(lead.author ?? "");
-    const prompt = hasAuthor
-      ? `Research ${lead.author}${
-          lead.authorHeadline ? ` (${lead.authorHeadline})` : ""
-        } from ${lead.community}`
-      : `Research ${lead.community} author on ${lead.title.slice(0, 80)}`;
+    const handoff = extractAuthorFromLeadContext({
+      platform: lead.platform,
+      author: lead.author ?? null,
+      authorHeadline: lead.authorHeadline ?? null,
+      community: lead.community,
+      title: lead.title,
+      url: lead.url,
+    });
 
     setActiveView("research");
     setResearchComposerInput("");
@@ -1372,8 +1374,9 @@ export function DashboardShell({
     setActiveDossierId(null);
     setResearchMessages([]);
     setResearchError(null);
+    setIsArtifactOpen(false);
     setMobileNavOpen(false);
-    void runResearchAgent(prompt, {
+    void runResearchAgent(handoff.displayPrompt, {
       leadContext: {
         platform: lead.platform,
         author: lead.author ?? null,
@@ -1381,25 +1384,36 @@ export function DashboardShell({
         community: lead.community,
         title: lead.title,
         url: lead.url,
+        extractedFullName: handoff.fullName,
+        derivedProfileUrl: handoff.derivedProfileUrl,
       },
     });
   };
 
   const handleFindContactFromSavedLead = (lead: SavedLead) => {
-    const prompt = `Research ${lead.community} contact from "${lead.title.slice(0, 80)}"`;
+    const handoff = extractAuthorFromLeadContext({
+      platform: lead.platform,
+      community: lead.community,
+      title: lead.title,
+      url: lead.url,
+    });
+
     setActiveView("research");
     setResearchComposerInput("");
     setActiveDossier(null);
     setActiveDossierId(null);
     setResearchMessages([]);
     setResearchError(null);
+    setIsArtifactOpen(false);
     setMobileNavOpen(false);
-    void runResearchAgent(prompt, {
+    void runResearchAgent(handoff.displayPrompt, {
       leadContext: {
         platform: lead.platform,
         community: lead.community,
         title: lead.title,
         url: lead.url,
+        extractedFullName: handoff.fullName,
+        derivedProfileUrl: handoff.derivedProfileUrl,
       },
     });
   };
@@ -1538,6 +1552,13 @@ export function DashboardShell({
     router.push("/");
     router.refresh();
   };
+
+  const uniqueRecentScans = recentScans.filter((scan, index, arr) => {
+    const key = scan.host.trim().toLowerCase();
+    return (
+      arr.findIndex((item) => item.host.trim().toLowerCase() === key) === index
+    );
+  });
 
   const savedUrls = new Set(savedLeads.map((lead) => lead.url));
   const unreadHitsCount = monitorHits.filter((hit) => !hit.isRead).length;
@@ -1727,13 +1748,13 @@ export function DashboardShell({
           Recent Searches
         </p>
 
-        {recentScans.length === 0 ? (
+        {uniqueRecentScans.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] p-3.5 text-[12px] leading-relaxed text-zinc-500">
             Scanned domains and competitors appear here for 1-click refresh.
           </div>
         ) : (
           <div className="space-y-0.5 pb-3">
-            {recentScans.map((scan) => {
+            {uniqueRecentScans.map((scan) => {
               const isSelectedScan =
                 activeView === "search" && scanData?.scanId === scan.scanId;
               return (
@@ -1925,7 +1946,11 @@ export function DashboardShell({
         </div>
       )}
 
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-x-clip">
+      <div
+        className={`relative flex min-w-0 flex-1 flex-col overflow-x-clip ${
+          activeView === "research" ? "lg:h-dvh lg:overflow-hidden" : ""
+        }`}
+      >
         <DashboardRadarArt
           variant={
             activeView === "search" && scanStatus === "idle"
@@ -1934,7 +1959,7 @@ export function DashboardShell({
           }
         />
 
-        <header className="relative z-10 flex h-14 items-center justify-between border-b border-white/[0.07] bg-[#0B0B0E]/90 px-4 backdrop-blur-xl lg:hidden">
+        <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#0B0B0E]/90 px-4 backdrop-blur-xl lg:hidden">
           <Link href="/" className="inline-flex items-center gap-2">
             <FindLeadsMark className="h-5 w-5 shrink-0" />
             <span className="text-sm font-semibold tracking-[-0.02em] text-white">
@@ -1967,7 +1992,7 @@ export function DashboardShell({
         {upgradeSyncStatus === "syncing" && !isPro && (
           <div
             role="status"
-            className="flex items-center gap-2.5 border-b border-white/[0.08] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200 sm:px-6"
+            className="flex shrink-0 items-center gap-2.5 border-b border-white/[0.08] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200 sm:px-6"
           >
             <span
               aria-hidden="true"
@@ -1980,7 +2005,7 @@ export function DashboardShell({
         {bannerNotice && (
           <div
             role="status"
-            className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200 sm:px-6"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200 sm:px-6"
           >
             <span>{bannerNotice}</span>
             <button
@@ -1993,7 +2018,13 @@ export function DashboardShell({
           </div>
         )}
 
-        <main className="relative z-10 flex-1">
+        <main
+          className={`relative z-10 flex-1 ${
+            activeView === "research"
+              ? "flex min-h-0 flex-col lg:overflow-hidden"
+              : ""
+          }`}
+        >
           {activeView === "search" && (
             <DashboardSearchView
               urlInput={urlInput}

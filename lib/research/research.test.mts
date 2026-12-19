@@ -24,6 +24,7 @@ import {
   normalizePersonSearchName,
   promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
+  sanitizeEmailHonestyInBrief,
   sanitizeLeadHeadline,
   shouldAllowCorporateEmailGuessing,
 } from "./utils.ts";
@@ -70,7 +71,10 @@ import {
   parsePodcastRssFeed,
 } from "./tools.ts";
 import { isLinkInBioUrl } from "./web-enrichment.ts";
-import { fallbackRouteTurn } from "./router.ts";
+import {
+  ensureRouterCompanyGroundedInPrompt,
+  fallbackRouteTurn,
+} from "./router.ts";
 import type { LeadDossier } from "./types.ts";
 
 test("parseEntityHints extracts LinkedIn, X, GitHub, Reddit, domains, and detects ambiguous single-word prompts", () => {
@@ -1698,5 +1702,126 @@ test("isLinkInBioUrl and isThirdPartyLinkedInPostTitle classify hubs and third-p
       "Roy Coughlan"
     ),
     false
+  );
+});
+
+test("filterAndValidateCandidateOptions merges same-person Roy Coughlan entries while keeping distinct Jordan Mazer homonyms", () => {
+  const royHits = [
+    {
+      title: "Roy Coughlan - The Authority Alliance | LinkedIn",
+      link: "https://www.linkedin.com/in/roycoughlan/",
+      snippet: "Podcast coach & founder of The Authority Alliance.",
+    },
+    {
+      title: "Roy Coughlan - The PodFather | PodFather",
+      link: "https://roycoughlan.com/",
+      snippet: "International Entrepreneurs Club & podcast coaching.",
+    },
+  ];
+  const royMerged = filterAndValidateCandidateOptions(
+    [
+      {
+        fullName: "Roy Coughlan",
+        headline: "Podcast Coach",
+        companyName: "The Authority Alliance",
+        bioSnippet: "Podcasting coach helping founders launch top shows.",
+        profileUrl: "https://www.linkedin.com/in/roycoughlan/",
+      },
+      {
+        fullName: "Roy Coughlan",
+        headline: "The PodFather · International Entrepreneurs Club",
+        companyName: "International Entrepreneurs Club",
+        companyDomain: "roycoughlan.com",
+        bioSnippet: "Host of PodFather podcast and founder of The Authority Alliance.",
+        profileUrl: "https://roycoughlan.com/",
+      },
+    ],
+    "Roy Coughlan",
+    royHits
+  );
+  assert.equal(royMerged.length, 1);
+  assert.equal(royMerged[0].profileUrl, "https://www.linkedin.com/in/roycoughlan");
+  assert.equal(royMerged[0].companyDomain, "roycoughlan.com");
+
+  const jordanHits = [
+    {
+      title: "Jordan Mazer - Partner @ a16z | LinkedIn",
+      link: "https://www.linkedin.com/in/jordanmazer/",
+      snippet: "Partner at Andreessen Horowitz in Los Angeles.",
+    },
+    {
+      title: "Jordan Mazer - Graphic Designer",
+      link: "https://jordanmazer.com/",
+      snippet: "Brand and web designer in Philadelphia, PA.",
+    },
+  ];
+  const jordanDistinct = filterAndValidateCandidateOptions(
+    [
+      {
+        fullName: "Jordan Mazer",
+        headline: "Partner @ a16z",
+        companyName: "Andreessen Horowitz",
+        location: "Los Angeles, CA",
+        bioSnippet: "Consumer & AI investor at a16z.",
+        profileUrl: "https://www.linkedin.com/in/jordanmazer/",
+      },
+      {
+        fullName: "Jordan Mazer",
+        headline: "Graphic Designer",
+        companyName: "Jordan Mazer Design",
+        companyDomain: "jordanmazer.com",
+        location: "Philadelphia, PA",
+        bioSnippet: "Branding and packaging designer.",
+        profileUrl: "https://jordanmazer.com/",
+      },
+    ],
+    "Jordan Mazer",
+    jordanHits
+  );
+  assert.equal(jordanDistinct.length, 2);
+});
+
+test("sanitizeEmailHonestyInBrief prevents calling pattern/catch_all emails 'verified'", () => {
+  const patternEmail = {
+    email: "roy@theauthorityalliance.com",
+    status: "pattern" as const,
+    source: "Domain pattern",
+    isGeneric: false,
+  };
+  const rewritten = sanitizeEmailHonestyInBrief(
+    "Best route is `roy@theauthorityalliance.com` along with verified backups like `roy.coughlan@theauthorityalliance.com`.",
+    patternEmail
+  );
+  assert.equal(/\bverified\b/i.test(rewritten), false);
+  assert.match(rewritten, /likely alternate patterns/i);
+
+  const verifiedEmail = {
+    email: "despina@8x.social",
+    status: "verified" as const,
+    source: "SMTP",
+    isGeneric: false,
+  };
+  const preserved = sanitizeEmailHonestyInBrief(
+    "Best route is `despina@8x.social` (verified email) with verified backup on file.",
+    verifiedEmail
+  );
+  assert.match(preserved, /verified email/i);
+});
+
+test("ensureRouterCompanyGroundedInPrompt rejects unprompted company hallucinations", () => {
+  assert.equal(
+    ensureRouterCompanyGroundedInPrompt(
+      "The Authority Alliance",
+      "Roy (The PodFather) Coughlan PMP DTM"
+    ),
+    null
+  );
+  assert.equal(
+    ensureRouterCompanyGroundedInPrompt("OneUpAI", "Nick Zarzycki, OneUpAI"),
+    "OneUpAI"
+  );
+  assert.equal(
+    ensureRouterCompanyGroundedInPrompt("8x Social", "Despina Tsitsibeou at 8x Social"),
+    "8x Social"
   );
 });

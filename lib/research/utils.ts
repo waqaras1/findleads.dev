@@ -403,6 +403,23 @@ export function humanizeEmailStatusText(text: string): string {
     .replace(/\(\s*verified\s*\)/gi, "(verified)");
 }
 
+export function sanitizeEmailHonestyInBrief(
+  brief: string,
+  bestEmail: DiscoveredEmail | null | undefined
+): string {
+  if (!brief || !bestEmail) return brief;
+  if (bestEmail.status !== "pattern" && bestEmail.status !== "catch_all") {
+    return brief;
+  }
+  return brief
+    .replace(/\bverified\s+backups?\b/gi, "likely alternate patterns")
+    .replace(/\bverified\s+alternates?\b/gi, "likely alternate patterns")
+    .replace(/\bverified\s+(?:work\s+)?e-?mails?\b/gi, "likely email")
+    .replace(/\bconfirmed\s+(?:work\s+)?e-?mails?\b/gi, "likely email")
+    .replace(/\bconfirmed\s+backups?\b/gi, "likely alternate patterns")
+    .replace(/\bverified\s+address(?:es)?\b/gi, "likely alternate pattern");
+}
+
 function phoneticNormalizeToken(raw: string): string {
   return raw
     .toLowerCase()

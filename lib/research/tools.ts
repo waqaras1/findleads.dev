@@ -1804,7 +1804,115 @@ export function filterAndValidateCandidateOptions(
     if (results.length >= 4) break;
   }
 
-  return results;
+  // Merge duplicate entries that represent the SAME real person
+  // (e.g., Roy Coughlan / The Authority Alliance + Roy Coughlan / PodFather!)
+  const NICHE_DEDUPE_TOKENS = [
+    "podfather",
+    "podcast",
+    "authority alliance",
+    "outsource origin",
+    "oneupai",
+    "a16z",
+    "andreessen",
+    "8x social",
+    "8x",
+  ];
+  const isSamePersonCandidate = (
+    a: ResearchCandidateOption,
+    b: ResearchCandidateOption
+  ): boolean => {
+    const nameA = normalizePersonSearchName(a.fullName).cleanFullName.toLowerCase();
+    const nameB = normalizePersonSearchName(b.fullName).cleanFullName.toLowerCase();
+    const toksA = nameA.split(/\s+/).filter(Boolean);
+    const toksB = nameB.split(/\s+/).filter(Boolean);
+    const namesMatch =
+      nameA === nameB ||
+      (toksA.length >= 2 &&
+        toksB.length >= 2 &&
+        toksA.filter((ta) => toksB.some((tb) => areNameTokensFuzzyMatch(ta, tb))).length >=
+          Math.min(2, toksA.length));
+    if (!namesMatch) return false;
+
+    const slugA = extractLinkedInSlug(a.profileUrl);
+    const slugB = extractLinkedInSlug(b.profileUrl);
+    if (slugA && slugB && slugA === slugB) return true;
+    if (
+      a.companyDomain &&
+      b.companyDomain &&
+      a.companyDomain.toLowerCase() === b.companyDomain.toLowerCase()
+    ) {
+      return true;
+    }
+
+    const blobA = `${a.headline ?? ""} ${a.companyName ?? ""} ${a.bioSnippet ?? ""} ${a.companyDomain ?? ""}`.toLowerCase();
+    const blobB = `${b.headline ?? ""} ${b.companyName ?? ""} ${b.bioSnippet ?? ""} ${b.companyDomain ?? ""}`.toLowerCase();
+
+    if (
+      a.companyName &&
+      a.companyName.length >= 4 &&
+      blobB.includes(a.companyName.toLowerCase())
+    ) {
+      return true;
+    }
+    if (
+      b.companyName &&
+      b.companyName.length >= 4 &&
+      blobA.includes(b.companyName.toLowerCase())
+    ) {
+      return true;
+    }
+
+    for (const niche of NICHE_DEDUPE_TOKENS) {
+      if (blobA.includes(niche) && blobB.includes(niche)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const merged: ResearchCandidateOption[] = [];
+  for (const cand of results) {
+    const existingIdx = merged.findIndex((m) => isSamePersonCandidate(m, cand));
+    if (existingIdx < 0) {
+      merged.push(cand);
+      continue;
+    }
+    const existing = merged[existingIdx];
+    const preferCandUrl =
+      !extractLinkedInSlug(existing.profileUrl) &&
+      Boolean(extractLinkedInSlug(cand.profileUrl));
+    const bestProfileUrl = preferCandUrl
+      ? cand.profileUrl
+      : existing.profileUrl || cand.profileUrl;
+    const bestCompanyName = existing.companyName || cand.companyName;
+    const bestCompanyDomain = existing.companyDomain || cand.companyDomain;
+    const bestHeadline =
+      (cand.headline?.length ?? 0) > (existing.headline?.length ?? 0)
+        ? cand.headline
+        : existing.headline;
+    const bestBio =
+      (cand.bioSnippet?.length ?? 0) > (existing.bioSnippet?.length ?? 0)
+        ? cand.bioSnippet
+        : existing.bioSnippet;
+    merged[existingIdx] = {
+      ...existing,
+      headline: bestHeadline,
+      companyName: bestCompanyName,
+      companyDomain: bestCompanyDomain,
+      location: existing.location || cand.location,
+      bioSnippet: bestBio,
+      profileUrl: bestProfileUrl,
+      platform: preferCandUrl ? cand.platform : existing.platform,
+      displayPrompt: bestCompanyName
+        ? `${existing.fullName} · ${bestCompanyName}`
+        : existing.fullName,
+      selectPrompt: bestCompanyName
+        ? `${existing.fullName} · ${bestCompanyName}`
+        : existing.fullName,
+    };
+  }
+
+  return merged.map((cand, idx) => ({ ...cand, id: `cand-${idx + 1}` }));
 }
 
 async function fetchUnquotedSerperHits(
@@ -2041,7 +2149,7 @@ export async function searchPersonWithGoogleGrounding(
         )}:generateContent`,
         {
           method: "POST",
-          signal: AbortSignal.timeout(8_500),
+          signal: AbortSignal.timeout(5_800),
           headers: {
             "x-goog-api-key": apiKey,
             "Content-Type": "application/json",

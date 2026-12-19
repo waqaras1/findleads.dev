@@ -25,6 +25,53 @@ const CASUAL_OR_GENERAL_CHAT_RE =
 const GENERAL_QUESTION_RE =
   /^(?:what\s+(?:is|are|does)|how\s+(?:do|does|should|can|to)|why\s+(?:is|are|do|does)|explain|define|compare|which\s+(?:angle|channel|email|approach))\b/i;
 
+const STOP_COMPANY_CHECK_TOKENS = new Set([
+  "inc",
+  "llc",
+  "ltd",
+  "corp",
+  "the",
+  "and",
+  "for",
+  "company",
+  "group",
+  "labs",
+  "studio",
+  "media",
+  "agency",
+  "consulting",
+  "services",
+  "digital",
+  "global",
+  "solutions",
+]);
+
+export function ensureRouterCompanyGroundedInPrompt(
+  companyName: string | null | undefined,
+  prompt: string
+): string | null {
+  if (!companyName || !companyName.trim()) return null;
+  const cleanComp = companyName.trim();
+  const promptLower = prompt.toLowerCase();
+  const compLower = cleanComp.toLowerCase();
+  if (promptLower.includes(compLower)) return cleanComp;
+  const compactPrompt = promptLower.replace(/[^a-z0-9]/g, "");
+  const compactComp = compLower.replace(/[^a-z0-9]/g, "");
+  if (compactComp.length >= 3 && compactPrompt.includes(compactComp)) {
+    return cleanComp;
+  }
+  const significantTokens = compLower
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4 && !STOP_COMPANY_CHECK_TOKENS.has(tok));
+  if (
+    significantTokens.length > 0 &&
+    significantTokens.every((tok) => promptLower.includes(tok))
+  ) {
+    return cleanComp;
+  }
+  return null;
+}
+
 const DRAFT_INTENT_RE =
   /\b(?:draft|write|rewrite|make\s+(?:it|that|this)(?:\s+(?:email|note|dm|draft|message|reply))?\s+(?:shorter|longer|softer|direct|sharper)|cold\s*email|linkedin\s+note|connection\s+note|x\s*dm|twitter\s*dm|pre[- ]call\s+brief|follow[- ]?up\s+email)\b/i;
 
@@ -180,6 +227,7 @@ export async function routeAgentTurn(params: {
     '- "draft_outreach": The user wants to write, draft, or rewrite a cold email, LinkedIn note, X DM, or pre-call brief (ONLY if activeDossier is non-null).',
     '- "inspect_website": The user wants to check the active dossier company\'s website or pricing page (ONLY if activeDossier.companyDomain is present).',
     "CRITICAL: When in doubt on short casual phrases (<= 3 lowercase words without a URL/handle/company), ALWAYS choose \"chat\".",
+    "CRITICAL: For research_lead, NEVER invent, guess, or infer a companyName unless that company name is EXPLICITLY written in the user's latest prompt! If the user only wrote a person's name (or name + nickname/credentials), set companyName to null and keep targetQuery equal to the user's prompt.",
     "Return valid JSON only matching one of:",
     '{"action":"chat","reason":"..."}',
     '{"action":"research_lead","targetQuery":"...","fullName":null,"companyName":null,"displayLabel":"..."}',
@@ -222,20 +270,27 @@ export async function routeAgentTurn(params: {
     }
 
     if (data.action === "research_lead") {
-      const targetQuery =
+      const rawCompanyName =
+        typeof data.companyName === "string" && data.companyName.trim()
+          ? data.companyName.trim()
+          : null;
+      const groundedCompany = params.leadContext
+        ? rawCompanyName
+        : ensureRouterCompanyGroundedInPrompt(rawCompanyName, trimmed);
+      const rawTargetQuery =
         typeof data.targetQuery === "string" && data.targetQuery.trim()
           ? data.targetQuery.trim()
           : trimmed;
+      // If the LLM hallucinated an unprompted company into targetQuery, revert cleanly to user's prompt
+      const targetQuery =
+        rawCompanyName && !groundedCompany ? trimmed : rawTargetQuery;
       const rawFullName =
         typeof data.fullName === "string" && data.fullName.trim()
           ? data.fullName.trim()
           : null;
       const normName = rawFullName ? normalizePersonSearchName(rawFullName) : null;
       const fullName = normName?.cleanFullName || rawFullName;
-      const companyName =
-        typeof data.companyName === "string" && data.companyName.trim()
-          ? data.companyName.trim()
-          : null;
+      const companyName = groundedCompany;
       const hints = parseEntityHints(targetQuery);
       const rawLabel =
         typeof data.displayLabel === "string" && data.displayLabel.trim()
@@ -244,7 +299,11 @@ export async function routeAgentTurn(params: {
             ? `${fullName} · ${companyName}`
             : hints.displayLabel;
       const normLabel = normalizePersonSearchName(rawLabel);
-      const displayLabel = (normLabel.cleanFullName || rawLabel).replace(
+      const baseDisplay =
+        rawCompanyName && !groundedCompany
+          ? fullName || hints.displayLabel
+          : normLabel.cleanFullName || rawLabel;
+      const displayLabel = baseDisplay.replace(
         /\s+at\s+(fiverr|upwork|youtube|etsy|behance|dribbble|substack|patreon|gumroad|linkedin|freelancer)\b/gi,
         " · $1"
       );

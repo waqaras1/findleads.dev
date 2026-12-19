@@ -1469,11 +1469,9 @@ export function DashboardResearchView({
                       ]
                         .filter(Boolean)
                         .join(" · ");
-                      const humanPrompt =
-                        candidate.displayPrompt ||
-                        (roleAndCompany
-                          ? `${candidate.fullName} · ${roleAndCompany}`
-                          : candidate.fullName);
+                      const humanPrompt = candidate.companyName
+                        ? `${candidate.fullName} · ${candidate.companyName}`
+                        : candidate.fullName;
 
                       const handleSelectCandidate = () => {
                         if (isBusy) return;

@@ -534,7 +534,9 @@ export async function POST(request: Request) {
           trace: {
             steps: result.steps,
             durationMs: waterfallDurationMs,
-            sourceCount: result.dossier.sources.length,
+            sourceCount: result.dossier.sources.filter(
+              (s) => s.kind !== "rdap" && !/^domain registry/i.test(s.title)
+            ).length,
             found: true,
           },
           artifactDossier: result.dossier,

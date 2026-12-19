@@ -70,6 +70,7 @@ import {
   normalizePersonSearchName,
   promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
+  sanitizeEmailHonestyInBrief,
   sanitizeLeadHeadline,
   shouldAllowCorporateEmailGuessing,
 } from "./utils.ts";
@@ -86,7 +87,7 @@ import {
   selectHighSignalInternalPages,
 } from "./web-enrichment.ts";
 
-const RESEARCH_DEADLINE_MS = 21_000;
+const RESEARCH_DEADLINE_MS = 16_000;
 
 function extractExecutiveHeadlineFromCitation(
   text: string,
@@ -693,7 +694,7 @@ export async function runLeadResearchWaterfall(params: {
             ? `Check carefully whether this person is a freelancer/seller/creator on ${platformContextHint} vs an internal employee.`
             : anchor.headline || null
         ),
-        9_000,
+        6_000,
         null
       )
     : Promise.resolve(null);
@@ -1402,7 +1403,7 @@ export async function runLeadResearchWaterfall(params: {
     }>(
       extractSystem,
       extractUser,
-      6_500,
+      4_500,
       trace && { ...trace, name: "extract_grounded_entity" },
       { tier: "fast" }
     );
@@ -1657,7 +1658,7 @@ export async function runLeadResearchWaterfall(params: {
           [...allCandidateHubUrls]
             .slice(0, 2)
             .map((hubUrl) =>
-              withTimeout(expandLinkInBioHub(hubUrl), 5_500, null)
+              withTimeout(expandLinkInBioHub(hubUrl), 3_800, null)
             )
         )
       : Promise.resolve([]),
@@ -1667,14 +1668,14 @@ export async function runLeadResearchWaterfall(params: {
             fullName || hints.nameHint!,
             nicknameHint
           ),
-          5_500,
+          3_500,
           null
         )
       : Promise.resolve(null),
     shouldMineGitHubCommits && ghUsernameForCommitMine
       ? withTimeout(
           fetchGitHubCommitEmail(ghUsernameForCommitMine, fullName),
-          3_800,
+          2_500,
           null
         )
       : Promise.resolve(null),
@@ -1956,15 +1957,15 @@ export async function runLeadResearchWaterfall(params: {
           primarySiteUrl.replace(/\/+$/, "").toLowerCase()
     );
     const [homepageJinaRes, personalJinaRes, rdapRes] = await Promise.all([
-      withTimeout(fetchPageWithJinaFallback(primarySiteUrl), 5_500, null),
+      withTimeout(fetchPageWithJinaFallback(primarySiteUrl), 3_500, null),
       personalPortfolioToCrawl
         ? withTimeout(
             fetchPageWithJinaFallback(personalPortfolioToCrawl),
-            5_500,
+            3_500,
             null
           )
         : Promise.resolve(null),
-      withTimeout(lookupDomainRdap(primarySiteUrl), 4_000, null),
+      withTimeout(lookupDomainRdap(primarySiteUrl), 3_000, null),
     ]);
 
     const homepageRes = homepageJinaRes
@@ -2114,13 +2115,13 @@ export async function runLeadResearchWaterfall(params: {
     });
   }
 
-  // Optional targeted Serper query 2 if email & company domain are still missing
+  // Optional targeted Serper query 2 if email & company domain are still missing and budget remains
   if (
     collectedEmails.length === 0 &&
     (fullName || hints.xHandle) &&
     (companyDomain || companyName) &&
     externalDiscoveryCalls < 5 &&
-    Date.now() - startedAt < RESEARCH_DEADLINE_MS - 5_000
+    Date.now() - startedAt < 9_500
   ) {
     externalDiscoveryCalls += 1;
     const contactQuery = `"${fullName || hints.xHandle}" "${companyDomain || companyName}" email OR contact OR substack OR podcast`;
@@ -2307,15 +2308,46 @@ export async function runLeadResearchWaterfall(params: {
         companyHomepageTitle
       );
 
-  // Final homonym purge & filter out third-party LinkedIn posts (e.g. "Stephen P.")
+  // Ensure every corroborated social/owned profile URL is registered in citations before final substance check
+  const socialCitationLabels: Array<[keyof LeadSocials, string, ResearchSourceCitation["kind"]]> = [
+    ["linkedin", "LinkedIn profile", "linkedin"],
+    ["fiverr", "Fiverr profile", "web"],
+    ["upwork", "Upwork profile", "web"],
+    ["podcast", "Podcast", "web"],
+    ["youtube", "YouTube channel", "web"],
+    ["facebook", "Facebook profile", "web"],
+    ["instagram", "Instagram profile", "web"],
+    ["x", "X profile", "x"],
+    ["github", "GitHub profile", "github"],
+    ["skool", "Skool community", "web"],
+    ["website", "Personal website", "website"],
+  ];
+  for (const [key, label, kind] of socialCitationLabels) {
+    const val = socials[key];
+    if (typeof val === "string" && val.startsWith("http")) {
+      addCitation(citations, {
+        title: fullName ? `${fullName} — ${label}` : label,
+        url: val,
+        kind,
+      });
+    }
+  }
+  const socialUrlNormSet = new Set(
+    Object.values(socials)
+      .filter((u): u is string => typeof u === "string" && u.startsWith("http"))
+      .map((u) => normalizeCitationUrl(u))
+  );
+
+  // Final homonym purge & filter out third-party LinkedIn posts (never drop already-verified profile URLs!)
   const cleanCitations = deduplicateSources(
-    citations.filter(
-      (citation) =>
-        isCandidateSourceConsistentWithAnchor(
-          { url: citation.url, title: citation.title },
-          anchor
-        ) && !isThirdPartyLinkedInPostTitle(citation.title, fullName)
-    )
+    citations.filter((citation) => {
+      if (isThirdPartyLinkedInPostTitle(citation.title, fullName)) return false;
+      if (socialUrlNormSet.has(normalizeCitationUrl(citation.url))) return true;
+      return isCandidateSourceConsistentWithAnchor(
+        { url: citation.url, title: citation.title },
+        anchor
+      );
+    })
   );
   const cleanRecentSignals = recentSignals.filter(
     (sig) => !isThirdPartyLinkedInPostTitle(sig.text, fullName)
@@ -2416,8 +2448,19 @@ export async function runLeadResearchWaterfall(params: {
     "Example freelancer style: \"Found **Gulfam Jokhio**, a Karachi-based freelance video editor and graphic designer active on Fiverr, LinkedIn, Instagram, and YouTube, specializing in video editing, filmmaking, and crowdfunding videos. No direct email is publicly listed, so reaching out via LinkedIn or Fiverr is the cleanest direct channel.\"",
     "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",
     "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
-    'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
+    "CRITICAL HONESTY RULE: Check `emailVerificationState` strictly! If status is 'pattern' (UNVERIFIED PATTERN GUESS) or 'catch_all' (CATCH-ALL DOMAIN), NEVER call the primary email or ANY alternate email 'verified', 'confirmed', or 'verified backups' — call them 'likely match' or 'likely alternate patterns'!",
+    "Return valid JSON only: {\"bioSummary\":\"...\",\"briefMarkdown\":\"...\",\"outreachHooks\":[\"...\",\"...\"]}",
   ].join("\n");
+
+  const emailVerificationState = baseDossier.bestEmail
+    ? baseDossier.bestEmail.status === "verified"
+      ? "VERIFIED via SMTP"
+      : baseDossier.bestEmail.status === "public"
+        ? "PUBLICLY LISTED"
+        : baseDossier.bestEmail.status === "catch_all"
+          ? "CATCH-ALL DOMAIN (unconfirmed inbox)"
+          : "UNVERIFIED PATTERN GUESS (likely match)"
+    : "NONE";
 
   const userPrompt = JSON.stringify({
     fullName: baseDossier.fullName,
@@ -2432,6 +2475,7 @@ export async function runLeadResearchWaterfall(params: {
     bookingUrl: baseDossier.bookingUrl ?? null,
     groundedReport: groundingRes?.summaryText?.slice(0, 1200) ?? null,
     emailCount: baseDossier.emails.length,
+    emailVerificationState,
     phone: baseDossier.phone ?? null,
     bestEmail: baseDossier.bestEmail
       ? {
@@ -2461,7 +2505,7 @@ export async function runLeadResearchWaterfall(params: {
   }>(
     systemPrompt,
     userPrompt,
-    9_000,
+    5_500,
     trace && { ...trace, name: "synthesize_lead_dossier" },
     { tier: "reply" }
   );
@@ -2482,10 +2526,13 @@ export async function runLeadResearchWaterfall(params: {
       : "";
   const briefHasPlaceholder =
     /\b(?:unknown company|unknown contact|unknown is a)\b/i.test(rawBrief);
-  const finalBriefMarkdown = humanizeEmailStatusText(
-    rawBrief.length >= 60 && rawBrief.includes("**") && !briefHasPlaceholder
-      ? rawBrief
-      : deterministicBrief
+  const finalBriefMarkdown = sanitizeEmailHonestyInBrief(
+    humanizeEmailStatusText(
+      rawBrief.length >= 60 && rawBrief.includes("**") && !briefHasPlaceholder
+        ? rawBrief
+        : deterministicBrief
+    ),
+    finalDossier.bestEmail
   );
 
   emitStep({

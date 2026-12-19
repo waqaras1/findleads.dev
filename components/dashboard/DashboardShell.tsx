@@ -315,37 +315,42 @@ export function DashboardShell({
     }
   }, []);
 
-  const refreshMe = useCallback(async () => {
-    try {
-      const response = await fetch("/api/me", { cache: "no-store" });
-      if (!response.ok) return null;
-      const me = (await response.json()) as MePayload;
-      if (me.user) {
-        setUser(me.user);
-        identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
+  const refreshMe = useCallback(
+    async (opts?: { skipSideFetches?: boolean }) => {
+      try {
+        const response = await fetch("/api/me", { cache: "no-store" });
+        if (!response.ok) return null;
+        const me = (await response.json()) as MePayload;
+        if (me.user) {
+          setUser(me.user);
+          identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
+        }
+        setIsPro(me.isPro);
+        setAlertFrequency(me.alertFrequency);
+        setAlertPlatforms(me.alertPlatforms);
+        if (me.alertWebhookUrl !== undefined) {
+          setAlertWebhookUrl(me.alertWebhookUrl);
+        }
+        if (typeof me.emailDigestEnabled === "boolean") {
+          setEmailDigestEnabled(me.emailDigestEnabled);
+        }
+        if (me.brandVoice !== undefined) {
+          setBrandVoice(me.brandVoice);
+        }
+        if (me.isPro) {
+          setFreeRepliesRemaining(null);
+          setQuotaBlocked(false);
+          if (!opts?.skipSideFetches) {
+            await Promise.all([fetchPipeline(), fetchMonitors()]);
+          }
+        }
+        return me;
+      } catch {
+        return null;
       }
-      setIsPro(me.isPro);
-      setAlertFrequency(me.alertFrequency);
-      setAlertPlatforms(me.alertPlatforms);
-      if (me.alertWebhookUrl !== undefined) {
-        setAlertWebhookUrl(me.alertWebhookUrl);
-      }
-      if (typeof me.emailDigestEnabled === "boolean") {
-        setEmailDigestEnabled(me.emailDigestEnabled);
-      }
-      if (me.brandVoice !== undefined) {
-        setBrandVoice(me.brandVoice);
-      }
-      if (me.isPro) {
-        setFreeRepliesRemaining(null);
-        setQuotaBlocked(false);
-        await Promise.all([fetchPipeline(), fetchMonitors()]);
-      }
-      return me;
-    } catch {
-      return null;
-    }
-  }, [fetchMonitors, fetchPipeline]);
+    },
+    [fetchMonitors, fetchPipeline]
+  );
 
   useEffect(() => {
     identifyUser(initialUser.id, {
@@ -387,7 +392,11 @@ export function DashboardShell({
     };
   }, [isPro, loadScanById, pendingUpgradeCelebration]);
 
+  const bootstrapStartedRef = useRef(false);
+
   useEffect(() => {
+    if (bootstrapStartedRef.current) return;
+    bootstrapStartedRef.current = true;
     let active = true;
 
     const bootstrap = async () => {
@@ -419,16 +428,15 @@ export function DashboardShell({
         );
       }
 
-      if (scanIdParam && active) {
-        await loadScanById(scanIdParam);
-      }
-
-      if (active) {
-        await fetchRecentScans();
-      }
+      const initialTasks: Array<Promise<unknown>> = [
+        fetchRecentScans(),
+        ...(scanIdParam ? [loadScanById(scanIdParam)] : []),
+        ...(initialIsPro ? [fetchPipeline(), fetchMonitors()] : []),
+      ];
 
       let currentMe: MePayload | null = null;
       if (initialUpgraded && !initialIsPro) {
+        await Promise.all(initialTasks);
         if (initialSessionId && active) {
           try {
             const confirmRes = await fetch("/api/stripe/confirm", {
@@ -437,7 +445,7 @@ export function DashboardShell({
               body: JSON.stringify({ sessionId: initialSessionId }),
             });
             if (confirmRes.ok && active) {
-              currentMe = await refreshMe();
+              currentMe = await refreshMe({ skipSideFetches: true });
             }
           } catch {
             // Fall through to webhook /api/me polling loop
@@ -447,7 +455,7 @@ export function DashboardShell({
         if ((!currentMe || !currentMe.isPro) && active) {
           for (let attempt = 0; attempt < 12; attempt++) {
             if (!active) break;
-            currentMe = await refreshMe();
+            currentMe = await refreshMe({ skipSideFetches: true });
             if (currentMe?.isPro) break;
             await new Promise((resolve) => setTimeout(resolve, 1000));
           }
@@ -456,17 +464,24 @@ export function DashboardShell({
         if (active && (!currentMe || !currentMe.isPro)) {
           setUpgradeSyncStatus("idle");
         }
+        if (active && currentMe?.isPro) {
+          await Promise.all([fetchPipeline(), fetchMonitors()]);
+        }
       } else {
-        currentMe = await refreshMe();
+        const [, meResult] = await Promise.all([
+          Promise.all(initialTasks),
+          refreshMe({ skipSideFetches: true }),
+        ]);
+        currentMe = meResult;
+        if (active && currentMe?.isPro && !initialIsPro) {
+          await Promise.all([fetchPipeline(), fetchMonitors()]);
+        }
       }
 
       const effectiveIsPro = currentMe?.isPro ?? initialIsPro;
       if (urlWantsUpgrade && !effectiveIsPro && active) {
         setActiveView("billing");
         setBannerNotice("Signed in — ready to unlock Pro below.");
-      }
-      if (active && effectiveIsPro) {
-        await Promise.all([fetchPipeline(), fetchMonitors()]);
       }
     };
 

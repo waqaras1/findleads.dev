@@ -1,4 +1,5 @@
 import { isPlausiblePersonName } from "./person-name.ts";
+import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { LeadSocials } from "./types.ts";
 
 const NOISE_HOSTS = [
@@ -247,6 +248,27 @@ export function classifySocialUrl(
     return null;
   }
 
+  if (hostMatches(host, "skool.com")) {
+    const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,64})(?:\/|$)/)?.[1];
+    if (seg && !/^(?:about|pricing|login|signup|discovery)$/i.test(seg)) {
+      return {
+        key: "skool",
+        url: `https://www.skool.com/${seg}`,
+      };
+    }
+    return null;
+  }
+
+  if (
+    (hostMatches(host, "podcasts.apple.com") && /\/podcast\//i.test(path)) ||
+    (hostMatches(host, "open.spotify.com") && /\/show\//i.test(path))
+  ) {
+    return {
+      key: "podcast",
+      url: stripTrackingParams(parsed),
+    };
+  }
+
   if (hostMatches(host, "facebook.com") || host === "fb.com") {
     if (
       !path ||
@@ -486,10 +508,228 @@ export function mergeLeadSocials(
     "bluesky",
     "facebook",
     "instagram",
+    "youtube",
+    "tiktok",
+    "fiverr",
+    "upwork",
+    "behance",
+    "dribbble",
+    "podcast",
+    "skool",
   ];
   for (const key of keys) {
     const val = primary?.[key] || fallback?.[key];
     if (val) merged[key] = val;
   }
   return merged;
+}
+
+export const LINK_IN_BIO_HOSTS = new Set([
+  "bio.link",
+  "linktr.ee",
+  "beacons.ai",
+  "bento.me",
+  "carrd.co",
+  "stan.store",
+  "taplink.cc",
+  "zaap.bio",
+  "campsite.bio",
+  "hoo.be",
+  "lnk.bio",
+  "msha.ke",
+]);
+
+export function isLinkInBioUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    for (const hub of LINK_IN_BIO_HOSTS) {
+      if (host === hub || host.endsWith(`.${hub}`)) {
+        return parsed.pathname.replace(/\/+$/, "").length >= 1;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const BOOKING_URL_RE =
+  /https?:\/\/(?:www\.)?(?:cal\.com|calendly\.com|tidycal\.com|savvycal\.com|acuityscheduling\.com|koalendar\.com|oncehub\.com|book\.cal\.com)\/[a-zA-Z0-9_.\-/]{2,80}/i;
+
+export function extractBookingUrl(text: string): string | null {
+  const match = text.match(BOOKING_URL_RE);
+  if (!match?.[0]) return null;
+  return match[0].replace(/[).,;'"\]>]+$/, "");
+}
+
+function stripHtmlToVisibleText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function fetchPageWithJinaFallback(
+  rawUrl: string
+): Promise<{ text: string; isMarkdown: boolean; url: string } | null> {
+  let safeTarget: URL;
+  try {
+    safeTarget = validatePublicUrlSyntax(rawUrl);
+  } catch {
+    return null;
+  }
+
+  let directHtml = "";
+  let finalUrl = safeTarget.toString();
+  try {
+    const res = await safeFetchPublicUrl(safeTarget.toString(), {
+      timeoutMs: 3_800,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+    });
+    if (res.status < 400 && res.bodyText) {
+      directHtml = res.bodyText;
+      finalUrl = res.url || finalUrl;
+      const visible = stripHtmlToVisibleText(directHtml);
+      if (visible.length >= 450) {
+        return { text: directHtml, isMarkdown: false, url: finalUrl };
+      }
+    }
+  } catch {
+    // Fall through to Jina Reader JS-SPA fallback
+  }
+
+  // Free JS-SPA markdown fallback via Jina Reader (works keyless at 20 RPM; optional JINA_API_KEY)
+  try {
+    const jinaHeaders: Record<string, string> = {
+      Accept: "text/plain",
+      "X-Return-Format": "markdown",
+    };
+    const jinaKey = process.env.JINA_API_KEY?.trim();
+    if (jinaKey) {
+      jinaHeaders.Authorization = `Bearer ${jinaKey}`;
+    }
+    const jinaRes = await fetch(`https://r.jina.ai/${finalUrl}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(4_800),
+      headers: jinaHeaders,
+    });
+    if (jinaRes.ok) {
+      const md = (await jinaRes.text()).slice(0, 120_000);
+      if (md.trim().length >= 80) {
+        return { text: md, isMarkdown: true, url: finalUrl };
+      }
+    }
+  } catch {
+    // Return thin directHtml if we at least got something
+  }
+
+  return directHtml
+    ? { text: directHtml, isMarkdown: false, url: finalUrl }
+    : null;
+}
+
+const HUB_SKIP_OUTBOUND_HOSTS = new Set([
+  "w3.org",
+  "schema.org",
+  "googleapis.com",
+  "gstatic.com",
+  "fonts.googleapis.com",
+  "cloudflare.com",
+  "cdn.jsdelivr.net",
+  "policies.google.com",
+  "privacy.google.com",
+]);
+
+export async function expandLinkInBioHub(hubUrl: string): Promise<{
+  socials: LeadSocials;
+  websites: string[];
+  emails: string[];
+  bookingUrl: string | null;
+  summaryText: string;
+} | null> {
+  if (!isLinkInBioUrl(hubUrl)) return null;
+  const page = await fetchPageWithJinaFallback(hubUrl);
+  if (!page || !page.text) return null;
+
+  let hubHost = "";
+  try {
+    hubHost = new URL(hubUrl).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+
+  const urls = new Set<string>();
+  for (const m of page.text.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
+    urls.add(decodeBasicEntities(m[1]));
+  }
+  for (const m of page.text.matchAll(/https?:\/\/[a-zA-Z0-9._~:/?#[\]@!$&'*+,;=-]+/g)) {
+    urls.add(m[0].replace(/[).,;'"\]>]+$/, ""));
+  }
+
+  let socials: LeadSocials = {};
+  const websites: string[] = [];
+  const seenHosts = new Set<string>();
+  for (const candidate of urls) {
+    const classified = classifySocialUrl(candidate);
+    if (classified) {
+      if (!socials[classified.key]) {
+        socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+      }
+      continue;
+    }
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (
+        !host ||
+        host === hubHost ||
+        host.endsWith(`.${hubHost}`) ||
+        LINK_IN_BIO_HOSTS.has(host) ||
+        HUB_SKIP_OUTBOUND_HOSTS.has(host) ||
+        /(?:cdn|static|assets|img|images|fonts)\./i.test(host) ||
+        /\.(?:png|jpe?g|webp|gif|svg|css|js|woff2?|ico)$/i.test(parsed.pathname)
+      ) {
+        continue;
+      }
+      if (!seenHosts.has(host)) {
+        seenHosts.add(host);
+        websites.push(`${parsed.origin}`);
+      }
+    } catch {
+      // skip invalid URL
+    }
+  }
+
+  const emailSet = new Set<string>();
+  for (const m of page.text.matchAll(/mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/gi)) {
+    emailSet.add(m[1].toLowerCase());
+  }
+  for (const m of page.text.matchAll(/\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b/g)) {
+    const em = m[0].toLowerCase();
+    if (!/\.(?:png|jpg|jpeg|webp|svg|gif)$/i.test(em) && !/sentry\.io|wixpress|example\.com/i.test(em)) {
+      emailSet.add(em);
+    }
+  }
+
+  const bookingUrl = extractBookingUrl(page.text);
+  const summaryText = page.isMarkdown
+    ? page.text.replace(/\s+/g, " ").trim().slice(0, 600)
+    : stripHtmlToVisibleText(page.text).slice(0, 600);
+
+  return {
+    socials,
+    websites: websites.slice(0, 6),
+    emails: [...emailSet].slice(0, 6),
+    bookingUrl,
+    summaryText,
+  };
 }

@@ -1,6 +1,7 @@
 import { callStructuredJson, type LlmTraceContext } from "../radar/llm.ts";
 import { parseEntityHints } from "./tools.ts";
 import type { LeadDossier, ResearchLeadContext } from "./types.ts";
+import { normalizePersonSearchName } from "./utils.ts";
 
 export type AgentTurnDecision =
   | { action: "chat"; reason: string }
@@ -225,10 +226,12 @@ export async function routeAgentTurn(params: {
         typeof data.targetQuery === "string" && data.targetQuery.trim()
           ? data.targetQuery.trim()
           : trimmed;
-      const fullName =
+      const rawFullName =
         typeof data.fullName === "string" && data.fullName.trim()
           ? data.fullName.trim()
           : null;
+      const normName = rawFullName ? normalizePersonSearchName(rawFullName) : null;
+      const fullName = normName?.cleanFullName || rawFullName;
       const companyName =
         typeof data.companyName === "string" && data.companyName.trim()
           ? data.companyName.trim()
@@ -240,7 +243,8 @@ export async function routeAgentTurn(params: {
           : fullName && companyName
             ? `${fullName} · ${companyName}`
             : hints.displayLabel;
-      const displayLabel = rawLabel.replace(
+      const normLabel = normalizePersonSearchName(rawLabel);
+      const displayLabel = (normLabel.cleanFullName || rawLabel).replace(
         /\s+at\s+(fiverr|upwork|youtube|etsy|behance|dribbble|substack|patreon|gumroad|linkedin|freelancer)\b/gi,
         " · $1"
       );

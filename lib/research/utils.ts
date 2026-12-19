@@ -86,6 +86,140 @@ export function buildStructuredOutreachDraft(
   };
 }
 
+const LEADING_HONORIFICS_RE = /^(?:dr|prof|mr|mrs|ms|rev|sir)\.?\s+/i;
+
+const PRONOUN_OR_TAG_RE =
+  /^(?:he\/him|she\/her|they\/them|he\/they|she\/they|hiring!?|we(?:'|’)?re\s+hiring!?|open\s+to\s+work|lto|lfg|phd|mba|pmp|dtm|cpa|cfa|md|verified|author|host)$/i;
+
+const CREDENTIAL_TOKENS = new Set([
+  "pmp",
+  "dtm",
+  "mba",
+  "phd",
+  "md",
+  "do",
+  "jd",
+  "llm",
+  "cissp",
+  "cism",
+  "aws",
+  "csm",
+  "cspo",
+  "pe",
+  "peng",
+  "fcca",
+  "acca",
+  "aca",
+  "fca",
+  "cpa",
+  "cfa",
+  "rn",
+  "bsn",
+  "msn",
+  "lcsw",
+  "cfp",
+  "shrmcp",
+  "sphr",
+  "msc",
+  "bsc",
+  "ma",
+  "ba",
+  "frsa",
+  "jr",
+  "sr",
+  "ii",
+  "iii",
+  "iv",
+  "cc",
+  "alb",
+  "als",
+  "acb",
+  "acs",
+  "acg",
+]);
+
+export function normalizePersonSearchName(raw: string): {
+  cleanFullName: string;
+  nickname: string | null;
+  credentials: string[];
+  displayName: string;
+} {
+  let working = raw.replace(/\s+/g, " ").trim();
+  if (!working) {
+    return { cleanFullName: "", nickname: null, credentials: [], displayName: "" };
+  }
+
+  let nickname: string | null = null;
+  working = working.replace(/\(\s*["'“”]?([^()]+?)["'“”]?\s*\)/g, (_, inner: string) => {
+    const cleanInner = inner.replace(/\s+/g, " ").trim();
+    if (cleanInner && !PRONOUN_OR_TAG_RE.test(cleanInner) && !nickname) {
+      nickname = cleanInner;
+    }
+    return " ";
+  });
+
+  working = working.replace(LEADING_HONORIFICS_RE, "").trim();
+
+  // Strip trailing credentials (comma- or space-separated post-nominals like ", PhD, MBA" or "PMP DTM")
+  const credentials: string[] = [];
+  const rawParts = working
+    .replace(/\s*,\s*/g, " , ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  while (rawParts.length > 1) {
+    const last = rawParts[rawParts.length - 1];
+    if (last === ",") {
+      rawParts.pop();
+      continue;
+    }
+    const normLast = last.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (CREDENTIAL_TOKENS.has(normLast)) {
+      credentials.unshift(last.replace(/[.,;:]+$/g, ""));
+      rawParts.pop();
+      continue;
+    }
+    break;
+  }
+
+  const cleanFullName = rawParts
+    .filter((tok) => tok !== ",")
+    .join(" ")
+    .replace(/[,;:\s]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return {
+    cleanFullName,
+    nickname,
+    credentials,
+    displayName: cleanFullName,
+  };
+}
+
+export function isThirdPartyLinkedInPostTitle(
+  title: string,
+  fullName?: string | null
+): boolean {
+  if (!title || !/linkedin/i.test(title)) return false;
+  // Matches e.g. "Roy Coughlan PMP DTM - The Authority Alliance | LinkedIn | Stephen P."
+  const parts = title.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+  const liIdx = parts.findIndex((p) => /^linkedin$/i.test(p));
+  if (liIdx >= 0 && liIdx < parts.length - 1) {
+    const trailingAuthor = parts[liIdx + 1];
+    if (trailingAuthor && trailingAuthor.length >= 3) {
+      if (!fullName) return true;
+      const fnLower = fullName.toLowerCase();
+      const trLower = trailingAuthor.toLowerCase();
+      const first = fnLower.split(/\s+/)[0] ?? "";
+      if (first && !trLower.includes(first)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function looksLikeNewResearchTarget(rawInput: string): boolean {
   const trimmed = rawInput.trim();
   if (!trimmed) return false;
@@ -169,7 +303,13 @@ function normalizeHeadlineFormatting(raw: string): string {
     return subParts.join("");
   });
 
-  return segments.join(" · ").slice(0, 110);
+  const joined = segments.join(" · ");
+  if (joined.length <= 110) return joined;
+  const sliced = joined.slice(0, 110);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > 70 ? sliced.slice(0, lastSpace) : sliced)
+    .replace(/[·|,;:\s-]+$/, "")
+    .trim();
 }
 
 export function sanitizeLeadHeadline(
@@ -365,9 +505,10 @@ export function buildDeterministicBriefMarkdown(params: {
     ?.replace(/^Description:\s*/i, "")
     .trim();
 
+  const article = /^[aeiou]/i.test(roleLabel) ? "an" : "a";
   const introCore = orgLabel
-    ? `**${subject}** is a **${roleLabel}** operating at **${orgLabel}**.`
-    : `**${subject}** is a **${roleLabel}**.`;
+    ? `**${subject}** is ${article} **${roleLabel}** operating at **${orgLabel}**.`
+    : `**${subject}** is ${article} **${roleLabel}**.`;
 
   const trimAtCleanBoundary = (text: string, maxLen: number): string => {
     const clean = text.replace(/\s+/g, " ").trim();
@@ -986,7 +1127,10 @@ export function promoteVerifiedSocialsFromCitations(params: {
       continue;
     }
 
-    if (!next.github && (host === "github.com" || host.endsWith(".github.com"))) {
+    if (
+      !next.github &&
+      (host === "github.com" || host.endsWith(".github.com"))
+    ) {
       const seg = path.match(/^\/([a-zA-Z0-9-]{1,39})(?:\/|$)/)?.[1];
       if (
         seg &&
@@ -997,6 +1141,23 @@ export function promoteVerifiedSocialsFromCitations(params: {
       ) {
         next.github = `https://github.com/${seg}`;
       }
+      continue;
+    }
+
+    if (!next.skool && (host === "skool.com" || host.endsWith(".skool.com"))) {
+      const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,64})(?:\/|$)/)?.[1];
+      if (seg && !/^(?:about|pricing|login|signup|discovery)$/i.test(seg)) {
+        next.skool = `https://www.skool.com/${seg}`;
+      }
+      continue;
+    }
+
+    if (
+      !next.podcast &&
+      ((host === "podcasts.apple.com" && /\/podcast\//i.test(path)) ||
+        (host === "open.spotify.com" && /\/show\//i.test(path)))
+    ) {
+      next.podcast = url;
     }
   }
 
@@ -1166,6 +1327,8 @@ export function hasVerifiedSubstance(
         socials.upwork ||
         socials.behance ||
         socials.dribbble ||
+        socials.podcast ||
+        socials.skool ||
         (socials.website && !isSocialPlatformDomain(socials.website)))
   );
   const dedupedSources = deduplicateSources(dossier.sources ?? []);

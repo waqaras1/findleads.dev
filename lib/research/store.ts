@@ -216,7 +216,7 @@ export async function findFreshDossierByCacheKey(
 
       if (!error && data) {
         const row = data as unknown as LeadDossierRow;
-        if (row.dossier_json?.schemaVersion !== 6) return null;
+        if (row.dossier_json?.schemaVersion !== 7) return null;
         const mapped = mapDossierRow(row);
         putInMemoryStore(userId, mapped);
         return mapped;
@@ -313,7 +313,7 @@ export async function upsertDossierForUser(
         best_email: bestEmail,
         best_email_status: bestStatus,
         dossier_json: {
-          schemaVersion: 6,
+          schemaVersion: 7,
           dossier,
           messages: trimmedMessages,
         },

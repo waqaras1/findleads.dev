@@ -77,6 +77,8 @@ export interface LeadSocials {
   upwork?: string | null;
   behance?: string | null;
   dribbble?: string | null;
+  podcast?: string | null;
+  skool?: string | null;
 }
 
 export interface CompanySocials {
@@ -104,6 +106,7 @@ export interface LeadDossier {
   bestEmail: DiscoveredEmail | null;
   phone?: string | null;
   whatsappUrl?: string | null;
+  bookingUrl?: string | null;
   socials: LeadSocials;
   companySocials?: CompanySocials;
   recentSignals: Array<{ text: string; url?: string | null; source: string }>;
@@ -123,6 +126,7 @@ export type ResearchTracePlatformId =
   | "instagram"
   | "facebook"
   | "tiktok"
+  | "podcast"
   | "web"
   | "mail";
 

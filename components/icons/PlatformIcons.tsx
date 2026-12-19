@@ -1019,6 +1019,46 @@ export function MailVerifyIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function PodcastIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="12" cy="11" r="2.2" />
+      <path d="M8.5 14.5a5 5 0 1 1 7 0" />
+      <path d="M5.7 17.3a9 9 0 1 1 12.6 0" />
+      <path d="M12 13.2v7.3" />
+    </svg>
+  );
+}
+
+export function CalendarBookIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <path d="M8 2.5v4M16 2.5v4M3 9.5h18" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

@@ -19,7 +19,9 @@ import {
   isFreeEmailDomain,
   isLegacyGreetingContactRow,
   isMarketplaceOrPlatformDomain,
+  isThirdPartyLinkedInPostTitle,
   looksLikeNewResearchTarget,
+  normalizePersonSearchName,
   promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
@@ -59,12 +61,15 @@ import {
   expandFirstNameVariants,
   extractCompanyFromHeadline,
   extractCorporateIntelFromSnippets,
+  extractEmailFromGitHubEvents,
   extractLinkedInAnchorFromSerperResult,
   filterAndValidateCandidateOptions,
   isConversationalGreetingOrHelp,
   parseEntityHints,
   parseGoogleGroundingPayload,
+  parsePodcastRssFeed,
 } from "./tools.ts";
+import { isLinkInBioUrl } from "./web-enrichment.ts";
 import { fallbackRouteTurn } from "./router.ts";
 import type { LeadDossier } from "./types.ts";
 
@@ -1591,4 +1596,107 @@ test("buildStructuredOutreachDraft sets maxChars to 300 for LinkedIn notes and 2
 
   const x = buildStructuredOutreachDraft("x_dm", "Hey Gulfam, quick question about your video editing.");
   assert.equal(x.maxChars, 280);
+});
+
+test("normalizePersonSearchName strips parenthetical nicknames, pronouns, hiring tags, and credentials", () => {
+  const roy = normalizePersonSearchName("Roy (The PodFather) Coughlan PMP DTM");
+  assert.equal(roy.cleanFullName, "Roy Coughlan");
+  assert.equal(roy.nickname, "The PodFather");
+  assert.deepEqual(roy.credentials, ["PMP", "DTM"]);
+
+  const sarah = normalizePersonSearchName("Dr. Sarah Lee, PhD, MBA (Hiring!)");
+  assert.equal(sarah.cleanFullName, "Sarah Lee");
+  assert.equal(sarah.nickname, null);
+  assert.deepEqual(sarah.credentials, ["PhD", "MBA"]);
+
+  const pronouns = normalizePersonSearchName("Alex Rivera (She/Her) CPA");
+  assert.equal(pronouns.cleanFullName, "Alex Rivera");
+  assert.equal(pronouns.nickname, null);
+  assert.deepEqual(pronouns.credentials, ["CPA"]);
+});
+
+test("parsePodcastRssFeed extracts owner email and link while rejecting generic host support emails", () => {
+  const validRss = `
+    <rss><channel>
+      <title>Awakening Podcast</title>
+      <link>https://roycoughlan.com/podcast</link>
+      <itunes:owner>
+        <itunes:name>Roy Coughlan</itunes:name>
+        <itunes:email>roy@podfather.me</itunes:email>
+      </itunes:owner>
+    </channel></rss>`;
+  const parsed = parsePodcastRssFeed(validRss);
+  assert.equal(parsed.ownerEmail, "roy@podfather.me");
+  assert.equal(parsed.channelLink, "https://roycoughlan.com/podcast");
+  assert.equal(parsed.title, "Awakening Podcast");
+
+  const genericHostRss = `
+    <rss><channel>
+      <title>Generic Show</title>
+      <itunes:owner><itunes:email>support@podbean.com</itunes:email></itunes:owner>
+    </channel></rss>`;
+  assert.equal(parsePodcastRssFeed(genericHostRss).ownerEmail, null);
+
+  const anchorRss = `
+    <rss><channel>
+      <itunes:owner><itunes:email>noreply@anchor.fm</itunes:email></itunes:owner>
+    </channel></rss>`;
+  assert.equal(parsePodcastRssFeed(anchorRss).ownerEmail, null);
+});
+
+test("extractEmailFromGitHubEvents finds real author commit email and skips noreply/bots", () => {
+  const events = [
+    {
+      type: "PushEvent",
+      payload: {
+        commits: [
+          { author: { name: "dependabot[bot]", email: "49699333+dependabot[bot]@users.noreply.github.com" } },
+          { author: { name: "Jane Doe", email: "janedoe@users.noreply.github.com" } },
+          { author: { name: "Jane Doe", email: "jane@acme.dev" } },
+        ],
+      },
+    },
+  ];
+  assert.equal(
+    extractEmailFromGitHubEvents(events, "janedoe", "Jane Doe"),
+    "jane@acme.dev"
+  );
+  assert.equal(
+    extractEmailFromGitHubEvents(
+      [
+        {
+          type: "PushEvent",
+          payload: {
+            commits: [{ author: { name: "Jane Doe", email: "12345+janedoe@users.noreply.github.com" } }],
+          },
+        },
+      ],
+      "janedoe",
+      "Jane Doe"
+    ),
+    null
+  );
+});
+
+test("isLinkInBioUrl and isThirdPartyLinkedInPostTitle classify hubs and third-party posts", () => {
+  assert.equal(isLinkInBioUrl("https://bio.link/podcaster"), true);
+  assert.equal(isLinkInBioUrl("https://linktr.ee/someone"), true);
+  assert.equal(isLinkInBioUrl("https://beacons.ai/creator"), true);
+  assert.equal(isLinkInBioUrl("https://roycoughlan.com"), false);
+  assert.equal(isLinkInBioUrl("https://bio.link/"), false);
+
+  assert.equal(
+    isThirdPartyLinkedInPostTitle(
+      "Roy Coughlan PMP DTM - The Authority Alliance | LinkedIn | Stephen P.",
+      "Roy Coughlan"
+    ),
+    true
+  );
+  assert.equal(
+    isThirdPartyLinkedInPostTitle(
+      "Roy Coughlan - Podcast Coach | LinkedIn",
+      "Roy Coughlan"
+    ),
+    false
+  );
 });

@@ -24,10 +24,12 @@ import { isPlausiblePersonName } from "./person-name.ts";
 import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import {
   buildNameCompanySerperQueries,
+  discoverPodcastOwnerContacts,
   expandFirstNameVariants,
   extractCompanyFromHeadline,
   extractLinkedInAnchorFromSerperResult,
   extractPhoneFromSnippet,
+  fetchGitHubCommitEmail,
   fetchGitHubProfile,
   fetchLinkedInProfile,
   fetchXUserProfile,
@@ -63,7 +65,9 @@ import {
   isMarketplaceOrPlatformName,
   isPlaceholderIdentityValue,
   isSocialPlatformDomain,
+  isThirdPartyLinkedInPostTitle,
   normalizeCitationUrl,
+  normalizePersonSearchName,
   promoteVerifiedSocialsFromCitations,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
@@ -71,14 +75,18 @@ import {
 } from "./utils.ts";
 import {
   classifySocialUrl,
+  expandLinkInBioHub,
+  extractBookingUrl,
   extractCanonicalSocialProfiles,
   extractJsonLdPeople,
   extractPublicPhone,
+  fetchPageWithJinaFallback,
+  isLinkInBioUrl,
   mergeLeadSocials,
   selectHighSignalInternalPages,
 } from "./web-enrichment.ts";
 
-const RESEARCH_DEADLINE_MS = 18_500;
+const RESEARCH_DEADLINE_MS = 21_000;
 
 function extractExecutiveHeadlineFromCitation(
   text: string,
@@ -133,26 +141,26 @@ export function buildDossierCacheKey(
 ): string {
   if (hints.linkedinUrl) {
     const slug = hints.linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "").toLowerCase();
-    if (slug) return `v6:li:${slug}`;
+    if (slug) return `v7:li:${slug}`;
   }
   if (hints.xHandle) {
-    return `v6:x:${hints.xHandle.toLowerCase()}`;
+    return `v7:x:${hints.xHandle.toLowerCase()}`;
   }
   if (hints.githubUsername) {
-    return `v6:gh:${hints.githubUsername.toLowerCase()}`;
+    return `v7:gh:${hints.githubUsername.toLowerCase()}`;
   }
   if (hints.explicitEmail) {
-    return `v6:em:${hints.explicitEmail.toLowerCase()}`;
+    return `v7:em:${hints.explicitEmail.toLowerCase()}`;
   }
   if (hints.nameHint && (hints.companyHint || hints.domain)) {
     const comp = (hints.domain || hints.companyHint || "").toLowerCase().trim();
-    return `v6:person:${hints.nameHint.toLowerCase()}|${comp}`;
+    return `v7:person:${hints.nameHint.toLowerCase()}|${comp}`;
   }
   if (hints.domain) {
-    return `v6:domain:${hints.domain.toLowerCase()}`;
+    return `v7:domain:${hints.domain.toLowerCase()}`;
   }
   if (hints.redditHandle) {
-    return `v6:rd:${hints.redditHandle.toLowerCase()}`;
+    return `v7:rd:${hints.redditHandle.toLowerCase()}`;
   }
   const fallbackSeed = (leadAuthor || hints.rawPrompt).toLowerCase().trim();
   const digest = crypto
@@ -160,7 +168,7 @@ export function buildDossierCacheKey(
     .update(fallbackSeed)
     .digest("hex")
     .slice(0, 16);
-  return `v6:q:${digest}`;
+  return `v7:q:${digest}`;
 }
 
 function addCitation(
@@ -416,6 +424,22 @@ export async function runLeadResearchWaterfall(params: {
   let relationshipType: RelationshipType | null = null;
   let alternateNames: string[] = [];
   let skillsOrTools: string[] = [];
+  let bookingUrl: string | null = null;
+  const parsedInputName = normalizePersonSearchName(
+    hints.nameHint || selectedCand?.fullName || ""
+  );
+  const nicknameHint = hints.nickname || parsedInputName.nickname || null;
+  const credentialHints =
+    hints.credentials && hints.credentials.length > 0
+      ? hints.credentials
+      : parsedInputName.credentials;
+  if (parsedInputName.cleanFullName) {
+    hints.nameHint = parsedInputName.cleanFullName;
+  }
+  if (nicknameHint && !alternateNames.includes(nicknameHint)) {
+    alternateNames.push(nicknameHint);
+  }
+  let podcastDiscovered = false;
   const steps: ResearchTraceStep[] = [];
 
   const emitStep = (step: ResearchTraceStep) => {
@@ -1203,7 +1227,8 @@ export async function runLeadResearchWaterfall(params: {
       if (
         isRichMediaOrPost &&
         !recentSignals.some((s) => s.url === hit.link) &&
-        recentSignals.length < 4
+        recentSignals.length < 4 &&
+        !isThirdPartyLinkedInPostTitle(hit.title, fullName)
       ) {
         const mediaSource = lowerLink.includes("youtube.com") || lowerLink.includes("youtu.be")
           ? "YouTube"
@@ -1578,6 +1603,180 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
+  // Run free OSINT expanders (Link-in-Bio Hubs + Apple Podcasts RSS + GitHub Commit-Email Miner) in parallel!
+  const allCandidateHubUrls = new Set<string>();
+  for (const u of allKnownHitUrls) {
+    if (isLinkInBioUrl(u)) allCandidateHubUrls.add(u);
+  }
+  if (groundingRes?.summaryText) {
+    for (const m of groundingRes.summaryText.matchAll(
+      /https?:\/\/[a-zA-Z0-9._~:/?#[\]@!$&'*+,;=-]+/g
+    )) {
+      const cleaned = m[0].replace(/[).,;'"\]>]+$/, "");
+      if (isLinkInBioUrl(cleaned)) allCandidateHubUrls.add(cleaned);
+      if (!bookingUrl) {
+        const bk = extractBookingUrl(cleaned);
+        if (bk) bookingUrl = bk;
+      }
+    }
+  }
+  if (socials.website && isLinkInBioUrl(socials.website)) {
+    allCandidateHubUrls.add(socials.website);
+  }
+
+  const podcastCueRe =
+    /\b(?:podcast\w*|podfather|host|speaker|author|coach|episodes|show)\b/i;
+  const shouldRunPodcastLookup = Boolean(
+    (fullName || hints.nameHint) &&
+      podcastCueRe.test(
+        [
+          input.prompt,
+          nicknameHint ?? "",
+          headline ?? "",
+          groundingRes?.summaryText ?? "",
+          allSerperResults
+            .flatMap((b) => b.hits.slice(0, 4))
+            .map((h) => `${h.title} ${h.snippet}`)
+            .join(" "),
+        ].join(" ")
+      )
+  );
+
+  const ghUsernameForCommitMine =
+    githubContext?.username ||
+    socials.github?.match(/github\.com\/([a-zA-Z0-9-]{1,39})/i)?.[1] ||
+    null;
+  const shouldMineGitHubCommits = Boolean(
+    ghUsernameForCommitMine &&
+      !collectedEmails.some((e) => e.source === "GitHub profile")
+  );
+
+  const [hubResults, podcastRes, ghCommitEmail] = await Promise.all([
+    allCandidateHubUrls.size > 0
+      ? Promise.all(
+          [...allCandidateHubUrls]
+            .slice(0, 2)
+            .map((hubUrl) =>
+              withTimeout(expandLinkInBioHub(hubUrl), 5_500, null)
+            )
+        )
+      : Promise.resolve([]),
+    shouldRunPodcastLookup
+      ? withTimeout(
+          discoverPodcastOwnerContacts(
+            fullName || hints.nameHint!,
+            nicknameHint
+          ),
+          5_500,
+          null
+        )
+      : Promise.resolve(null),
+    shouldMineGitHubCommits && ghUsernameForCommitMine
+      ? withTimeout(
+          fetchGitHubCommitEmail(ghUsernameForCommitMine, fullName),
+          3_800,
+          null
+        )
+      : Promise.resolve(null),
+  ]);
+
+  const secondaryOwnedUrls: string[] = [];
+  for (const hub of hubResults) {
+    if (!hub) continue;
+    socials = mergeLeadSocials(socials, hub.socials);
+    if (!bookingUrl && hub.bookingUrl) bookingUrl = hub.bookingUrl;
+    for (const site of hub.websites) {
+      if (isMarketplaceOrPlatformDomain(site)) continue;
+      if (!secondaryOwnedUrls.includes(site)) secondaryOwnedUrls.push(site);
+      if (!discoveredPersonalSiteUrls.includes(site)) {
+        discoveredPersonalSiteUrls.push(site);
+      }
+      if (!companyDomain && !isSocialPlatformDomain(site)) {
+        try {
+          const h = new URL(site).hostname.toLowerCase().replace(/^www\./, "");
+          if (h && !isMarketplaceOrPlatformDomain(h)) {
+            companyDomain = h;
+          }
+        } catch {
+          // ignore invalid URL
+        }
+      }
+    }
+    for (const em of hub.emails) {
+      const dom = em.split("@")[1] ?? "";
+      if (
+        !isPlaceholderOrJunkEmail(em) &&
+        !isMarketplaceOrPlatformDomain(dom) &&
+        !collectedEmails.some((e) => e.email === em)
+      ) {
+        collectedEmails.push({
+          email: em,
+          status: "public",
+          source: "Link-in-bio hub",
+          sourceUrl: null,
+          isGeneric: isGenericRoleEmail(em),
+        });
+      }
+    }
+  }
+
+  if (podcastRes) {
+    if (podcastRes.emails.length > 0 || podcastRes.podcastUrl) {
+      podcastDiscovered = true;
+    }
+    if (podcastRes.podcastUrl && !socials.podcast) {
+      socials = mergeLeadSocials(socials, { podcast: podcastRes.podcastUrl });
+    }
+    for (const em of podcastRes.emails) {
+      if (!collectedEmails.some((e) => e.email === em.email)) {
+        collectedEmails.push(em);
+      }
+    }
+    for (const site of podcastRes.websites) {
+      if (isMarketplaceOrPlatformDomain(site)) continue;
+      if (!secondaryOwnedUrls.includes(site)) secondaryOwnedUrls.push(site);
+      if (!companyDomain) {
+        try {
+          const h = new URL(site).hostname.toLowerCase().replace(/^www\./, "");
+          if (h && !isMarketplaceOrPlatformDomain(h)) companyDomain = h;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (podcastRes.podcastUrl) {
+      addCitation(citations, {
+        title: podcastRes.showTitles[0] || "Podcast",
+        url: podcastRes.podcastUrl,
+        kind: "web",
+      });
+    }
+  }
+
+  if (
+    ghCommitEmail &&
+    !collectedEmails.some((e) => e.email === ghCommitEmail)
+  ) {
+    collectedEmails.push({
+      email: ghCommitEmail,
+      status: "public",
+      source: "GitHub commit",
+      sourceUrl: socials.github ?? null,
+      isGeneric: isGenericRoleEmail(ghCommitEmail),
+    });
+  }
+
+  // Normalize fullName so parenthetical nicknames & credentials never poison displays or email patterns
+  if (fullName) {
+    const cleanFull = normalizePersonSearchName(fullName);
+    if (cleanFull.cleanFullName) {
+      fullName = cleanFull.cleanFullName;
+    }
+    if (cleanFull.nickname && !alternateNames.includes(cleanFull.nickname)) {
+      alternateNames.push(cleanFull.nickname);
+    }
+  }
+
   // Promote verified marketplace, video & social profile URLs from corroborated citations FIRST
   socials = promoteVerifiedSocialsFromCitations({
     socials,
@@ -1675,6 +1874,18 @@ export async function runLeadResearchWaterfall(params: {
           },
         ]
       : []),
+    ...(shouldRunPodcastLookup || podcastDiscovered || socials.podcast
+      ? [
+          {
+            id: "podcast" as const,
+            label: "Podcast",
+            state:
+              podcastDiscovered || socials.podcast
+                ? ("found" as const)
+                : ("checked" as const),
+          },
+        ]
+      : []),
     ...(socials.instagram
       ? [{ id: "instagram" as const, label: "Instagram", state: "found" as const }]
       : []),
@@ -1734,36 +1945,49 @@ export async function runLeadResearchWaterfall(params: {
     primarySiteUrl &&
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 5_500
   ) {
-    const personalPortfolioToCrawl = discoveredPersonalSiteUrls.find(
-      (u) => u.replace(/\/+$/, "").toLowerCase() !== primarySiteUrl.replace(/\/+$/, "").toLowerCase()
+    const personalPortfolioToCrawl = [
+      ...secondaryOwnedUrls,
+      ...discoveredPersonalSiteUrls,
+    ].find(
+      (u) =>
+        !isMarketplaceOrPlatformDomain(u) &&
+        !isLinkInBioUrl(u) &&
+        u.replace(/\/+$/, "").toLowerCase() !==
+          primarySiteUrl.replace(/\/+$/, "").toLowerCase()
     );
-    const [homepageRes, personalSiteRes, rdapRes] = await Promise.all([
-      withTimeout(
-        safeFetchPublicUrl(primarySiteUrl, {
-          timeoutMs: 3_800,
-          headers: {
-            "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
-            Accept: "text/html",
-          },
-        }).catch(() => null),
-        4_000,
-        null
-      ),
+    const [homepageJinaRes, personalJinaRes, rdapRes] = await Promise.all([
+      withTimeout(fetchPageWithJinaFallback(primarySiteUrl), 5_500, null),
       personalPortfolioToCrawl
         ? withTimeout(
-            safeFetchPublicUrl(personalPortfolioToCrawl, {
-              timeoutMs: 3_800,
-              headers: {
-                "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
-                Accept: "text/html",
-              },
-            }).catch(() => null),
-            4_000,
+            fetchPageWithJinaFallback(personalPortfolioToCrawl),
+            5_500,
             null
           )
         : Promise.resolve(null),
       withTimeout(lookupDomainRdap(primarySiteUrl), 4_000, null),
     ]);
+
+    const homepageRes = homepageJinaRes
+      ? {
+          status: 200,
+          url: homepageJinaRes.url,
+          bodyText: homepageJinaRes.text,
+        }
+      : null;
+    const personalSiteRes = personalJinaRes
+      ? {
+          status: 200,
+          url: personalJinaRes.url,
+          bodyText: personalJinaRes.text,
+        }
+      : null;
+
+    if (homepageRes && !bookingUrl) {
+      bookingUrl = extractBookingUrl(homepageRes.bodyText);
+    }
+    if (personalSiteRes && !bookingUrl) {
+      bookingUrl = extractBookingUrl(personalSiteRes.bodyText);
+    }
 
     if (
       personalSiteRes &&
@@ -1942,21 +2166,60 @@ export async function runLeadResearchWaterfall(params: {
     knownUrls: allKnownUrlsForGate,
   });
 
-  // Never keep unverified pattern emails on marketplace/platform domains!
+  // Never keep unverified pattern emails on marketplace/platform domains OR third-party personal emails (e.g. david@edgestudio.com for Roy Coughlan!)
+  const ownerMatchTokens = new Set<string>();
+  for (const tok of (fullName ?? "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (tok.length >= 3) ownerMatchTokens.add(tok);
+  }
+  for (const alt of alternateNames) {
+    for (const tok of alt.toLowerCase().split(/[^a-z0-9]+/)) {
+      if (tok.length >= 4 && !/^(?:the|and|for)$/.test(tok)) {
+        ownerMatchTokens.add(tok);
+      }
+    }
+  }
+  const ownedDomainSet = new Set<string>();
+  if (companyDomain) ownedDomainSet.add(companyDomain.toLowerCase().replace(/^www\./, ""));
+  for (const siteUrl of secondaryOwnedUrls) {
+    try {
+      ownedDomainSet.add(new URL(siteUrl).hostname.toLowerCase().replace(/^www\./, ""));
+    } catch {
+      // ignore
+    }
+  }
+
   const filteredInitialEmails = collectedEmails.filter((em) => {
-    const dom = em.email.split("@")[1] ?? "";
+    const [local = "", dom = ""] = em.email.toLowerCase().split("@");
+    const cleanDom = dom.replace(/^www\./, "");
     if (
-      isMarketplaceOrPlatformDomain(dom) &&
+      isMarketplaceOrPlatformDomain(cleanDom) &&
       em.status === "pattern" &&
       !allowCorporateGuessing
     ) {
       return false;
     }
     if (
-      isMarketplaceOrPlatformDomain(dom) &&
+      isMarketplaceOrPlatformDomain(cleanDom) &&
       relationshipType !== "employee"
     ) {
       return false;
+    }
+    // Strict third-party personal email guard: drop e.g. david@edgestudio.com when researching Roy Coughlan!
+    if (
+      em.source !== "Provided input" &&
+      em.source !== "Podcast RSS" &&
+      em.source !== "GitHub profile" &&
+      em.source !== "GitHub commit" &&
+      ownerMatchTokens.size > 0 &&
+      !ownedDomainSet.has(cleanDom) &&
+      !isGenericRoleEmail(em.email)
+    ) {
+      const localMatchesOwner = [...ownerMatchTokens].some(
+        (tok) => local.includes(tok) || cleanDom.includes(tok)
+      );
+      if (!localMatchesOwner) {
+        return false;
+      }
     }
     return true;
   });
@@ -2044,14 +2307,18 @@ export async function runLeadResearchWaterfall(params: {
         companyHomepageTitle
       );
 
-  // Final homonym purge & strict normalized URL deduplication on sources
+  // Final homonym purge & filter out third-party LinkedIn posts (e.g. "Stephen P.")
   const cleanCitations = deduplicateSources(
-    citations.filter((citation) =>
-      isCandidateSourceConsistentWithAnchor(
-        { url: citation.url, title: citation.title },
-        anchor
-      )
+    citations.filter(
+      (citation) =>
+        isCandidateSourceConsistentWithAnchor(
+          { url: citation.url, title: citation.title },
+          anchor
+        ) && !isThirdPartyLinkedInPostTitle(citation.title, fullName)
     )
+  );
+  const cleanRecentSignals = recentSignals.filter(
+    (sig) => !isThirdPartyLinkedInPostTitle(sig.text, fullName)
   );
 
   const deterministicBrief = buildDeterministicBriefMarkdown({
@@ -2098,6 +2365,7 @@ export async function runLeadResearchWaterfall(params: {
     ...(relationshipType ? { relationshipType } : {}),
     ...(alternateNames.length > 0 ? { alternateNames } : {}),
     ...(skillsOrTools.length > 0 ? { skillsOrTools } : {}),
+    ...(bookingUrl ? { bookingUrl } : {}),
     bioSummary: buildDeterministicSummary({
       fullName: safeFullName,
       headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
@@ -2113,7 +2381,7 @@ export async function runLeadResearchWaterfall(params: {
     whatsappUrl: buildWhatsAppUrl(phone),
     socials,
     ...(Object.keys(companySocials).length > 0 ? { companySocials } : {}),
-    recentSignals: recentSignals.slice(0, 4),
+    recentSignals: cleanRecentSignals.slice(0, 4),
     outreachHooks: buildGroundedDeterministicHooks({
       fullName,
       headline: cleanHeadline,
@@ -2121,7 +2389,7 @@ export async function runLeadResearchWaterfall(params: {
       companyDomain,
       websiteSnapshot,
       githubRepos: githubContext?.topRepos,
-      recentSignals,
+      recentSignals: cleanRecentSignals,
       leadContext: input.leadContext,
     }),
     sources: cleanCitations.slice(0, 8),
@@ -2159,7 +2427,9 @@ export async function runLeadResearchWaterfall(params: {
     location: baseDossier.location,
     relationshipType: baseDossier.relationshipType ?? null,
     alternateNames: baseDossier.alternateNames ?? [],
+    credentials: credentialHints,
     skillsOrTools: baseDossier.skillsOrTools ?? [],
+    bookingUrl: baseDossier.bookingUrl ?? null,
     groundedReport: groundingRes?.summaryText?.slice(0, 1200) ?? null,
     emailCount: baseDossier.emails.length,
     phone: baseDossier.phone ?? null,

@@ -26,6 +26,7 @@ import type {
 import {
   areNameTokensFuzzyMatch,
   normalizeCitationUrl,
+  normalizePersonSearchName,
   sanitizeCompanyNameForEmployer,
 } from "./utils.ts";
 import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
@@ -110,6 +111,8 @@ export interface ParsedEntityHints {
   domain: string | null;
   websiteUrl: string | null;
   nameHint: string | null;
+  nickname?: string | null;
+  credentials?: string[];
   companyHint: string | null;
   displayLabel: string;
   ambiguousPrompt: boolean;
@@ -382,6 +385,30 @@ export function parseEntityHints(
     }
   }
 
+  let nickname: string | null = null;
+  let credentials: string[] = [];
+  if (nameHint) {
+    const norm = normalizePersonSearchName(nameHint);
+    if (norm.cleanFullName) nameHint = norm.cleanFullName;
+    if (norm.nickname) nickname = norm.nickname;
+    if (norm.credentials.length > 0) credentials = norm.credentials;
+  } else {
+    const rawNorm = normalizePersonSearchName(
+      strippedForName
+        .replace(/\b(?:linkedin|email|contact|company|domain)\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+    );
+    if (
+      rawNorm.cleanFullName &&
+      isPlausiblePersonName(rawNorm.cleanFullName)
+    ) {
+      nameHint = rawNorm.cleanFullName;
+      nickname = rawNorm.nickname;
+      credentials = rawNorm.credentials;
+    }
+  }
+
   const wordTokens = strippedForName.split(" ").filter(Boolean);
   const hasDirectAnchor = Boolean(
     linkedinUrl ||
@@ -441,6 +468,8 @@ export function parseEntityHints(
     domain,
     websiteUrl,
     nameHint,
+    ...(nickname ? { nickname } : {}),
+    ...(credentials.length > 0 ? { credentials } : {}),
     companyHint,
     displayLabel,
     ambiguousPrompt,
@@ -2040,4 +2069,309 @@ export async function searchPersonWithGoogleGrounding(
   }
 
   return null;
+}
+
+const PODCAST_HOST_SUPPORT_DOMAINS = new Set([
+  "podbean.com",
+  "anchor.fm",
+  "buzzsprout.com",
+  "libsyn.com",
+  "transistor.fm",
+  "spotify.com",
+  "apple.com",
+  "spreaker.com",
+  "captivate.fm",
+  "simplecast.com",
+  "megaphone.fm",
+  "audioboom.com",
+  "podomatic.com",
+  "redcircle.com",
+  "acast.com",
+  "omnycontent.com",
+  "soundcloud.com",
+  "castos.com",
+  "pinecast.com",
+  "rss.com",
+  "zencastr.com",
+]);
+
+function isGenericPodcastHostEmail(email: string): boolean {
+  const parts = email.toLowerCase().trim().split("@");
+  if (parts.length !== 2) return true;
+  const [local, domain] = parts;
+  if (!local || !domain) return true;
+  if (
+    /^(?:podcasts?@spotify\.com|support@podbean\.com|noreply@anchor\.fm)$/i.test(
+      email
+    )
+  ) {
+    return true;
+  }
+  for (const host of PODCAST_HOST_SUPPORT_DOMAINS) {
+    if (domain === host || domain.endsWith(`.${host}`)) {
+      if (
+        /^(?:support|help|noreply|no-reply|donotreply|podcasts|info|contact|abuse|privacy|legal|billing|admin|team)$/.test(
+          local
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function parsePodcastRssFeed(xml: string): {
+  ownerEmail: string | null;
+  channelLink: string | null;
+  title: string | null;
+} {
+  const ownerBlock =
+    xml.match(/<itunes:owner>([\s\S]*?)<\/itunes:owner>/i)?.[1] ?? "";
+  const rawEmail =
+    ownerBlock.match(
+      /<itunes:email>\s*(?:<!\[CDATA\[)?([^<\]]+)(?:\]\]>)?\s*<\/itunes:email>/i
+    )?.[1] ??
+    xml.match(
+      /<itunes:email>\s*(?:<!\[CDATA\[)?([^<\]]+)(?:\]\]>)?\s*<\/itunes:email>/i
+    )?.[1] ??
+    null;
+
+  let ownerEmail: string | null = null;
+  if (rawEmail) {
+    const clean = rawEmail.trim().toLowerCase();
+    if (
+      /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i.test(clean) &&
+      !isPlaceholderOrJunkEmail(clean) &&
+      !isGenericPodcastHostEmail(clean)
+    ) {
+      ownerEmail = clean;
+    }
+  }
+
+  const channelHeader = xml.slice(0, Math.min(xml.length, 6000));
+  const rawLink = channelHeader.match(
+    /<link>\s*(?:<!\[CDATA\[)?(https?:\/\/[^<\]]+)(?:\]\]>)?\s*<\/link>/i
+  )?.[1];
+  const rawTitle = channelHeader.match(
+    /<title>\s*(?:<!\[CDATA\[)?([^<\]]+)(?:\]\]>)?\s*<\/title>/i
+  )?.[1];
+
+  return {
+    ownerEmail,
+    channelLink: rawLink ? rawLink.trim() : null,
+    title: rawTitle ? cleanText(rawTitle).slice(0, 120) : null,
+  };
+}
+
+export async function discoverPodcastOwnerContacts(
+  fullName: string,
+  nickname?: string | null
+): Promise<{
+  emails: DiscoveredEmail[];
+  websites: string[];
+  podcastUrl: string | null;
+  showTitles: string[];
+}> {
+  const cleanName = cleanText(fullName);
+  if (!cleanName) {
+    return { emails: [], websites: [], podcastUrl: null, showTitles: [] };
+  }
+
+  const searchTerms = [cleanName];
+  if (nickname && nickname.length >= 3) {
+    searchTerms.push(nickname);
+  }
+
+  const matchedShows: Array<{
+    collectionName: string;
+    artistName: string;
+    feedUrl: string;
+    collectionViewUrl?: string;
+  }> = [];
+  const seenFeeds = new Set<string>();
+
+  const nameTokens = cleanName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3);
+  const nickLower = nickname?.toLowerCase().trim() || "";
+
+  await Promise.all(
+    searchTerms.slice(0, 2).map(async (term) => {
+      try {
+        const res = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(
+            term
+          )}&entity=podcast&limit=5`,
+          {
+            signal: AbortSignal.timeout(4_000),
+            headers: { Accept: "application/json" },
+          }
+        );
+        if (!res.ok) return;
+        const payload = (await res.json()) as {
+          results?: Array<{
+            collectionName?: string;
+            artistName?: string;
+            feedUrl?: string;
+            collectionViewUrl?: string;
+          }>;
+        };
+        for (const item of payload.results ?? []) {
+          if (!item.feedUrl || seenFeeds.has(item.feedUrl)) continue;
+          const hay =
+            `${item.artistName ?? ""} ${item.collectionName ?? ""}`.toLowerCase();
+          const nameHits = nameTokens.filter((t) => hay.includes(t)).length;
+          const matchesNick = Boolean(nickLower && hay.includes(nickLower));
+          if (nameHits >= Math.min(2, nameTokens.length) || matchesNick) {
+            seenFeeds.add(item.feedUrl);
+            matchedShows.push({
+              collectionName: item.collectionName || "Podcast",
+              artistName: item.artistName || cleanName,
+              feedUrl: item.feedUrl,
+              collectionViewUrl: item.collectionViewUrl,
+            });
+          }
+        }
+      } catch {
+        // Non-blocking
+      }
+    })
+  );
+
+  const emails: DiscoveredEmail[] = [];
+  const websites: string[] = [];
+  const showTitles: string[] = [];
+  const podcastUrl = matchedShows[0]?.collectionViewUrl ?? null;
+
+  await Promise.all(
+    matchedShows.slice(0, 2).map(async (show) => {
+      try {
+        const rssRes = await safeFetchPublicUrl(show.feedUrl, {
+          timeoutMs: 4_500,
+          maxBytes: 180 * 1024,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+            Accept: "application/rss+xml, application/xml, text/xml, */*",
+          },
+        });
+        if (!rssRes.bodyText) return;
+        const parsed = parsePodcastRssFeed(rssRes.bodyText);
+        showTitles.push(parsed.title || show.collectionName);
+        if (parsed.ownerEmail) {
+          emails.push({
+            email: parsed.ownerEmail,
+            status: "public",
+            source: "Podcast RSS",
+            sourceUrl: show.collectionViewUrl || show.feedUrl,
+            isGeneric: isGenericRoleEmail(parsed.ownerEmail),
+          });
+        }
+        if (parsed.channelLink) {
+          websites.push(parsed.channelLink);
+        }
+      } catch {
+        // Non-blocking
+      }
+    })
+  );
+
+  return {
+    emails,
+    websites: [...new Set(websites)].slice(0, 4),
+    podcastUrl,
+    showTitles: [...new Set(showTitles)].slice(0, 3),
+  };
+}
+
+export function extractEmailFromGitHubEvents(
+  events: unknown[],
+  username: string,
+  fullName?: string | null
+): string | null {
+  const userLower = username.trim().toLowerCase();
+  const fullTokens = (fullName ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3);
+
+  for (const event of events) {
+    if (!event || typeof event !== "object") continue;
+    const rec = event as {
+      type?: string;
+      payload?: {
+        commits?: Array<{
+          author?: { name?: string; email?: string };
+        }>;
+      };
+    };
+    if (rec.type !== "PushEvent" || !Array.isArray(rec.payload?.commits)) {
+      continue;
+    }
+    for (const commit of rec.payload.commits) {
+      const email =
+        typeof commit?.author?.email === "string"
+          ? commit.author.email.trim().toLowerCase()
+          : "";
+      const authorName =
+        typeof commit?.author?.name === "string"
+          ? commit.author.name.trim().toLowerCase()
+          : "";
+      if (!email || !email.includes("@")) continue;
+      if (
+        /users\.noreply\.github\.com|dependabot|github-actions|\[bot\]|noreply|no-reply/i.test(
+          email
+        )
+      ) {
+        continue;
+      }
+      if (isPlaceholderOrJunkEmail(email)) continue;
+
+      const matchesOwner =
+        authorName.includes(userLower) ||
+        email.includes(userLower) ||
+        (fullTokens.length > 0 &&
+          fullTokens.some(
+            (tok) => authorName.includes(tok) || email.includes(tok)
+          ));
+      if (matchesOwner) {
+        return email;
+      }
+    }
+  }
+  return null;
+}
+
+export async function fetchGitHubCommitEmail(
+  username: string,
+  fullName?: string | null
+): Promise<string | null> {
+  const cleanUser = username.trim().replace(/^@/, "");
+  if (!cleanUser) return null;
+  try {
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "FindLeads-Research",
+    };
+    const token = process.env.GITHUB_TOKEN?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `https://api.github.com/users/${encodeURIComponent(
+        cleanUser
+      )}/events/public?per_page=15`,
+      {
+        signal: AbortSignal.timeout(3_500),
+        headers,
+      }
+    );
+    if (!res.ok) return null;
+    const events = (await res.json()) as unknown;
+    if (!Array.isArray(events)) return null;
+    return extractEmailFromGitHubEvents(events, cleanUser, fullName);
+  } catch {
+    return null;
+  }
 }

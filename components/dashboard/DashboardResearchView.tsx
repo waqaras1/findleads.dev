@@ -9,6 +9,7 @@ import {
   BehanceIcon,
   BlueskyIcon,
   BookmarkIcon,
+  CalendarBookIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -25,6 +26,7 @@ import {
   LockIcon,
   MailIcon,
   MailVerifyIcon,
+  PodcastIcon,
   RedditIcon,
   RefreshIcon,
   SpotifyIcon,
@@ -343,6 +345,8 @@ function TracePlatformIcon({
       return <XIcon tone="light" className={className} />;
     case "github":
       return <GitHubIcon className={className} />;
+    case "podcast":
+      return <PodcastIcon className={className} />;
     case "mail":
       return <MailVerifyIcon className={className} />;
     default:
@@ -360,6 +364,8 @@ function getDossierAnchorUrl(dossier: LeadDossier | null): string | null {
     dossier.socials.youtube ||
     dossier.socials.x ||
     dossier.socials.github ||
+    dossier.socials.podcast ||
+    dossier.socials.skool ||
     dossier.socials.website ||
     (dossier.companyDomain ? `https://${dossier.companyDomain}` : null)
   );
@@ -695,6 +701,20 @@ export function DashboardResearchView({
         id: "tiktok",
         label: ttHandle.startsWith("@") ? ttHandle : "TikTok",
         href: activeDossier.socials.tiktok,
+      });
+    }
+    if (activeDossier.socials.podcast) {
+      items.push({
+        id: "podcast",
+        label: "Podcast",
+        href: activeDossier.socials.podcast,
+      });
+    }
+    if (activeDossier.socials.skool) {
+      items.push({
+        id: "skool",
+        label: "Skool",
+        href: activeDossier.socials.skool,
       });
     }
     if (activeDossier.socials.bluesky) {
@@ -2082,19 +2102,20 @@ export function DashboardResearchView({
   // =========================================================================
   // STATE 3: CLAUDE ARTIFACTS SPLIT VIEW (Left Chat + Right Dossier Panel)
   // =========================================================================
+  const CHANNEL_PRIORITY: Record<string, number> = {
+    linkedin: 1,
+    fiverr: 2,
+    upwork: 3,
+    x: 4,
+    github: 5,
+    youtube: 6,
+    instagram: 7,
+    facebook: 8,
+    website: 9,
+  };
   const availableOutreachChannels = profileLinks
-    .filter(
-      (p) =>
-        p.id === "linkedin" ||
-        p.id === "fiverr" ||
-        p.id === "upwork" ||
-        p.id === "x" ||
-        p.id === "instagram" ||
-        p.id === "facebook" ||
-        p.id === "youtube" ||
-        p.id === "github" ||
-        p.id === "website"
-    )
+    .filter((p) => p.id in CHANNEL_PRIORITY)
+    .sort((a, b) => (CHANNEL_PRIORITY[a.id] ?? 99) - (CHANNEL_PRIORITY[b.id] ?? 99))
     .map((p) =>
       p.id === "fiverr"
         ? "Fiverr"
@@ -2309,6 +2330,10 @@ export function DashboardResearchView({
                             <DribbbleIcon className="h-3 w-3 text-zinc-200" />
                           ) : profile.id === "tiktok" ? (
                             <TikTokIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "podcast" ? (
+                            <PodcastIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "skool" ? (
+                            <GlobeIcon className="h-3 w-3 text-zinc-200" />
                           ) : profile.id === "x" ? (
                             <XIcon tone="light" className="h-3 w-3" />
                           ) : profile.id === "github" ? (
@@ -2348,6 +2373,18 @@ export function DashboardResearchView({
                             className="h-3.5 w-3.5"
                           />
                           <span>{activeDossier.companyDomain}</span>
+                        </a>
+                      )}
+
+                      {activeDossier.bookingUrl && (
+                        <a
+                          href={activeDossier.bookingUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111114] px-3 py-1 text-[12px] font-medium text-zinc-200 transition-colors hover:border-[#10B981]/45 hover:text-white"
+                        >
+                          <CalendarBookIcon className="h-3 w-3 text-[#10B981]" />
+                          <span>Book Call</span>
                         </a>
                       )}
                     </div>

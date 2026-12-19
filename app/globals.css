@@ -544,6 +544,44 @@ textarea:-webkit-autofill:focus {
   }
 }
 
+.fl-specular-rim {
+  position: relative;
+}
+
+.fl-specular-rim::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  pointer-events: none;
+  z-index: 20;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.16) 50%,
+    transparent 92%
+  );
+}
+
+.fl-specular-emerald {
+  position: relative;
+}
+
+.fl-specular-emerald::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  pointer-events: none;
+  z-index: 20;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(16, 185, 129, 0.55) 50%,
+    transparent 92%
+  );
+}
+
 .fl-scan-beam {
   animation: fl-scan-beam 1.8s ease-in-out infinite;
 }

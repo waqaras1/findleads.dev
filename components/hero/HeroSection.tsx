@@ -6,12 +6,8 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  ClaudeBurstIcon,
-  GeminiSparkIcon,
-  GoogleSearchIcon,
   HackerNewsIcon,
   LinkedInIcon,
-  OpenAIMarkIcon,
   PlatformIcon,
   RedditIcon,
   XIcon,
@@ -38,7 +34,7 @@ const SAMPLE_PRESETS = [
 const MICRO_PROOF_ITEMS = [
   "No signup required",
   "Real live threads",
-  "Free 3 leads + 1 contact lookup",
+  "3 free leads + 1 contact lookup",
 ] as const;
 
 const LEFT_SQUIRCLE_ITEMS: SquircleItem[] = [
@@ -435,7 +431,7 @@ export function HeroSection({
             ))}
           </div>
 
-          <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-400">
+          <ul className="mt-3.5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[12px] text-zinc-400">
             {MICRO_PROOF_ITEMS.map((item) => (
               <li key={item} className="inline-flex items-center gap-1.5">
                 <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
@@ -443,37 +439,6 @@ export function HeroSection({
               </li>
             ))}
           </ul>
-
-          <div className="mt-2.5 flex justify-center">
-            <div className="inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[12px] text-zinc-400">
-              <span className="text-zinc-500">Powered by</span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <GeminiSparkIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>Gemini 4</span>
-              </span>
-              <span aria-hidden="true" className="text-zinc-600">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <ClaudeBurstIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>Claude 5.5</span>
-              </span>
-              <span aria-hidden="true" className="text-zinc-600">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <OpenAIMarkIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>GPT-6.2</span>
-              </span>
-              <span aria-hidden="true" className="text-zinc-600">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                <GoogleSearchIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>Google Search</span>
-              </span>
-            </div>
-          </div>
         </div>
       </div>
     </section>

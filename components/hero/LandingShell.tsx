@@ -20,6 +20,13 @@ import { PricingSection } from "@/components/hero/PricingSection";
 import { ReplyStudioSection } from "@/components/hero/ReplyStudioSection";
 import { ContactAgentShowcase } from "@/components/landing/ContactAgentShowcase";
 import { PlatformPillarsStrip } from "@/components/landing/PlatformPillarsStrip";
+import {
+  CheckIcon,
+  ClaudeBurstIcon,
+  GeminiSparkIcon,
+  GoogleSearchIcon,
+  OpenAIMarkIcon,
+} from "@/components/icons/PlatformIcons";
 import { ReplyStudioDrawer } from "@/components/radar/ReplyStudioDrawer";
 import {
   identifyUser,
@@ -821,36 +828,49 @@ export function LandingShell() {
           onOpenPipeline={() => router.push("/dashboard?view=pipeline")}
           onOpenUpgrade={handleOpenUpgrade}
         />
-        <div className="relative mx-auto max-w-[1180px] border-white/[0.04] md:border-x">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none relative mt-16 h-px bg-white/[0.05]"
-          >
-            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
-            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+        <div className="relative mx-auto max-w-[1120px] border-white/[0.045] lg:border-x">
+          {/* Frontier Engine Trust Bar */}
+          <div className="mx-auto mt-6 max-w-[1040px] border-t border-white/[0.05] px-4 pt-5 pb-2 sm:px-6">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[12.5px] text-zinc-400">
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-zinc-500">
+                Multi-Model Engine
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
+                <GeminiSparkIcon className="h-[15px] w-[15px] shrink-0" />
+                <span>Gemini 4</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
+                <ClaudeBurstIcon className="h-[15px] w-[15px] shrink-0" />
+                <span>Claude 5.5</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
+                <OpenAIMarkIcon className="h-[15px] w-[15px] shrink-0" />
+                <span>GPT-6.2</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <GoogleSearchIcon className="h-[15px] w-[15px] shrink-0" />
+                <span>Live Google Search</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                <span>Live Mailbox Checks</span>
+              </span>
+            </div>
           </div>
 
-          <div className="relative">
+          <div className="relative mt-6 border-t border-white/[0.06]">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[300px]"
               style={{
                 background:
-                  "radial-gradient(ellipse 65% 260px at 50% 4%, rgba(16, 185, 129, 0.04), transparent 72%)",
+                  "radial-gradient(ellipse 65% 260px at 50% 4%, rgba(16, 185, 129, 0.045), transparent 72%)",
               }}
             />
             <ContactAgentShowcase isAuthenticated={Boolean(user)} />
           </div>
 
-          <div
-            aria-hidden="true"
-            className="pointer-events-none relative mt-20 h-px bg-white/[0.05]"
-          >
-            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
-            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
-          </div>
-
-          <div className="relative">
+          <div className="relative border-t border-white/[0.06]">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[280px]"
@@ -863,15 +883,7 @@ export function LandingShell() {
             <PlatformPillarsStrip />
           </div>
 
-          <div
-            aria-hidden="true"
-            className="pointer-events-none relative mt-20 h-px bg-white/[0.05]"
-          >
-            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
-            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
-          </div>
-
-          <div className="relative">
+          <div className="relative border-t border-white/[0.06]">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[300px]"
@@ -887,19 +899,13 @@ export function LandingShell() {
             />
           </div>
 
-          <div
-            aria-hidden="true"
-            className="pointer-events-none relative mt-12 h-px bg-white/[0.05]"
-          >
-            <span className="hidden md:block absolute -top-[4px] -left-[4px] h-[9px] w-[9px] border-l border-t border-white/[0.18]" />
-            <span className="hidden md:block absolute -top-[4px] -right-[4px] h-[9px] w-[9px] border-r border-t border-white/[0.18]" />
+          <div className="border-t border-white/[0.06]">
+            <ClosingCtaSection
+              isPro={isPro}
+              onFocusScanBar={handleFocusCommandBar}
+              onUpgradeClick={handleOpenUpgrade}
+            />
           </div>
-
-          <ClosingCtaSection
-            isPro={isPro}
-            onFocusScanBar={handleFocusCommandBar}
-            onUpgradeClick={handleOpenUpgrade}
-          />
         </div>
       </main>
       <Footer onOpenUpgrade={handleOpenUpgrade} />

@@ -1,23 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import {
-  InlinePlatformSquircle,
-  type SquircleItem,
-} from "@/components/hero/InlinePlatformSquircle";
 import { ScrollReveal } from "@/components/hero/ScrollReveal";
 import {
   EmeraldMetallicText,
   MetallicText,
-  SectionHeadline,
 } from "@/components/hero/SectionHeadline";
 import {
   ArrowRightIcon,
   CheckIcon,
   CopyIcon,
-  HackerNewsIcon,
   PlatformIcon,
-  RedditIcon,
 } from "@/components/icons/PlatformIcons";
 
 type ShowcaseToneId = "helpful_peer" | "founder_note" | "balanced_options";
@@ -37,21 +30,6 @@ interface ShowcasePlatformMeta {
   quote: string;
   drafts: Record<ShowcaseToneId, string>;
 }
-
-const HEADLINE_SQUIRCLE_ITEMS: SquircleItem[] = [
-  {
-    id: "reddit",
-    label: "Reddit",
-    render: () => <RedditIcon className="h-full w-full" />,
-  },
-  {
-    id: "hn",
-    label: "Hacker News",
-    surfaceClass:
-      "bg-[#FF6600] ring-1 ring-[#FF8533]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_-6px_rgba(0,0,0,0.75)]",
-    render: () => <HackerNewsIcon variant="monogram" className="h-full w-full" />,
-  },
-];
 
 const SHOWCASE_TONES: readonly ShowcaseToneMeta[] = [
   {
@@ -209,33 +187,30 @@ export function ReplyStudioSection({
     <section
       id="reply-studio"
       aria-labelledby="reply-studio-section-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-24 sm:px-6 sm:pt-28"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-16 sm:px-6 sm:pt-20"
     >
       <ScrollReveal>
-        <div className="text-center">
-          <SectionHeadline id="reply-studio-section-heading">
-            <MetallicText>Sound like a founder,</MetallicText>{" "}
-            <InlinePlatformSquircle
-              tilt="left"
-              initialDelayMs={300}
-              items={HEADLINE_SQUIRCLE_ITEMS}
-            />
-            <br className="hidden sm:block" />{" "}
-            <MetallicText>not a</MetallicText>{" "}
-            <EmeraldMetallicText>spam bot.</EmeraldMetallicText>
-          </SectionHeadline>
+        <div className="mx-auto mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-emerald-400/90">
+              02 / Human Outreach
+            </p>
+            <h2
+              id="reply-studio-section-heading"
+              className="mt-2.5 max-w-[560px] text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] sm:text-[38px]"
+            >
+              <MetallicText>Sound like a founder, not a</MetallicText>{" "}
+              <EmeraldMetallicText>spam bot.</EmeraldMetallicText>
+            </h2>
+          </div>
 
-          <p className="mx-auto mt-3 max-w-[540px] text-balance text-center text-[15px] leading-relaxed text-zinc-400">
+          <p className="max-w-[380px] text-[14.5px] leading-relaxed text-zinc-400 lg:text-right">
             Pick a community and tone below to see how FindLeads adapts every
-            reply to local norms.
+            reply to local norms without triggering bans.
           </p>
         </div>
 
-        <div className="relative mt-10 rounded-[22px] border border-white/[0.08] bg-white/[0.02] p-1.5 backdrop-blur-sm sm:p-2">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent"
-          />
+        <div className="fl-specular-rim relative rounded-[22px] border border-white/[0.08] bg-white/[0.02] p-1.5 backdrop-blur-sm sm:p-2">
 
           <div className="grid grid-cols-1 overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#0E0E11] lg:grid-cols-12">
             <div className="flex flex-col justify-between gap-7 border-b border-white/[0.07] p-6 sm:p-8 lg:col-span-5 lg:border-r lg:border-b-0">

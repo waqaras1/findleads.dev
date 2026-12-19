@@ -107,39 +107,7 @@ export function HeroRadarArt() {
               fill="url(#fl-center-calm)"
             />
           </mask>
-
-          <linearGradient id="fl-rail-fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgba(255, 255, 255, 0)" />
-            <stop offset="16%" stopColor="rgba(255, 255, 255, 0.045)" />
-            <stop offset="78%" stopColor="rgba(255, 255, 255, 0.045)" />
-            <stop offset="100%" stopColor="rgba(255, 255, 255, 0)" />
-          </linearGradient>
         </defs>
-
-        <g className="hidden md:block">
-          <line
-            x1="90"
-            y1="0"
-            x2="90"
-            y2="720"
-            stroke="url(#fl-rail-fade)"
-            strokeWidth="1"
-          />
-          <line
-            x1="1270"
-            y1="0"
-            x2="1270"
-            y2="720"
-            stroke="url(#fl-rail-fade)"
-            strokeWidth="1"
-          />
-          <g stroke="rgba(255, 255, 255, 0.14)" strokeWidth="1">
-            <line x1="85" y1={HORIZON_CY} x2="95" y2={HORIZON_CY} />
-            <line x1="90" y1={HORIZON_CY - 5} x2="90" y2={HORIZON_CY + 5} />
-            <line x1="1265" y1={HORIZON_CY} x2="1275" y2={HORIZON_CY} />
-            <line x1="1270" y1={HORIZON_CY - 5} x2="1270" y2={HORIZON_CY + 5} />
-          </g>
-        </g>
 
         <g mask="url(#fl-orbital-mask)">
           {ORBITAL_RADII.map((radius) => (
@@ -209,35 +177,9 @@ export function HeroRadarArt() {
                 cx={node.cx}
                 cy={node.cy}
                 r="7"
-                stroke="rgba(255, 255, 255, 0.22)"
+                stroke="rgba(255, 255, 255, 0.18)"
                 strokeWidth="1"
               />
-              <g stroke="rgba(255, 255, 255, 0.16)" strokeWidth="1">
-                <line
-                  x1={node.cx}
-                  y1={node.cy - 19}
-                  x2={node.cx}
-                  y2={node.cy - 15}
-                />
-                <line
-                  x1={node.cx}
-                  y1={node.cy + 15}
-                  x2={node.cx}
-                  y2={node.cy + 19}
-                />
-                <line
-                  x1={node.cx - 19}
-                  y1={node.cy}
-                  x2={node.cx - 15}
-                  y2={node.cy}
-                />
-                <line
-                  x1={node.cx + 15}
-                  y1={node.cy}
-                  x2={node.cx + 19}
-                  y2={node.cy}
-                />
-              </g>
               <circle cx={node.cx} cy={node.cy} r="2.5" fill={node.coreColor} />
             </g>
           ))}

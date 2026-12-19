@@ -12,7 +12,6 @@ import {
 import {
   ArrowRightIcon,
   CheckIcon,
-  FindLeadsMark,
 } from "@/components/icons/PlatformIcons";
 
 const CLOSING_PROOF_ITEMS = [
@@ -45,7 +44,7 @@ export function ClosingCtaSection({
   return (
     <section
       aria-labelledby="closing-cta-heading"
-      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-24 sm:px-6 sm:pt-28"
+      className="relative z-10 mx-auto max-w-[1040px] px-4 pt-16 sm:px-6 sm:pt-20"
     >
       <ScrollReveal>
         <div
@@ -137,12 +136,6 @@ export function ClosingCtaSection({
             <SectionHeadline id="closing-cta-heading">
               <MetallicText>Your next ten customers</MetallicText>
               <br className="hidden sm:block" />{" "}
-              <span
-                aria-hidden="true"
-                className="relative -top-[0.06em] mx-1.5 inline-flex h-[0.76em] w-[0.76em] -rotate-3 items-center justify-center rounded-[0.23em] bg-[#0A1F17] align-middle ring-1 ring-emerald-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_24px_-6px_rgba(0,0,0,0.75)] select-none transition-transform duration-200 hover:rotate-0 group-hover/h1:rotate-0 group-hover/h1:scale-[1.03] sm:mx-2.5"
-              >
-                <FindLeadsMark className="h-[64%] w-[64%]" />
-              </span>{" "}
               <MetallicText>are</MetallicText>{" "}
               <EmeraldMetallicText>asking right now.</EmeraldMetallicText>
             </SectionHeadline>

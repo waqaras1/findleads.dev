@@ -3,10 +3,6 @@
 import { useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import {
-  InlinePlatformSquircle,
-  type SquircleItem,
-} from "@/components/hero/InlinePlatformSquircle";
-import {
   FreeRadarArt,
   ProRadarArt,
 } from "@/components/hero/PricingCardArt";
@@ -22,26 +18,12 @@ import {
   GeminiSparkIcon,
   GoogleSearchIcon,
   HackerNewsIcon,
-  LinkedInIcon,
   OpenAIMarkIcon,
   PlatformIcon,
   RedditIcon,
   XIcon,
 } from "@/components/icons/PlatformIcons";
 import { ALL_PLATFORMS, type Platform } from "@/lib/radar/types";
-
-const PRICING_SQUIRCLE_ITEMS: SquircleItem[] = [
-  {
-    id: "x",
-    label: "X",
-    render: () => <XIcon tone="dark" className="h-full w-full" />,
-  },
-  {
-    id: "linkedin",
-    label: "LinkedIn",
-    render: () => <LinkedInIcon className="h-full w-full" />,
-  },
-];
 
 const FREE_FEATURES = [
   "Scan any product URL across 3 communities",
@@ -119,30 +101,35 @@ export function PricingSection({
     <section
       id="pricing"
       aria-labelledby="pricing-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-24 pb-12 sm:px-6 sm:pt-28"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-16 sm:px-6 sm:py-20"
     >
       <ScrollReveal>
         <div className="text-center">
           <SectionHeadline id="pricing-heading">
             <MetallicText>Start free. Upgrade when</MetallicText>
             <br className="hidden sm:block" />{" "}
-            <InlinePlatformSquircle
-              tilt="right"
-              initialDelayMs={600}
-              items={PRICING_SQUIRCLE_ITEMS}
-            />{" "}
             <EmeraldMetallicText>real buyers show up.</EmeraldMetallicText>
           </SectionHeadline>
-          <p className="mx-auto mt-3.5 max-w-[580px] text-balance text-[14.5px] leading-relaxed text-zinc-400">
-            One $29/mo workspace replacing $99/mo social listening and $49/mo
-            contact enrichment.
-          </p>
+
+          <div className="mt-4 flex justify-center">
+            <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/[0.08] bg-[#101015] px-4 py-1.5 text-[12.5px] text-zinc-300">
+              <span className="text-zinc-500 line-through">
+                $99/mo listening + $49/mo enrichment
+              </span>
+              <span aria-hidden="true" className="text-zinc-500">
+                -&gt;
+              </span>
+              <span className="font-medium text-white">
+                One $29/mo workspace
+              </span>
+            </div>
+          </div>
         </div>
       </ScrollReveal>
 
       <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2">
         <ScrollReveal delayMs={60} className="h-full">
-          <div className="group relative flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0E0E11] transition-colors duration-300 hover:border-white/[0.16]">
+          <div className="group relative flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.07] bg-[#0B0B0E] transition-colors duration-300 hover:border-white/[0.14]">
             <FreeRadarArt />
 
             <div className="relative z-10 flex flex-1 flex-col px-7 pt-2 pb-7 sm:px-8 sm:pb-8">
@@ -208,8 +195,16 @@ export function PricingSection({
           <div
             ref={proCardRef}
             onMouseMove={handleProCardMouseMove}
-            className="fl-electrolite-card flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#111114]"
+            className="fl-electrolite-card fl-specular-emerald flex h-full flex-col overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#101016]"
           >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "radial-gradient(55% 45% at 85% 0%, rgba(16, 185, 129, 0.11), transparent 70%)",
+              }}
+            />
             <ProRadarArt activePlatformIndex={activePlatformIndex} />
 
             <div className="relative z-10 flex flex-1 flex-col px-7 pt-2 pb-7 sm:px-8 sm:pb-8">
@@ -217,8 +212,8 @@ export function PricingSection({
                 <h3 className="text-base font-semibold leading-6 text-white">
                   Pro
                 </h3>
-                <span className="text-xs leading-6 text-zinc-400">
-                  Cancel anytime
+                <span className="inline-flex items-center rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                  Recommended
                 </span>
               </div>
 

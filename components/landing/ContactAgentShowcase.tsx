@@ -6,7 +6,6 @@ import { ScrollReveal } from "@/components/hero/ScrollReveal";
 import {
   EmeraldMetallicText,
   MetallicText,
-  SectionHeadline,
 } from "@/components/hero/SectionHeadline";
 import {
   ArrowRightIcon,
@@ -310,52 +309,42 @@ export function ContactAgentShowcase({
     <section
       id="contact-agent"
       aria-labelledby="contact-agent-heading"
-      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 pt-24 pb-6 sm:px-6 sm:pt-28"
+      className="relative z-10 mx-auto max-w-[1040px] scroll-mt-24 px-4 py-16 sm:px-6 sm:py-20"
     >
       <ScrollReveal>
-        <div className="text-center">
-          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/[0.09] bg-[#111114]/90 px-3 py-1.5 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:text-xs">
-            <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#10B981]"
-              aria-hidden="true"
-            />
-            <span className="font-medium text-zinc-200">
-              AI Contact Research Agent
-            </span>
-            <span
-              className="h-3 w-px shrink-0 bg-white/[0.12]"
-              aria-hidden="true"
-            />
-            <span className="text-zinc-400">
-              Multi-model + Live Google Search
-            </span>
+        <div className="mx-auto mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-emerald-400/90">
+              01 / Contact Research
+            </p>
+            <h2
+              id="contact-agent-heading"
+              className="mt-2.5 max-w-[600px] text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] sm:text-[38px]"
+            >
+              <MetallicText>From live buyer thread to</MetallicText>{" "}
+              <EmeraldMetallicText>verified email</EmeraldMetallicText>{" "}
+              <MetallicText>in seconds.</MetallicText>
+            </h2>
           </div>
 
-          <SectionHeadline id="contact-agent-heading" className="mt-5 max-w-[820px]">
-            <MetallicText>From live buyer thread</MetallicText>
-            <span className="sr-only"> </span>
-            <span
-              aria-hidden="true"
-              className="relative -top-[0.06em] mx-1.5 inline-flex h-[0.76em] w-[0.76em] rotate-3 items-center justify-center rounded-[0.23em] bg-[#141418] align-middle ring-1 ring-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_-6px_rgba(0,0,0,0.75)] select-none sm:mx-2"
-            >
-              <GoogleSearchIcon className="h-[58%] w-[58%]" />
-            </span>
-            <span className="sr-only"> </span>
-            <MetallicText>to</MetallicText>{" "}
-            <EmeraldMetallicText>verified email</EmeraldMetallicText>{" "}
-            <MetallicText>in seconds.</MetallicText>
-          </SectionHeadline>
-
-          <p className="mx-auto mt-3.5 max-w-[660px] text-balance text-[15px] leading-relaxed text-zinc-400">
+          <p className="max-w-[380px] text-[14.5px] leading-relaxed text-zinc-400 lg:text-right">
             Drop a LinkedIn URL, @handle, or name and company. Live web
-            grounding, cross-platform discovery, and real-time mailbox
-            verification — switch frontier models mid-chat.
+            grounding and mailbox verification across every frontier model.
           </p>
         </div>
       </ScrollReveal>
 
       <ScrollReveal delayMs={80}>
-        <div className="mx-auto mt-10 max-w-[1040px] overflow-hidden rounded-[22px] border border-white/[0.09] bg-[#0C0C10] shadow-[0_32px_90px_-32px_rgba(0,0,0,0.95)]">
+        <div className="relative mx-auto max-w-[1040px]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 inset-x-10 -z-10 h-32"
+            style={{
+              background:
+                "radial-gradient(60% 100% at 50% 60%, rgba(16, 185, 129, 0.11), transparent 72%)",
+            }}
+          />
+          <div className="fl-specular-rim overflow-hidden rounded-[22px] border border-white/[0.09] bg-[#0C0C10] shadow-[0_32px_90px_-32px_rgba(0,0,0,0.95)]">
           {/* Toolbar: Sample Target Tabs + Frontier Model Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0A0A0D] px-4 py-3 sm:px-5">
             <div
@@ -473,7 +462,7 @@ export function ContactAgentShowcase({
               </div>
 
               {/* Subtle Model Attribution */}
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3.5">
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400">
                   <ShowcaseModelIcon
                     id={effectiveDraftKey}
@@ -482,7 +471,7 @@ export function ContactAgentShowcase({
                   <span>{activeModelMeta.attribution}</span>
                 </span>
                 <span className="text-[11px] text-zinc-500">
-                  Switch models mid-chat
+                  Switch models anytime mid-chat
                 </span>
               </div>
             </div>
@@ -626,7 +615,7 @@ export function ContactAgentShowcase({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="mt-auto flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5">
                 <span className="text-[11.5px] text-zinc-500">
                   1 free lookup included
                 </span>
@@ -639,6 +628,7 @@ export function ContactAgentShowcase({
                 </Link>
               </div>
             </div>
+          </div>
           </div>
         </div>
       </ScrollReveal>

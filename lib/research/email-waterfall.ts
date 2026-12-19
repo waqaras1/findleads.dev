@@ -2,6 +2,7 @@ import { resolveMx } from "node:dns/promises";
 import { isPlausiblePersonName, splitFullName } from "./person-name.ts";
 import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { DiscoveredEmail } from "./types.ts";
+import { shouldAllowCorporateEmailGuessing } from "./utils.ts";
 
 const FETCH_TIMEOUT_MS = 5_500;
 const MAX_BYTES = 256 * 1024;
@@ -553,6 +554,11 @@ export function rankDiscoveredEmails(
 
 export async function runEmailDiscoveryWaterfall(params: {
   companyDomain: string | null;
+  companyName?: string | null;
+  headline?: string | null;
+  relationshipType?: string | null;
+  knownUrls?: string[];
+  allowPatternGuessing?: boolean;
   fullName: string | null;
   firstNameVariants?: string[];
   initialEmails?: DiscoveredEmail[];
@@ -575,9 +581,21 @@ export async function runEmailDiscoveryWaterfall(params: {
     .replace(/^www\./, "") || null;
 
   const nameParts = splitFullName(params.fullName);
+  const canGuessCorporate =
+    params.allowPatternGuessing !== false &&
+    Boolean(
+      cleanDomain &&
+        shouldAllowCorporateEmailGuessing({
+          companyDomain: cleanDomain,
+          companyName: params.companyName,
+          headline: params.headline,
+          relationshipType: params.relationshipType,
+          knownUrls: params.knownUrls,
+        })
+    );
 
   const pageUrls: string[] = [];
-  if (cleanDomain) {
+  if (cleanDomain && canGuessCorporate) {
     try {
       const origin = validatePublicUrlSyntax(`https://${cleanDomain}`).origin;
       pageUrls.push(origin);
@@ -590,6 +608,10 @@ export async function runEmailDiscoveryWaterfall(params: {
     } catch {
       // Invalid domain URL
     }
+  } else {
+    for (const extra of params.extraPageUrls ?? []) {
+      if (!pageUrls.includes(extra)) pageUrls.push(extra);
+    }
   }
 
   const checkMxFn = params.resolveMxFn ?? checkDomainMx;
@@ -600,7 +622,7 @@ export async function runEmailDiscoveryWaterfall(params: {
         html: await fetchWebsiteHtml(url),
       }))
     ),
-    cleanDomain ? checkMxFn(cleanDomain) : Promise.resolve(false),
+    cleanDomain && canGuessCorporate ? checkMxFn(cleanDomain) : Promise.resolve(false),
   ]);
 
   for (const page of fetchedPages) {
@@ -611,10 +633,10 @@ export async function runEmailDiscoveryWaterfall(params: {
     );
   }
 
-  // Generate corporate patterns strictly when we have a plausible person name + valid MX
+  // Generate corporate patterns strictly when domain is a verified owned/employer domain + plausible person name + valid MX
   const generatedPatterns: string[] = [];
   const seenPatternSet = new Set<string>();
-  if (cleanDomain && hasMx && nameParts) {
+  if (cleanDomain && canGuessCorporate && hasMx && nameParts) {
     const primaryPatterns = generateCorporateEmailPatterns(
       nameParts.firstName,
       nameParts.lastName,

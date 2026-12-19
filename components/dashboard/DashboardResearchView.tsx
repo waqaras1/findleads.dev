@@ -6,14 +6,17 @@ import { DashboardRadarArt } from "@/components/dashboard/DashboardRadarArt";
 import { ResearchMarkdown } from "@/components/dashboard/ResearchMarkdown";
 import {
   ArrowRightIcon,
+  BehanceIcon,
   BlueskyIcon,
   BookmarkIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  DribbbleIcon,
   ExternalLinkIcon,
   FacebookIcon,
   FindLeadsMark,
+  FiverrIcon,
   GitHubIcon,
   GlobeIcon,
   InstagramIcon,
@@ -23,7 +26,9 @@ import {
   RedditIcon,
   RefreshIcon,
   SpotifyIcon,
+  TikTokIcon,
   TrashIcon,
+  UpworkIcon,
   UserSearchIcon,
   XCloseIcon,
   XIcon,
@@ -311,6 +316,10 @@ function getDossierAnchorUrl(dossier: LeadDossier | null): string | null {
   if (!dossier) return null;
   return (
     dossier.socials.linkedin ||
+    dossier.socials.fiverr ||
+    dossier.socials.upwork ||
+    dossier.socials.facebook ||
+    dossier.socials.youtube ||
     dossier.socials.x ||
     dossier.socials.github ||
     dossier.socials.website ||
@@ -600,6 +609,54 @@ export function DashboardResearchView({
         id: "reddit",
         label: "Reddit",
         href: activeDossier.socials.reddit,
+      });
+    }
+    if (activeDossier.socials.fiverr) {
+      items.push({
+        id: "fiverr",
+        label: "Fiverr",
+        href: activeDossier.socials.fiverr,
+      });
+    }
+    if (activeDossier.socials.upwork) {
+      items.push({
+        id: "upwork",
+        label: "Upwork",
+        href: activeDossier.socials.upwork,
+      });
+    }
+    if (activeDossier.socials.youtube) {
+      const ytHandle = activeDossier.socials.youtube
+        .replace(/^https?:\/\/(www\.)?youtube\.com\//i, "")
+        .replace(/\/+$/, "");
+      items.push({
+        id: "youtube",
+        label: ytHandle.startsWith("@") ? ytHandle : "YouTube",
+        href: activeDossier.socials.youtube,
+      });
+    }
+    if (activeDossier.socials.behance) {
+      items.push({
+        id: "behance",
+        label: "Behance",
+        href: activeDossier.socials.behance,
+      });
+    }
+    if (activeDossier.socials.dribbble) {
+      items.push({
+        id: "dribbble",
+        label: "Dribbble",
+        href: activeDossier.socials.dribbble,
+      });
+    }
+    if (activeDossier.socials.tiktok) {
+      const ttHandle = activeDossier.socials.tiktok
+        .replace(/^https?:\/\/(www\.)?tiktok\.com\//i, "")
+        .replace(/\/+$/, "");
+      items.push({
+        id: "tiktok",
+        label: ttHandle.startsWith("@") ? ttHandle : "TikTok",
+        href: activeDossier.socials.tiktok,
       });
     }
     if (activeDossier.socials.bluesky) {
@@ -1906,12 +1963,32 @@ export function DashboardResearchView({
   const availableOutreachChannels = profileLinks
     .filter(
       (p) =>
+        p.id === "fiverr" ||
+        p.id === "upwork" ||
         p.id === "linkedin" ||
+        p.id === "facebook" ||
         p.id === "x" ||
+        p.id === "youtube" ||
         p.id === "github" ||
         p.id === "website"
     )
-    .map((p) => (p.id === "linkedin" ? "LinkedIn" : p.id === "x" ? "X" : p.id === "github" ? "GitHub" : "their website"));
+    .map((p) =>
+      p.id === "fiverr"
+        ? "Fiverr"
+        : p.id === "upwork"
+          ? "Upwork"
+          : p.id === "linkedin"
+            ? "LinkedIn"
+            : p.id === "facebook"
+              ? "Facebook"
+              : p.id === "x"
+                ? "X"
+                : p.id === "youtube"
+                  ? "YouTube"
+                  : p.id === "github"
+                    ? "GitHub"
+                    : "their website"
+    );
 
   return (
     <div className="flex min-h-[calc(100dvh-56px)] flex-1 flex-col bg-[#09090B] lg:min-h-0 lg:overflow-hidden">
@@ -2067,6 +2144,18 @@ export function DashboardResearchView({
                         >
                           {profile.id === "linkedin" ? (
                             <LinkedInIcon className="h-3 w-3" />
+                          ) : profile.id === "fiverr" ? (
+                            <FiverrIcon className="h-3.5 w-3.5" />
+                          ) : profile.id === "upwork" ? (
+                            <UpworkIcon className="h-3.5 w-3.5" />
+                          ) : profile.id === "youtube" ? (
+                            <YouTubeIcon className="h-3.5 w-3.5" />
+                          ) : profile.id === "behance" ? (
+                            <BehanceIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "dribbble" ? (
+                            <DribbbleIcon className="h-3 w-3 text-zinc-200" />
+                          ) : profile.id === "tiktok" ? (
+                            <TikTokIcon className="h-3 w-3 text-zinc-200" />
                           ) : profile.id === "x" ? (
                             <XIcon tone="light" className="h-3 w-3" />
                           ) : profile.id === "github" ? (
@@ -2110,6 +2199,24 @@ export function DashboardResearchView({
                       )}
                     </div>
                   )}
+
+                  {/* Compact Focus & Tools strip (for freelancers/specialists/engineers) */}
+                  {activeDossier.skillsOrTools &&
+                    activeDossier.skillsOrTools.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.09em] text-zinc-500">
+                          Focus & Tools
+                        </span>
+                        {activeDossier.skillsOrTools.slice(0, 4).map((skill) => (
+                          <span
+                            key={skill}
+                            className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                 </div>
 
                 {/* 2. Unmissable Primary Contact Bar */}
@@ -2225,9 +2332,14 @@ export function DashboardResearchView({
                   ) : (
                     <p className="text-[13px] text-zinc-400">
                       {availableOutreachChannels.length > 0
-                        ? `No direct mailbox confirmed yet — reach out via ${availableOutreachChannels
-                            .slice(0, 2)
-                            .join(" or ")} above.`
+                        ? `${
+                            activeDossier.relationshipType === "freelancer" ||
+                            activeDossier.relationshipType === "creator"
+                              ? "No direct email published"
+                              : "No direct mailbox confirmed yet"
+                          } — reach out via ${availableOutreachChannels
+                            .slice(0, 3)
+                            .join(", ")} above.`
                         : "No verified email or direct profile links confirmed yet — paste their LinkedIn /in/ URL or website to deepen this lookup."}
                     </p>
                   )}
@@ -2272,7 +2384,11 @@ export function DashboardResearchView({
                       ? "Draft LinkedIn note"
                       : primaryOutreachChannel === "x_dm"
                         ? "Draft X DM"
-                        : "Draft email";
+                        : !activeDossier.bestEmail &&
+                            (activeDossier.relationshipType === "freelancer" ||
+                              activeDossier.relationshipType === "creator")
+                          ? "Draft message"
+                          : "Draft email";
 
                   return (
                     <div className="space-y-2.5">
@@ -2370,6 +2486,30 @@ export function DashboardResearchView({
                   <LinkedInIcon className="h-3.5 w-3.5" />
                   <span>
                     {outreachBusy ? "Drafting..." : "Draft LinkedIn Note"}
+                  </span>
+                </button>
+              ) : activeDossier.socials.fiverr || activeDossier.socials.upwork ? (
+                <button
+                  type="button"
+                  disabled={outreachBusy || isBusy}
+                  onClick={() =>
+                    void onDraftOutreach(
+                      activeDossier.socials.linkedin ? "linkedin_note" : "x_dm"
+                    )
+                  }
+                  className="fl-cta-emerald fl-sweep [--sweep-bg:#059669] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-[#04140D] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {activeDossier.socials.fiverr ? (
+                    <FiverrIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <UpworkIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {outreachBusy
+                      ? "Drafting..."
+                      : activeDossier.socials.fiverr
+                        ? "Draft Fiverr Message"
+                        : "Draft Upwork Message"}
                   </span>
                 </button>
               ) : (

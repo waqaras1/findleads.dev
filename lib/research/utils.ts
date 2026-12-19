@@ -629,6 +629,166 @@ export function sanitizeCompanyNameForEmployer(
   return clean;
 }
 
+export const MARKETPLACE_OR_CREATOR_DOMAINS = new Set([
+  // Freelance & gig marketplaces
+  "fiverr.com",
+  "upwork.com",
+  "freelancer.com",
+  "toptal.com",
+  "peopleperhour.com",
+  "guru.com",
+  "contra.com",
+  "99designs.com",
+  "bark.com",
+  "thumbtack.com",
+  "taskrabbit.com",
+  "malt.com",
+  "wellfound.com",
+  // Creator, commerce & course platforms
+  "patreon.com",
+  "gumroad.com",
+  "ko-fi.com",
+  "buymeacoffee.com",
+  "cameo.com",
+  "etsy.com",
+  "amazon.com",
+  "ebay.com",
+  "shopify.com",
+  "airbnb.com",
+  "uber.com",
+  "udemy.com",
+  "coursera.org",
+  "skillshare.com",
+  "teachable.com",
+  "kajabi.com",
+  "substack.com",
+  "medium.com",
+  "twitch.tv",
+  "kick.com",
+  "vimeo.com",
+  "soundcloud.com",
+  "spotify.com",
+  "onlyfans.com",
+  // Portfolio & link-in-bio hosts
+  "behance.net",
+  "dribbble.com",
+  "artstation.com",
+  "deviantart.com",
+  "linktr.ee",
+  "beacons.ai",
+  "carrd.co",
+  "bento.me",
+  "about.me",
+  "notion.site",
+  "github.io",
+  "wordpress.com",
+  "wixsite.com",
+  "blogspot.com",
+  "tumblr.com",
+  // Social & dev platforms
+  "linkedin.com",
+  "x.com",
+  "twitter.com",
+  "facebook.com",
+  "instagram.com",
+  "youtube.com",
+  "tiktok.com",
+  "reddit.com",
+  "bsky.app",
+  "github.com",
+  "gitlab.com",
+]);
+
+const SELLER_OR_CREATOR_URL_RE =
+  /(?:fiverr\.com\/(?!(?:about|jobs|careers|investors|company|newsroom|press)\b)[a-z0-9_.-]+|upwork\.com\/(?:freelancers|o\/profiles|agencies)\/|freelancer\.com\/u\/|peopleperhour\.com\/freelancer\/|toptal\.com\/|youtube\.com\/(?:@|channel\/|c\/)|etsy\.com\/shop\/|behance\.net\/[a-z0-9_.-]+|dribbble\.com\/[a-z0-9_.-]+|artstation\.com\/[a-z0-9_.-]+|substack\.com\/@|patreon\.com\/(?!(?:about|careers|press)\b)[a-z0-9_.-]+|gumroad\.com\/|ko-fi\.com\/|buymeacoffee\.com\/|linktr\.ee\/|beacons\.ai\/|tiktok\.com\/@|twitch\.tv\/|kick\.com\/)/i;
+
+const INTERNAL_CORPORATE_TITLE_RE =
+  /(?:software\s+engineer|staff\s+engineer|senior\s+engineer|principal\s+engineer|engineering\s+manager|product\s+manager|vp\s+|vice\s+president|head\s+of|director|account\s+executive|recruiter|talent\s+partner|marketing\s+manager|sales\s+manager|operations\s+manager|designer|data\s+scientist|finance\s+manager|counsel|general\s+counsel)\s+(?:at|@)\s+/i;
+
+const FREELANCER_OR_CREATOR_CUE_RE =
+  /\b(?:freelanc\w*|seller|creator|vendor|top\s*rated|level\s*[12]|gig\w*|youtuber|streamer|author\s+on|shop\s+owner|independent\s+contractor|fiverr\s+pro)\b/i;
+
+function normalizeDomainOnly(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .split(/[/?#]/)[0]
+    ?.trim();
+  return cleaned || null;
+}
+
+export function isMarketplaceOrPlatformDomain(
+  domainOrHost?: string | null
+): boolean {
+  const clean = normalizeDomainOnly(domainOrHost);
+  if (!clean) return false;
+  for (const blocked of MARKETPLACE_OR_CREATOR_DOMAINS) {
+    if (clean === blocked || clean.endsWith(`.${blocked}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isMarketplaceOrPlatformName(
+  name?: string | null
+): boolean {
+  if (!name) return false;
+  const compact = name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!compact) return false;
+  for (const blocked of MARKETPLACE_OR_CREATOR_DOMAINS) {
+    const stem = blocked.split(".")[0]?.replace(/[^a-z0-9]/g, "") ?? "";
+    if (stem.length >= 3 && compact === stem) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function shouldAllowCorporateEmailGuessing(params: {
+  companyDomain?: string | null;
+  companyName?: string | null;
+  headline?: string | null;
+  relationshipType?: string | null;
+  knownUrls?: string[];
+}): boolean {
+  const cleanDomain = normalizeDomainOnly(params.companyDomain);
+  if (!cleanDomain || !cleanDomain.includes(".")) return false;
+  if (isFreeEmailDomain(`probe@${cleanDomain}`)) return false;
+  if (
+    params.relationshipType === "freelancer" ||
+    params.relationshipType === "creator"
+  ) {
+    return false;
+  }
+
+  if (isMarketplaceOrPlatformDomain(cleanDomain)) {
+    const urls = params.knownUrls ?? [];
+    const domainStem = cleanDomain.split(".")[0] ?? cleanDomain;
+    const hasProfileOnSamePlatform = urls.some(
+      (url) =>
+        url.toLowerCase().includes(domainStem.toLowerCase()) &&
+        SELLER_OR_CREATOR_URL_RE.test(url)
+    );
+    if (hasProfileOnSamePlatform) return false;
+
+    const headline = params.headline ?? "";
+    if (
+      params.relationshipType === "employee" &&
+      INTERNAL_CORPORATE_TITLE_RE.test(headline) &&
+      !FREELANCER_OR_CREATOR_CUE_RE.test(headline)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return true;
+}
+
 export function isSocialPlatformDomain(domain: string | null | undefined): boolean {
   if (!domain) return false;
   const clean = domain.trim().toLowerCase().replace(/^www\./, "");
@@ -779,7 +939,20 @@ export function hasVerifiedSubstance(
   const socials = dossier.socials;
   const hasPersonalSocial = Boolean(
     socials &&
-      (socials.linkedin || socials.x || socials.github || socials.website)
+      (socials.linkedin ||
+        socials.x ||
+        socials.github ||
+        socials.reddit ||
+        socials.bluesky ||
+        socials.facebook ||
+        socials.instagram ||
+        socials.youtube ||
+        socials.tiktok ||
+        socials.fiverr ||
+        socials.upwork ||
+        socials.behance ||
+        socials.dribbble ||
+        (socials.website && !isSocialPlatformDomain(socials.website)))
   );
   const dedupedSources = deduplicateSources(dossier.sources ?? []);
   return hasVerifiedEmail || hasPersonalSocial || dedupedSources.length > 0;

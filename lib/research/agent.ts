@@ -37,6 +37,7 @@ import {
   resolveCompanyIntelViaSerper,
   searchPeopleExa,
   searchPersonSerperXRay,
+  searchPersonWithGoogleGrounding,
 } from "./tools.ts";
 import type {
   CompanySocials,
@@ -44,6 +45,7 @@ import type {
   LeadDossier,
   LeadSocials,
   OutreachDraftPayload,
+  RelationshipType,
   ResearchInput,
   ResearchSourceCitation,
   ResearchTraceStep,
@@ -56,13 +58,17 @@ import {
   formatEmailStatusLabel,
   fuzzyTextContainsToken,
   humanizeEmailStatusText,
+  isMarketplaceOrPlatformDomain,
+  isMarketplaceOrPlatformName,
   isPlaceholderIdentityValue,
   isSocialPlatformDomain,
   normalizeCitationUrl,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
+  shouldAllowCorporateEmailGuessing,
 } from "./utils.ts";
 import {
+  classifySocialUrl,
   extractCanonicalSocialProfiles,
   extractJsonLdPeople,
   extractPublicPhone,
@@ -70,7 +76,7 @@ import {
   selectHighSignalInternalPages,
 } from "./web-enrichment.ts";
 
-const RESEARCH_DEADLINE_MS = 13_000;
+const RESEARCH_DEADLINE_MS = 18_500;
 
 function extractExecutiveHeadlineFromCitation(
   text: string,
@@ -125,26 +131,26 @@ export function buildDossierCacheKey(
 ): string {
   if (hints.linkedinUrl) {
     const slug = hints.linkedinUrl.split("/in/")[1]?.replace(/\/+$/, "").toLowerCase();
-    if (slug) return `v5:li:${slug}`;
+    if (slug) return `v6:li:${slug}`;
   }
   if (hints.xHandle) {
-    return `v5:x:${hints.xHandle.toLowerCase()}`;
+    return `v6:x:${hints.xHandle.toLowerCase()}`;
   }
   if (hints.githubUsername) {
-    return `v5:gh:${hints.githubUsername.toLowerCase()}`;
+    return `v6:gh:${hints.githubUsername.toLowerCase()}`;
   }
   if (hints.explicitEmail) {
-    return `v5:em:${hints.explicitEmail.toLowerCase()}`;
+    return `v6:em:${hints.explicitEmail.toLowerCase()}`;
   }
   if (hints.nameHint && (hints.companyHint || hints.domain)) {
     const comp = (hints.domain || hints.companyHint || "").toLowerCase().trim();
-    return `v5:person:${hints.nameHint.toLowerCase()}|${comp}`;
+    return `v6:person:${hints.nameHint.toLowerCase()}|${comp}`;
   }
   if (hints.domain) {
-    return `v5:domain:${hints.domain.toLowerCase()}`;
+    return `v6:domain:${hints.domain.toLowerCase()}`;
   }
   if (hints.redditHandle) {
-    return `v5:rd:${hints.redditHandle.toLowerCase()}`;
+    return `v6:rd:${hints.redditHandle.toLowerCase()}`;
   }
   const fallbackSeed = (leadAuthor || hints.rawPrompt).toLowerCase().trim();
   const digest = crypto
@@ -152,7 +158,7 @@ export function buildDossierCacheKey(
     .update(fallbackSeed)
     .digest("hex")
     .slice(0, 16);
-  return `v5:q:${digest}`;
+  return `v6:q:${digest}`;
 }
 
 function addCitation(
@@ -371,7 +377,8 @@ export async function runLeadResearchWaterfall(params: {
     if (
       !hints.domain &&
       selectedCand.companyDomain &&
-      !isSocialPlatformDomain(selectedCand.companyDomain)
+      !isSocialPlatformDomain(selectedCand.companyDomain) &&
+      !isMarketplaceOrPlatformDomain(selectedCand.companyDomain)
     ) {
       hints.domain = selectedCand.companyDomain.trim().toLowerCase();
     }
@@ -386,6 +393,27 @@ export async function runLeadResearchWaterfall(params: {
       }
     }
   }
+
+  // Recognize marketplace/creator platform hints (e.g., "Gulfam Jokhio, Fiverr")
+  // NEVER blindly lock Fiverr/Upwork/YouTube as the person's employer or email domain!
+  const platformContextHint =
+    hints.companyHint && isMarketplaceOrPlatformName(hints.companyHint)
+      ? hints.companyHint.trim()
+      : hints.domain && isMarketplaceOrPlatformDomain(hints.domain)
+        ? hints.domain.trim()
+        : null;
+  const nonPlatformCompanyHint =
+    hints.companyHint && !isMarketplaceOrPlatformName(hints.companyHint)
+      ? hints.companyHint
+      : null;
+  const nonPlatformDomainHint =
+    hints.domain && !isMarketplaceOrPlatformDomain(hints.domain)
+      ? hints.domain
+      : null;
+
+  let relationshipType: RelationshipType | null = null;
+  let alternateNames: string[] = [];
+  let skillsOrTools: string[] = [];
   const steps: ResearchTraceStep[] = [];
 
   const emitStep = (step: ResearchTraceStep) => {
@@ -509,11 +537,20 @@ export async function runLeadResearchWaterfall(params: {
   } | null = null;
   let websiteSnapshot: string | null = null;
 
+  const rawSeedCompany =
+    nonPlatformCompanyHint ||
+    (selectedCand?.companyName &&
+    !isMarketplaceOrPlatformName(selectedCand.companyName)
+      ? selectedCand.companyName
+      : null) ||
+    extractCompanyFromHeadline(selectedCand?.headline || headline);
   const seedCompanyName =
-    sanitizeCompanyNameForEmployer(
-      hints.companyHint || selectedCand?.companyName || null,
-      selectedCand?.headline || headline
-    ) || extractCompanyFromHeadline(selectedCand?.headline || headline);
+    rawSeedCompany && !isMarketplaceOrPlatformName(rawSeedCompany)
+      ? sanitizeCompanyNameForEmployer(
+          rawSeedCompany,
+          selectedCand?.headline || headline
+        )
+      : null;
   const seedHeadline = selectedCand?.headline?.trim() || null;
 
   const anchor: AnchorIdentity = {
@@ -533,13 +570,16 @@ export async function runLeadResearchWaterfall(params: {
       seedHeadline,
       null
     ),
-    companyDomain: isSocialPlatformDomain(hints.domain) ? null : hints.domain,
+    companyDomain:
+      nonPlatformDomainHint && !isSocialPlatformDomain(nonPlatformDomainHint)
+        ? nonPlatformDomainHint
+        : null,
     location: null,
     isLocked: Boolean(
       (explicitUserLinkedIn && expectedLinkedInSlug) ||
         hints.xHandle ||
         hints.githubUsername ||
-        (selectedCand && (seedCompanyName || hints.domain))
+        (selectedCand && (seedCompanyName || nonPlatformDomainHint))
     ),
   };
 
@@ -596,6 +636,27 @@ export async function runLeadResearchWaterfall(params: {
       : hints.githubUsername
         ? `"github.com/${hints.githubUsername}"`
         : "";
+
+  // Also launch Gemini Native Google Search Grounding in parallel with Phase 1A/1B!
+  const groundingQuery = [
+    anchor.fullName || hints.nameHint || input.prompt,
+    platformContextHint || anchor.companyName || anchor.companyDomain || "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const groundingPromise = groundingQuery
+    ? withTimeout(
+        searchPersonWithGoogleGrounding(
+          groundingQuery,
+          platformContextHint
+            ? `Check carefully whether this person is a freelancer/seller/creator on ${platformContextHint} vs an internal employee.`
+            : anchor.headline || null
+        ),
+        9_000,
+        null
+      )
+    : Promise.resolve(null);
 
   const [liSettled, xSettled, ghSettled, anchorSerperSettled] =
     await Promise.allSettled([
@@ -832,41 +893,62 @@ export async function runLeadResearchWaterfall(params: {
         : "";
 
   const shouldResolveCompanyDomain =
-    !companyDomain && Boolean(anchor.companyName);
+    !companyDomain &&
+    Boolean(anchor.companyName) &&
+    !isMarketplaceOrPlatformName(anchor.companyName);
   const exactPairSerperQuery = nameCompanyPair
     ? nameCompanyPair.variantQuery
-    : !anchor.companyName && !companyDomain && (fullName || hints.nameHint)
-      ? `"${fullName || hints.nameHint}" site:linkedin.com/in`
-      : !expectedLinkedInSlug && anchor.fullName && anchor.companyName
-        ? `"${anchor.fullName}" "${anchor.companyName}"`
-        : "";
+    : platformContextHint && (fullName || hints.nameHint)
+      ? `${fullName || hints.nameHint} ${platformContextHint}`
+      : !anchor.companyName && !companyDomain && (fullName || hints.nameHint)
+        ? `"${fullName || hints.nameHint}" site:linkedin.com/in`
+        : !expectedLinkedInSlug && anchor.fullName && anchor.companyName
+          ? `"${anchor.fullName}" "${anchor.companyName}"`
+          : "";
 
-  const [serper1Settled, exactPairSettled, exaSettled, resolvedCompanySettled] =
-    await Promise.allSettled([
-      anchoredSerperQuery && externalDiscoveryCalls < 6
-        ? (() => {
-            externalDiscoveryCalls += 1;
-            return withTimeout(searchPersonSerperXRay(anchoredSerperQuery), 5_000, null);
-          })()
-        : Promise.resolve(null),
-      exactPairSerperQuery && externalDiscoveryCalls < 6
-        ? (() => {
-            externalDiscoveryCalls += 1;
-            return withTimeout(searchPersonSerperXRay(exactPairSerperQuery), 5_000, null);
-          })()
-        : Promise.resolve(null),
-      process.env.EXA_API_KEY?.trim() &&
-      anchoredExaQuery &&
-      externalDiscoveryCalls < 6
-        ? (() => {
-            externalDiscoveryCalls += 1;
-            return withTimeout(searchPeopleExa(anchoredExaQuery), 5_000, null);
-          })()
-        : Promise.resolve(null),
-      shouldResolveCompanyDomain && anchor.companyName
-        ? withTimeout(resolveCompanyIntelViaSerper(anchor.companyName), 4_500, null)
-        : Promise.resolve(null),
-    ]);
+  // When searching a freelancer/creator platform hint (e.g. "Gulfam Jokhio, Fiverr"),
+  // also run a bare-name query so Facebook, YouTube, LinkedIn, and Fiverr all surface!
+  const barePlatformSocialQuery =
+    platformContextHint && (fullName || hints.nameHint)
+      ? `${fullName || hints.nameHint}`
+      : "";
+
+  const [
+    serper1Settled,
+    exactPairSettled,
+    exaSettled,
+    resolvedCompanySettled,
+    groundingSettled,
+    barePlatformSettled,
+  ] = await Promise.allSettled([
+    anchoredSerperQuery && externalDiscoveryCalls < 6
+      ? (() => {
+          externalDiscoveryCalls += 1;
+          return withTimeout(searchPersonSerperXRay(anchoredSerperQuery), 5_000, null);
+        })()
+      : Promise.resolve(null),
+    exactPairSerperQuery && externalDiscoveryCalls < 6
+      ? (() => {
+          externalDiscoveryCalls += 1;
+          return withTimeout(searchPersonSerperXRay(exactPairSerperQuery), 5_000, null);
+        })()
+      : Promise.resolve(null),
+    process.env.EXA_API_KEY?.trim() &&
+    anchoredExaQuery &&
+    externalDiscoveryCalls < 6
+      ? (() => {
+          externalDiscoveryCalls += 1;
+          return withTimeout(searchPeopleExa(anchoredExaQuery), 5_000, null);
+        })()
+      : Promise.resolve(null),
+    shouldResolveCompanyDomain && anchor.companyName
+      ? withTimeout(resolveCompanyIntelViaSerper(anchor.companyName), 4_500, null)
+      : Promise.resolve(null),
+    groundingPromise,
+    barePlatformSocialQuery
+      ? withTimeout(searchPersonSerperXRay(barePlatformSocialQuery), 5_000, null)
+      : Promise.resolve(null),
+  ]);
 
   const serper1Res =
     serper1Settled.status === "fulfilled" ? serper1Settled.value : null;
@@ -877,6 +959,10 @@ export async function runLeadResearchWaterfall(params: {
     resolvedCompanySettled.status === "fulfilled"
       ? resolvedCompanySettled.value
       : null;
+  const groundingRes =
+    groundingSettled.status === "fulfilled" ? groundingSettled.value : null;
+  const barePlatformRes =
+    barePlatformSettled.status === "fulfilled" ? barePlatformSettled.value : null;
 
   if (resolvedCompanyIntel) {
     if (!companyDomain && resolvedCompanyIntel.domain) {
@@ -963,9 +1049,8 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  // When a raw name+company query arrived (even if name has digits like "Nonexistentperson99"),
-  // keep anchor locked so unrelated fuzzy SERP pages NEVER slip through.
-  if (hints.companyHint) {
+  // When a raw non-platform name+company query arrived, keep anchor locked so unrelated fuzzy SERP pages NEVER slip through.
+  if (nonPlatformCompanyHint) {
     anchor.isLocked = true;
   }
 
@@ -979,7 +1064,7 @@ export async function runLeadResearchWaterfall(params: {
     .split(/[^a-z0-9]+/)
     .filter((tok) => tok.length >= 4);
   const discoveredPersonalSiteUrls: string[] = [];
-  const allSerperResults = [exactPairRes, serper1Res].filter(
+  const allSerperResults = [exactPairRes, serper1Res, barePlatformRes].filter(
     (r): r is NonNullable<typeof r> => Boolean(r)
   );
   const seenHitUrls = new Set<string>();
@@ -1172,7 +1257,7 @@ export async function runLeadResearchWaterfall(params: {
     }
   }
 
-  // Always preserve locked anchor identity fields & strictly reject social platforms as employer
+  // Always preserve locked anchor identity fields & strictly reject social/marketplace platforms as employer
   fullName = anchor.fullName || fullName || handoffAuthor?.fullName || null;
   headline = anchor.headline || headline;
   companyName = sanitizeCompanyNameForEmployer(
@@ -1186,12 +1271,309 @@ export async function runLeadResearchWaterfall(params: {
     socials.linkedin = anchor.linkedinUrl;
   }
 
+  // Merge all real non-redirect profile links discovered in Serper hits (Fiverr, Upwork, YouTube, Facebook, Behance, Dribbble, TikTok, etc.)
+  const allKnownHitUrls: string[] = [];
+  for (const resBundle of allSerperResults) {
+    for (const hit of resBundle.hits) {
+      if (hit.link) allKnownHitUrls.push(hit.link);
+      const classified = classifySocialUrl(hit.link);
+      if (classified) {
+        if (
+          (classified.key === "linkedin" && anchor.linkedinSlug) ||
+          (classified.key === "x" &&
+            !isPersonalHandleForPerson(hit.link, fullName, anchor.companyAliases))
+        ) {
+          continue;
+        }
+        // Extra homonym guard on bare-name platform results: require person token overlap in title/snippet/url
+        const hitText = `${hit.title} ${hit.snippet} ${hit.link}`.toLowerCase();
+        const nameToks = (fullName || hints.nameHint || "")
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 3);
+        const matchesName =
+          nameToks.length === 0 ||
+          nameToks.filter((t) => fuzzyTextContainsToken(t, hitText)).length >=
+            Math.min(2, nameToks.length);
+        if (matchesName && !socials[classified.key]) {
+          socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+        }
+      }
+    }
+  }
+
+  // ── Stage 2: Tool-Free Structured Entity Extraction (Grounds + Serper) ───
+  if (
+    (groundingRes && groundingRes.summaryText.length >= 25) ||
+    platformContextHint
+  ) {
+    const serperDigest = allSerperResults
+      .flatMap((b) => b.hits)
+      .slice(0, 14)
+      .map((h) => ({
+        title: h.title,
+        link: h.link,
+        snippet: h.snippet.slice(0, 220),
+      }));
+
+    const extractSystem = [
+      "You extract clean, strictly grounded structured profile facts for one person from a Google-grounded intelligence report and search snippets.",
+      "CRITICAL RELATIONSHIP RULE: Classify relationshipType carefully:",
+      '- "freelancer": sells services/gigs on Fiverr, Upwork, Freelancer, Toptal, etc.',
+      '- "creator": publishes content/products on YouTube, Patreon, Gumroad, Etsy, Substack, Twitch, etc.',
+      '- "founder": owns or co-founded a private company/agency/studio.',
+      '- "employee": confirmed internal corporate employee of a company (e.g. Senior Engineer at Fiverr).',
+      '- "independent": independent consultant/professional.',
+      "CRITICAL COMPANY RULE: For freelancers/creators, ownCompanyName is their OWN studio/agency (e.g. \"Gulfam's Production\") or null — NEVER \"Fiverr\", \"Upwork\", \"YouTube\", \"Etsy\", or any marketplace/platform!",
+      "companyDomain MUST be a real owned/employer domain (e.g. oneupai.com, a16z.com) or null — NEVER fiverr.com, upwork.com, linkedin.com, youtube.com, facebook.com, behance.net, etc. unless relationshipType === 'employee'!",
+      "NEVER invent emails, phone numbers, or URLs. Copy social URLs only if directly supported by the provided text/links.",
+      'Return valid JSON only: {"relationshipType":"freelancer|creator|founder|employee|independent","headline":"...","ownCompanyName":null,"companyDomain":null,"location":null,"alternateNames":[],"skillsOrTools":[],"socials":{"fiverr":null,"upwork":null,"linkedin":null,"facebook":null,"youtube":null,"x":null,"instagram":null,"tiktok":null,"github":null,"behance":null,"dribbble":null,"website":null},"publicEmail":null,"publicPhone":null}',
+    ].join("\n");
+
+    const extractUser = JSON.stringify({
+      targetQuery: input.prompt,
+      platformContextHint,
+      currentAnchor: {
+        fullName,
+        headline,
+        companyName,
+        companyDomain,
+        location,
+      },
+      googleGroundedReport: groundingRes?.summaryText?.slice(0, 2600) ?? null,
+      groundedSources: (groundingRes?.chunks ?? [])
+        .filter((c) => !/vertexaisearch\.cloud\.google\.com/i.test(c.uri))
+        .slice(0, 10),
+      searchHits: serperDigest,
+    });
+
+    const extractedRes = await callStructuredJson<{
+      relationshipType?: string;
+      headline?: string | null;
+      ownCompanyName?: string | null;
+      companyDomain?: string | null;
+      location?: string | null;
+      alternateNames?: unknown[];
+      skillsOrTools?: unknown[];
+      socials?: Record<string, unknown>;
+      publicEmail?: string | null;
+      publicPhone?: string | null;
+    }>(
+      extractSystem,
+      extractUser,
+      6_500,
+      trace && { ...trace, name: "extract_grounded_entity" },
+      { tier: "fast" }
+    );
+
+    const ext = extractedRes?.data;
+    if (ext) {
+      const validRel = new Set([
+        "employee",
+        "founder",
+        "freelancer",
+        "creator",
+        "independent",
+      ]);
+      if (
+        typeof ext.relationshipType === "string" &&
+        validRel.has(ext.relationshipType)
+      ) {
+        relationshipType = ext.relationshipType as RelationshipType;
+      }
+
+      if (
+        typeof ext.headline === "string" &&
+        ext.headline.trim().length >= 3 &&
+        (!headline ||
+          relationshipType === "freelancer" ||
+          relationshipType === "creator")
+      ) {
+        headline = ext.headline.trim().slice(0, 120);
+        anchor.headline = headline;
+      }
+
+      if (
+        typeof ext.location === "string" &&
+        ext.location.trim().length >= 2 &&
+        !location
+      ) {
+        location = ext.location.trim().slice(0, 80);
+      }
+
+      if (Array.isArray(ext.alternateNames)) {
+        alternateNames = ext.alternateNames
+          .filter((v): v is string => typeof v === "string" && v.trim().length >= 2)
+          .map((v) => v.trim())
+          .filter((v) => v.toLowerCase() !== (fullName ?? "").toLowerCase())
+          .slice(0, 3);
+      }
+
+      if (Array.isArray(ext.skillsOrTools)) {
+        skillsOrTools = ext.skillsOrTools
+          .filter((v): v is string => typeof v === "string" && v.trim().length >= 2)
+          .map((v) => v.trim().slice(0, 32))
+          .slice(0, 6);
+      }
+
+      const ownComp =
+        typeof ext.ownCompanyName === "string" && ext.ownCompanyName.trim()
+          ? ext.ownCompanyName.trim()
+          : null;
+      if (
+        ownComp &&
+        !isMarketplaceOrPlatformName(ownComp) &&
+        !isPlaceholderIdentityValue(ownComp)
+      ) {
+        companyName = sanitizeCompanyNameForEmployer(ownComp, headline);
+      } else if (
+        (relationshipType === "freelancer" || relationshipType === "creator") &&
+        isMarketplaceOrPlatformName(companyName)
+      ) {
+        companyName = null;
+      }
+
+      const extDom =
+        typeof ext.companyDomain === "string" && ext.companyDomain.trim()
+          ? ext.companyDomain
+              .trim()
+              .toLowerCase()
+              .replace(/^https?:\/\//, "")
+              .replace(/^www\./, "")
+              .split("/")[0]
+          : null;
+      if (
+        extDom &&
+        extDom.includes(".") &&
+        !isMarketplaceOrPlatformDomain(extDom) &&
+        !isSocialPlatformDomain(extDom)
+      ) {
+        if (!companyDomain) companyDomain = extDom;
+      } else if (
+        (relationshipType === "freelancer" || relationshipType === "creator") &&
+        isMarketplaceOrPlatformDomain(companyDomain)
+      ) {
+        companyDomain = null;
+      }
+
+      // Merge verified non-redirect social URLs supported by search hits or grounded text
+      const corpusText = `${groundingRes?.summaryText ?? ""} ${allKnownHitUrls.join(" ")}`.toLowerCase();
+      if (ext.socials && typeof ext.socials === "object") {
+        for (const [k, rawVal] of Object.entries(ext.socials)) {
+          if (typeof rawVal !== "string" || !rawVal.startsWith("http")) continue;
+          if (/vertexaisearch\.cloud\.google\.com/i.test(rawVal)) continue;
+          const classified = classifySocialUrl(rawVal);
+          if (classified) {
+            const slugPart = classified.url.toLowerCase().replace(/^https?:\/\/(www\.)?/, "");
+            const handleOnly = slugPart.split("/").filter(Boolean).pop() ?? "";
+            const isGrounded =
+              allKnownHitUrls.some((u) =>
+                u.toLowerCase().includes(handleOnly)
+              ) || corpusText.includes(handleOnly);
+            if (isGrounded && !socials[classified.key]) {
+              if (classified.key === "linkedin" && anchor.linkedinSlug) continue;
+              socials = mergeLeadSocials(socials, {
+                [classified.key]: classified.url,
+              });
+            }
+          } else if (
+            k === "website" &&
+            !isMarketplaceOrPlatformDomain(rawVal) &&
+            !socials.website
+          ) {
+            try {
+              const host = new URL(rawVal).hostname.toLowerCase().replace(/^www\./, "");
+              if (corpusText.includes(host)) {
+                socials = mergeLeadSocials(socials, { website: rawVal });
+              }
+            } catch {
+              // ignore invalid URL
+            }
+          }
+        }
+      }
+
+      // Public email ONLY if verbatim present in corpus text and NOT a guessed marketplace email
+      if (
+        typeof ext.publicEmail === "string" &&
+        ext.publicEmail.includes("@") &&
+        !isPlaceholderOrJunkEmail(ext.publicEmail)
+      ) {
+        const em = ext.publicEmail.trim().toLowerCase();
+        const emDomain = em.split("@")[1] ?? "";
+        const inCorpus =
+          corpusText.includes(em) ||
+          allSerperResults.some((b) =>
+            b.hits.some((h) => `${h.title} ${h.snippet}`.toLowerCase().includes(em))
+          );
+        const blockedMarketplaceEmail =
+          isMarketplaceOrPlatformDomain(emDomain) &&
+          relationshipType !== "employee";
+        if (inCorpus && !blockedMarketplaceEmail) {
+          collectedEmails.push({
+            email: em,
+            status: "public",
+            source: "Public search listing",
+            sourceUrl: null,
+            isGeneric: isGenericRoleEmail(em),
+          });
+        }
+      }
+
+      if (typeof ext.publicPhone === "string" && ext.publicPhone.trim() && !phone) {
+        const extractedPh = extractPhoneFromSnippet(ext.publicPhone);
+        if (extractedPh) phone = extractedPh;
+      }
+    }
+  }
+
+  // Final hard guardrail: freelancers/creators NEVER keep a marketplace domain as companyDomain/companyName
+  if (
+    (relationshipType === "freelancer" ||
+      relationshipType === "creator" ||
+      platformContextHint) &&
+    relationshipType !== "employee"
+  ) {
+    if (isMarketplaceOrPlatformDomain(companyDomain)) {
+      companyDomain = null;
+    }
+    if (isMarketplaceOrPlatformName(companyName)) {
+      companyName = null;
+    }
+  }
+
+  // Add non-redirect grounding chunks as attributed citations
+  if (groundingRes?.chunks?.length) {
+    for (const chunk of groundingRes.chunks) {
+      if (!chunk.uri || /vertexaisearch\.cloud\.google\.com/i.test(chunk.uri)) {
+        continue;
+      }
+      addCitation(citations, {
+        title: chunk.title.slice(0, 90),
+        url: chunk.uri,
+        kind: chunk.uri.includes("linkedin.com")
+          ? "linkedin"
+          : chunk.uri.includes("x.com") || chunk.uri.includes("twitter.com")
+            ? "x"
+            : chunk.uri.includes("github.com")
+              ? "github"
+              : "web",
+      });
+    }
+  }
+
   const profileNames: string[] = [];
   if (socials.linkedin) profileNames.push("LinkedIn");
+  if (socials.fiverr) profileNames.push("Fiverr");
+  if (socials.upwork) profileNames.push("Upwork");
+  if (socials.youtube) profileNames.push("YouTube");
+  if (socials.facebook) profileNames.push("Facebook");
   if (socials.x) profileNames.push("X");
   if (socials.github) profileNames.push("GitHub");
+  if (socials.behance) profileNames.push("Behance");
+  if (socials.dribbble) profileNames.push("Dribbble");
   if (socials.instagram) profileNames.push("Instagram");
-  if (socials.facebook) profileNames.push("Facebook");
+  if (socials.tiktok) profileNames.push("TikTok");
   if (socials.website) profileNames.push("Website");
 
   const profileDetail = anchor.headline
@@ -1413,18 +1795,55 @@ export async function runLeadResearchWaterfall(params: {
     ? expandFirstNameVariants(firstNameToken)
     : [];
 
+  const allKnownUrlsForGate = [
+    ...allKnownHitUrls,
+    ...Object.values(socials).filter((u): u is string => typeof u === "string"),
+    ...citations.map((c) => c.url),
+  ];
+  const allowCorporateGuessing = shouldAllowCorporateEmailGuessing({
+    companyDomain,
+    companyName,
+    headline,
+    relationshipType,
+    knownUrls: allKnownUrlsForGate,
+  });
+
+  // Never keep unverified pattern emails on marketplace/platform domains!
+  const filteredInitialEmails = collectedEmails.filter((em) => {
+    const dom = em.email.split("@")[1] ?? "";
+    if (
+      isMarketplaceOrPlatformDomain(dom) &&
+      em.status === "pattern" &&
+      !allowCorporateGuessing
+    ) {
+      return false;
+    }
+    if (
+      isMarketplaceOrPlatformDomain(dom) &&
+      relationshipType !== "employee"
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const waterfallResult =
     Date.now() - startedAt < RESEARCH_DEADLINE_MS - 2_000
       ? await runEmailDiscoveryWaterfall({
-          companyDomain,
+          companyDomain: allowCorporateGuessing ? companyDomain : null,
+          companyName,
+          headline,
+          relationshipType,
+          knownUrls: allKnownUrlsForGate,
+          allowPatternGuessing: allowCorporateGuessing,
           fullName,
           firstNameVariants,
-          initialEmails: collectedEmails,
+          initialEmails: filteredInitialEmails,
           extraPageUrls: extraSubpageUrls,
         })
       : {
-          emails: rankDiscoveredEmails(collectedEmails),
-          bestEmail: rankDiscoveredEmails(collectedEmails)[0] ?? null,
+          emails: rankDiscoveredEmails(filteredInitialEmails),
+          bestEmail: rankDiscoveredEmails(filteredInitialEmails)[0] ?? null,
           pagesScanned: 0,
           hasMx: false,
         };
@@ -1505,9 +1924,12 @@ export async function runLeadResearchWaterfall(params: {
       : companyName,
     cleanHeadline
   );
-  const safeCompanyDomain = isSocialPlatformDomain(companyDomain)
-    ? null
-    : companyDomain;
+  const safeCompanyDomain =
+    isSocialPlatformDomain(companyDomain) ||
+    (isMarketplaceOrPlatformDomain(companyDomain) &&
+      relationshipType !== "employee")
+      ? null
+      : companyDomain;
 
   const baseDossier: LeadDossier = {
     cacheKey,
@@ -1516,6 +1938,9 @@ export async function runLeadResearchWaterfall(params: {
     companyName: safeCompanyName,
     companyDomain: safeCompanyDomain,
     location,
+    ...(relationshipType ? { relationshipType } : {}),
+    ...(alternateNames.length > 0 ? { alternateNames } : {}),
+    ...(skillsOrTools.length > 0 ? { skillsOrTools } : {}),
     bioSummary: buildDeterministicSummary({
       fullName: safeFullName,
       headline: isPlaceholderIdentityValue(cleanHeadline) ? null : cleanHeadline,
@@ -1560,8 +1985,10 @@ export async function runLeadResearchWaterfall(params: {
     "FOCUS ON THE PERSON: Focus strictly on what THIS specific person talks about, builds, or leads (using recentSignals, talks, podcasts, posts, GitHub repos, and headline). NEVER repeat generic corporate homepage boilerplate.",
     "When bestEmail is null, write natural human prose (e.g. 'No direct work email surfaced yet, so LinkedIn is the cleanest way in.'). NEVER print raw system strings like 'Primary contact: `None` (unavailable)'.",
     "bioSummary: Write a crisp 2-sentence plain-text overview about this person (<= 260 chars, zero emojis, zero markdown).",
-    "briefMarkdown: Write 2 to 3 crisp, natural conversational sentences like a sharp human researcher speaking beside the Contact Profile panel (strictly <= 85 words, zero emojis, zero bullet lists, 100% grounded in verified facts). DO NOT print headings like 'Key Findings' or rigid fields like 'Best route:', 'Active presence:', or 'Positioning angle:' because those details already appear in the Contact Profile card beside this chat.",
-    "Example style: \"Found **Nick Zarzycki**, Founder of **OneUpAI** (`oneupai.com`), where he builds concierge video and AI automation tools. Best route is `nick@oneupai.com` (catch-all) — with `start@oneupai.com` and `+1-833-663-8724` publicly listed as backups — or a direct note on LinkedIn.\"",
+    "briefMarkdown: Write 2 to 4 crisp, natural conversational sentences like a sharp human researcher speaking beside the Contact Profile panel (strictly <= 105 words, zero emojis, zero bullet lists, 100% grounded in verified facts). DO NOT print headings like 'Key Findings' or rigid fields like 'Best route:', 'Active presence:', or 'Positioning angle:' because those details already appear in the Contact Profile card beside this chat.",
+    "RELATIONSHIP ACCURACY: If relationshipType is 'freelancer' or 'creator', NEVER say they 'work at Fiverr' or 'are employed by Upwork/YouTube'. Describe them accurately as a freelance specialist / creator on that platform (mentioning their own studio, ratings, tools/skills, and reachable profile channels when present in groundedReport).",
+    "Example founder style: \"Found **Nick Zarzycki**, Founder of **OneUpAI** (`oneupai.com`), where he builds concierge video and AI automation tools. Best route is `nick@oneupai.com` (catch-all) — with `start@oneupai.com` and `+1-833-663-8724` publicly listed as backups — or a direct note on LinkedIn.\"",
+    "Example freelancer style: \"Found **Gulfam Jokhio**, a freelance video editor and graphic designer active on Fiverr (running **Gulfam's Production**). Specializes in Premiere Pro, After Effects, and Photoshop. No direct email is publicly listed, so Fiverr, Facebook, or LinkedIn is the cleanest way to reach him.\"",
     "outreachHooks: Return 2 to 3 hyper-specific hooks (<= 150 chars each) referencing their actual LinkedIn posts, YouTube talks, Spotify podcasts, author articles, or GitHub repos. NEVER write generic website tagline hooks like 'Tie your opener directly to X.com'.",
     "STRICTLY FORBIDDEN FILLER: NEVER use 'synergy', 'synergies', 'explore potential', 'initiatives in', 'low-friction diagnostic question', 'practical peer observation', or generic platitudes.",
     'Return valid JSON only: {"bioSummary":"...","briefMarkdown":"...","outreachHooks":["...","..."]}',
@@ -1573,6 +2000,10 @@ export async function runLeadResearchWaterfall(params: {
     companyName: baseDossier.companyName,
     companyDomain: baseDossier.companyDomain,
     location: baseDossier.location,
+    relationshipType: baseDossier.relationshipType ?? null,
+    alternateNames: baseDossier.alternateNames ?? [],
+    skillsOrTools: baseDossier.skillsOrTools ?? [],
+    groundedReport: groundingRes?.summaryText?.slice(0, 1200) ?? null,
     emailCount: baseDossier.emails.length,
     phone: baseDossier.phone ?? null,
     bestEmail: baseDossier.bestEmail

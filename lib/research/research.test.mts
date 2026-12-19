@@ -18,9 +18,11 @@ import {
   humanizeEmailStatusText,
   isFreeEmailDomain,
   isLegacyGreetingContactRow,
+  isMarketplaceOrPlatformDomain,
   looksLikeNewResearchTarget,
   sanitizeCompanyNameForEmployer,
   sanitizeLeadHeadline,
+  shouldAllowCorporateEmailGuessing,
 } from "./utils.ts";
 import {
   canResearchLeadAuthor,
@@ -60,6 +62,7 @@ import {
   filterAndValidateCandidateOptions,
   isConversationalGreetingOrHelp,
   parseEntityHints,
+  parseGoogleGroundingPayload,
 } from "./tools.ts";
 import { fallbackRouteTurn } from "./router.ts";
 import type { LeadDossier } from "./types.ts";
@@ -1440,4 +1443,95 @@ test("deterministic brief and brief sanitizer never print raw (pattern) jargon",
     humanizeEmailStatusText("Best route: `a@b.com` (catch_all)"),
     "Best route: `a@b.com` (catch-all)"
   );
+});
+
+test("isMarketplaceOrPlatformDomain classifies marketplaces/creator hosts vs real corporate domains", () => {
+  for (const host of [
+    "fiverr.com",
+    "upwork.com",
+    "youtube.com",
+    "etsy.com",
+    "behance.net",
+    "substack.com",
+    "www.fiverr.com",
+  ]) {
+    assert.equal(isMarketplaceOrPlatformDomain(host), true, `Expected true for ${host}`);
+  }
+  for (const host of [
+    "a16z.com",
+    "8x.social",
+    "oneupai.com",
+    "outsourceorigin.com",
+    "cal.com",
+  ]) {
+    assert.equal(isMarketplaceOrPlatformDomain(host), false, `Expected false for ${host}`);
+  }
+});
+
+test("shouldAllowCorporateEmailGuessing blocks freelancers on marketplaces and allows real corporate roles", () => {
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "fiverr.com",
+      relationshipType: "freelancer",
+      knownUrls: ["https://www.fiverr.com/gulfamjokhio"],
+    }),
+    false
+  );
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "fiverr.com",
+      relationshipType: "employee",
+      headline: "Senior Software Engineer at Fiverr",
+      knownUrls: ["https://www.linkedin.com/in/example-fiverr-eng"],
+    }),
+    true
+  );
+  assert.equal(
+    shouldAllowCorporateEmailGuessing({
+      companyDomain: "oneupai.com",
+      relationshipType: "founder",
+      headline: "Founder, OneUpAI",
+    }),
+    true
+  );
+});
+
+test("parseGoogleGroundingPayload extracts text + groundingChunks and handles missing metadata safely", () => {
+  const parsed = parseGoogleGroundingPayload(
+    {
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: "Gulfam Jokhio is a freelance video editor on Fiverr." },
+              { text: "He runs Gulfam's Production." },
+            ],
+          },
+          groundingMetadata: {
+            groundingChunks: [
+              { web: { uri: "https://www.fiverr.com/gulfamjokhio", title: "Fiverr — Gulfam Jokhio" } },
+            ],
+            webSearchQueries: ["Gulfam Jokhio Fiverr"],
+          },
+        },
+      ],
+    },
+    "gemini-3.5-flash-lite"
+  );
+  assert.ok(parsed);
+  assert.match(parsed.summaryText, /Gulfam's Production/);
+  assert.equal(parsed.chunks.length, 1);
+  assert.equal(parsed.chunks[0].uri, "https://www.fiverr.com/gulfamjokhio");
+  assert.deepEqual(parsed.webSearchQueries, ["Gulfam Jokhio Fiverr"]);
+
+  const noMeta = parseGoogleGroundingPayload({
+    candidates: [
+      { content: { parts: [{ text: "No grounding metadata present." }] } },
+    ],
+  });
+  assert.ok(noMeta);
+  assert.deepEqual(noMeta.chunks, []);
+  assert.deepEqual(noMeta.webSearchQueries, []);
+
+  assert.equal(parseGoogleGroundingPayload({}), null);
 });

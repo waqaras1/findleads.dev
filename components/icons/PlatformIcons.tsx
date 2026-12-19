@@ -893,6 +893,94 @@ export function SpotifyIcon({ className, ...props }: IconProps) {
   );
 }
 
+export function FiverrIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="10" fill="#1DBF73" />
+      <path
+        d="M14.9 16.5v-5.3H11v5.3H8.7v-5.3H7.4V9.4h1.3V8.9c0-1.9 1.2-3 3.1-3h1.6v1.9h-1.2c-.8 0-1.2.4-1.2 1.2v.4h6.1v7.1h-2.2Z"
+        fill="#FFFFFF"
+      />
+      <circle cx="16" cy="7.3" r="1.25" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
+export function UpworkIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="10" fill="#14A800" />
+      <path
+        d="M15.6 9.5c-1.2 0-2 .8-2.4 2.1-.5-.9-.9-2-1.2-3.1h-1.8v4.3c0 1-.6 1.7-1.5 1.7-.9 0-1.5-.7-1.5-1.7V8.5H5.4v4.3c0 2 1.4 3.4 3.3 3.4 1.8 0 3.2-1.3 3.3-3.2l.4.8c-.4 1.3-.9 2.9-1.4 4.2h1.9l.9-2.8c.5.4 1.1.7 1.8.7 1.8 0 3.2-1.4 3.2-3.2 0-1.8-1.4-3.2-3.2-3.2Zm0 4.7c-.8 0-1.4-.6-1.4-1.5 0-.8.6-1.5 1.4-1.5.8 0 1.4.6 1.4 1.5 0 .8-.6 1.5-1.4 1.5Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
+export function TikTokIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M14.5 4h2.1c.2 1.6 1.1 2.9 2.9 3.4v2.2a6.4 6.4 0 0 1-2.9-.9v5.6a5.3 5.3 0 1 1-4.6-5.2v2.3a3 3 0 1 0 2.5 2.9V4Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+export function BehanceIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <path
+        d="M3.5 7h4.7c1.8 0 2.9.9 2.9 2.3 0 1-.5 1.8-1.4 2.1 1.1.3 1.8 1.2 1.8 2.4 0 1.7-1.3 2.8-3.3 2.8H3.5V7Zm2.2 3.8h2c.8 0 1.3-.3 1.3-1 0-.6-.5-1-1.3-1h-2v2Zm0 4h2.2c.9 0 1.4-.4 1.4-1.1 0-.7-.5-1.1-1.4-1.1H5.7v2.2ZM14 8.3h4.8v1.4H14V8.3Zm2.5 2.3c2.4 0 3.9 1.6 3.9 4v.4h-5.8c.2 1 1 1.5 2 1.5.9 0 1.5-.3 1.9-.9l1.5.9c-.7 1.1-1.8 1.7-3.4 1.7-2.5 0-4.2-1.6-4.2-3.9 0-2.2 1.7-3.7 4.1-3.7Zm-1.8 3h3.6c-.2-.9-.9-1.4-1.8-1.4s-1.6.5-1.8 1.4Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+export function DribbbleIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      className={className}
+      {...getSvgAccessibilityProps(props)}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M4.2 10.6c4.2 0 7.9-.9 11.4-3.3M8.5 3.7c2.9 3.6 5.2 8.2 6.8 15.8M19.8 13.4c-3.8-.7-7.7.6-10.8 5.2" />
+    </svg>
+  );
+}
+
 export function PlatformIcon({
   platform,
   className = "h-3.5 w-3.5",

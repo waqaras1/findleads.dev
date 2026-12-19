@@ -176,6 +176,77 @@ export function classifySocialUrl(
     return null;
   }
 
+  if (hostMatches(host, "fiverr.com")) {
+    const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+    if (
+      seg &&
+      !/^(?:categories|search|cp|support|jobs|careers|about|investors|business|pro|stores|sellers|gigs|resources|blog|community|terms|privacy)$/i.test(
+        seg
+      )
+    ) {
+      return {
+        key: "fiverr",
+        url: `https://www.fiverr.com/${seg}`,
+      };
+    }
+    return null;
+  }
+
+  if (hostMatches(host, "upwork.com")) {
+    const match = path.match(/^\/(?:freelancers|agencies)\/([^/]+)(?:\/|$)/i);
+    if (match?.[1]) {
+      return {
+        key: "upwork",
+        url: `https://www.upwork.com${path}`,
+      };
+    }
+    return null;
+  }
+
+  if (hostMatches(host, "behance.net")) {
+    const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+    if (seg && !/^(?:galleries|search|assets|joblist|hire|about)$/i.test(seg)) {
+      return {
+        key: "behance",
+        url: `https://www.behance.net/${seg}`,
+      };
+    }
+    return null;
+  }
+
+  if (hostMatches(host, "dribbble.com")) {
+    const seg = path.match(/^\/([a-zA-Z0-9_.-]{2,48})(?:\/|$)/)?.[1];
+    if (seg && !/^(?:shots|designers|jobs|pro|about|search|tags)$/i.test(seg)) {
+      return {
+        key: "dribbble",
+        url: `https://dribbble.com/${seg}`,
+      };
+    }
+    return null;
+  }
+
+  if (hostMatches(host, "youtube.com")) {
+    const match = path.match(/^\/(@[a-zA-Z0-9_.-]+|channel\/[^/]+|c\/[^/]+)(?:\/|$)/i);
+    if (match?.[1]) {
+      return {
+        key: "youtube",
+        url: `https://www.youtube.com/${match[1]}`,
+      };
+    }
+    return null;
+  }
+
+  if (hostMatches(host, "tiktok.com")) {
+    const match = path.match(/^\/(@[a-zA-Z0-9_.-]+)(?:\/|$)/i);
+    if (match?.[1]) {
+      return {
+        key: "tiktok",
+        url: `https://www.tiktok.com/${match[1]}`,
+      };
+    }
+    return null;
+  }
+
   if (hostMatches(host, "facebook.com") || host === "fb.com") {
     if (
       !path ||

@@ -55,6 +55,13 @@ export interface ResearchSourceCitation {
   kind: "linkedin" | "x" | "github" | "website" | "web" | "rdap";
 }
 
+export type RelationshipType =
+  | "employee"
+  | "founder"
+  | "freelancer"
+  | "creator"
+  | "independent";
+
 export interface LeadSocials {
   linkedin?: string | null;
   x?: string | null;
@@ -64,6 +71,12 @@ export interface LeadSocials {
   bluesky?: string | null;
   facebook?: string | null;
   instagram?: string | null;
+  youtube?: string | null;
+  tiktok?: string | null;
+  fiverr?: string | null;
+  upwork?: string | null;
+  behance?: string | null;
+  dribbble?: string | null;
 }
 
 export interface CompanySocials {
@@ -83,6 +96,9 @@ export interface LeadDossier {
   companyDomain: string | null;
   location: string | null;
   bioSummary: string;
+  relationshipType?: RelationshipType | null;
+  alternateNames?: string[];
+  skillsOrTools?: string[];
   avatarUrl?: string | null;
   emails: DiscoveredEmail[];
   bestEmail: DiscoveredEmail | null;

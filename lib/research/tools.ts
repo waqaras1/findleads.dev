@@ -1892,3 +1892,152 @@ export async function discoverCandidatePeopleForBareName(
 
   return { candidates, hitsCount: mergedHits.length };
 }
+
+export interface GoogleGroundingChunk {
+  uri: string;
+  title: string;
+}
+
+export interface GoogleGroundingResult {
+  summaryText: string;
+  chunks: GoogleGroundingChunk[];
+  webSearchQueries: string[];
+  modelUsed?: string;
+}
+
+export function parseGoogleGroundingPayload(
+  payload: unknown,
+  modelUsed?: string
+): GoogleGroundingResult | null {
+  if (!payload || typeof payload !== "object") return null;
+  const root = payload as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: unknown }> };
+      groundingMetadata?: {
+        groundingChunks?: Array<{
+          web?: { uri?: unknown; title?: unknown };
+        }>;
+        webSearchQueries?: unknown[];
+      };
+    }>;
+  };
+  const candidate = Array.isArray(root.candidates) ? root.candidates[0] : null;
+  if (!candidate) return null;
+
+  const parts = Array.isArray(candidate.content?.parts)
+    ? candidate.content.parts
+    : [];
+  const summaryText = parts
+    .map((p) => (typeof p?.text === "string" ? p.text : ""))
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+
+  const rawChunks = Array.isArray(candidate.groundingMetadata?.groundingChunks)
+    ? candidate.groundingMetadata.groundingChunks
+    : [];
+  const chunks: GoogleGroundingChunk[] = [];
+  const seen = new Set<string>();
+  for (const ch of rawChunks) {
+    const uri = typeof ch?.web?.uri === "string" ? ch.web.uri.trim() : "";
+    const title =
+      typeof ch?.web?.title === "string" ? cleanText(ch.web.title) : "";
+    if (!uri && !title) continue;
+    const key = `${uri}|${title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    chunks.push({ uri, title: title || uri });
+  }
+
+  const rawQueries = Array.isArray(
+    candidate.groundingMetadata?.webSearchQueries
+  )
+    ? candidate.groundingMetadata.webSearchQueries
+    : [];
+  const webSearchQueries = rawQueries
+    .filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+    .map((q) => q.trim());
+
+  if (!summaryText && chunks.length === 0) return null;
+  return {
+    summaryText,
+    chunks,
+    webSearchQueries,
+    ...(modelUsed ? { modelUsed } : {}),
+  };
+}
+
+export async function searchPersonWithGoogleGrounding(
+  query: string,
+  contextHint?: string | null
+): Promise<GoogleGroundingResult | null> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const cleanQuery = cleanText(query);
+  if (!apiKey || !cleanQuery) return null;
+
+  const configured = process.env.GEMINI_GROUNDING_MODEL?.trim().replace(
+    /^models\//,
+    ""
+  );
+  const models = Array.from(
+    new Set(
+      [
+        configured,
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+      ].filter((m): m is string => Boolean(m))
+    )
+  );
+
+  const prompt = [
+    `Search Google thoroughly for the person: "${cleanQuery}"${
+      contextHint ? ` (context: ${cleanText(contextHint)})` : ""
+    }.`,
+    "Return a concise, strictly factual intelligence report covering:",
+    "1. Verified full name & known aliases (e.g. LinkedIn name if different).",
+    "2. Exact relationship to any mentioned platform: FREELANCER / SELLER on Fiverr/Upwork/etc. vs EMPLOYEE of that company vs FOUNDER of their own studio/company.",
+    "3. Real job title, craft/services, key skills or tools (e.g. Premiere Pro, After Effects, Photoshop), ratings/reviews/metrics, location, education, and their own agency/company/website if any.",
+    "4. All real public profile URLs found (Fiverr, Upwork, LinkedIn, Facebook, YouTube, X, Instagram, TikTok, GitHub, Behance, Dribbble, personal website).",
+    "5. Any explicitly published email or phone number (STRICTLY write 'None published' if none — NEVER guess or fabricate an email address!).",
+    "6. If multiple unrelated homonyms exist, clearly distinguish them.",
+    "Zero emojis. Factual plain text only.",
+  ].join("\n");
+
+  for (const model of models) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(8_500),
+          headers: {
+            "x-goog-api-key": apiKey,
+            "Content-Type": "application/json",
+          },
+          // CRITICAL: Do NOT set responseMimeType: "application/json" alongside tools: [{ google_search: {} }]!
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            tools: [{ google_search: {} }],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 900,
+            },
+          }),
+        }
+      );
+      if (!response.ok) continue;
+      const payload = (await response.json()) as unknown;
+      const parsed = parseGoogleGroundingPayload(payload, model);
+      if (parsed && parsed.summaryText.length >= 20) {
+        return parsed;
+      }
+    } catch {
+      // Try next fallback model safely
+    }
+  }
+
+  return null;
+}

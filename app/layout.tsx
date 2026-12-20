@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { PostHogProvider } from "@/components/analytics/PostHogProvider";
+import { SiteTelemetryTracker } from "@/components/telemetry/SiteTelemetryTracker";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -48,6 +49,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-[#09090B] text-[#FAFAFA] font-sans antialiased selection:bg-emerald-500/25 selection:text-emerald-200 overflow-x-clip">
         <PostHogProvider>{children}</PostHogProvider>
+        <SiteTelemetryTracker />
       </body>
     </html>
   );

@@ -359,3 +359,44 @@ grant select, insert, update, delete on table public.dismissed_leads to service_
 grant select, insert, update, delete on table public.monitors to service_role, authenticated;
 grant select, insert, update, delete on table public.monitor_hits to service_role, authenticated;
 grant select, insert, update, delete on table public.lead_dossiers to service_role, authenticated;
+
+-- 9. First-party website visit telemetry (server-only; never stores raw IP addresses)
+create table if not exists public.site_visits (
+  id uuid primary key default gen_random_uuid(),
+  session_id text not null,
+  visitor_hash text not null,
+  user_id uuid references auth.users(id) on delete set null,
+  path text not null,
+  referrer text,
+  referrer_host text,
+  utm_source text,
+  utm_medium text,
+  utm_campaign text,
+  country text,
+  region text,
+  city text,
+  timezone text,
+  device_type text not null default 'desktop' check (device_type in ('desktop', 'mobile', 'tablet')),
+  os text,
+  browser text,
+  viewport_w integer,
+  viewport_h integer,
+  duration_ms integer not null default 0,
+  max_scroll_pct smallint not null default 0,
+  created_at timestamptz not null default now(),
+  ended_at timestamptz
+);
+
+create index if not exists idx_site_visits_created_at
+  on public.site_visits (created_at desc);
+create index if not exists idx_site_visits_user_id
+  on public.site_visits (user_id);
+create index if not exists idx_site_visits_visitor_hash
+  on public.site_visits (visitor_hash);
+create index if not exists idx_site_visits_path
+  on public.site_visits (path);
+
+alter table public.site_visits enable row level security;
+
+grant select, insert, update, delete on table public.site_visits to service_role;
+revoke all on table public.site_visits from authenticated, anon;

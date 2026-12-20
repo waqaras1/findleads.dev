@@ -510,6 +510,23 @@ export function DashboardShell({
     };
   }, [isPro, loadScanById, pendingUpgradeCelebration]);
 
+  const welcomeEmailAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    if (welcomeEmailAttemptedRef.current) return;
+    welcomeEmailAttemptedRef.current = true;
+    void (async () => {
+      try {
+        await fetch("/api/me/welcome-email", {
+          method: "POST",
+          cache: "no-store",
+        });
+      } catch {
+        // Non-blocking: welcome email is best-effort
+      }
+    })();
+  }, []);
+
   const bootstrapStartedRef = useRef(false);
 
   useEffect(() => {

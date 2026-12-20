@@ -2,6 +2,10 @@ import { after, NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { mapSubscriptionStatusToPlan } from "@/lib/radar/billing";
 import { captureServerEvent } from "@/lib/analytics/server";
+import {
+  sendProActivatedEmail,
+  sendSubscriptionCanceledEmail,
+} from "@/lib/radar/email";
 import { flushPostHogLogs, postHogLog } from "@/lib/analytics/logs";
 import { getStripeClient } from "@/lib/stripe";
 import { createServiceRoleClient } from "@/lib/supabase/server";
@@ -63,6 +67,11 @@ export async function POST(request: Request) {
       const customerId = extractId(session.customer);
       const subscriptionId = extractId(session.subscription);
 
+      let recipientEmail =
+        session.customer_details?.email?.trim() ||
+        session.customer_email?.trim() ||
+        "";
+
       if (userId) {
         await captureServerEvent(userId, "subscription_started", {
           subscriptionId,
@@ -70,6 +79,7 @@ export async function POST(request: Request) {
         await admin.from("profiles").upsert(
           {
             id: userId,
+            email: recipientEmail || null,
             plan: "pro",
             stripe_customer_id: customerId,
             stripe_subscription_id: subscriptionId,
@@ -86,6 +96,45 @@ export async function POST(request: Request) {
             updated_at: nowIso,
           })
           .eq("stripe_customer_id", customerId);
+      }
+
+      if (!recipientEmail) {
+        const query = userId
+          ? admin
+              .from("profiles")
+              .select("email")
+              .eq("id", userId)
+              .maybeSingle()
+          : customerId
+            ? admin
+                .from("profiles")
+                .select("email")
+                .eq("stripe_customer_id", customerId)
+                .maybeSingle()
+            : null;
+        if (query) {
+          const { data: profileRow } = await query;
+          const profileEmail =
+            profileRow && typeof profileRow.email === "string"
+              ? profileRow.email.trim()
+              : "";
+          if (profileEmail) recipientEmail = profileEmail;
+        }
+      }
+
+      if (recipientEmail) {
+        try {
+          const appUrl =
+            process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://findleads.dev";
+          await sendProActivatedEmail({
+            to: recipientEmail,
+            sessionId: session.id,
+            appUrl,
+            planLabel: "FindLeads Pro",
+          });
+        } catch {
+          // Non-blocking: never fail the Stripe webhook because email delivery failed
+        }
       }
     } else if (event.type === "customer.subscription.updated") {
       const subscription = event.data.object as Stripe.Subscription;
@@ -145,6 +194,43 @@ export async function POST(request: Request) {
             updated_at: nowIso,
           })
           .eq("stripe_subscription_id", subscription.id);
+      }
+
+      let recipientEmail = "";
+      const query = userId
+        ? admin
+            .from("profiles")
+            .select("email")
+            .eq("id", userId)
+            .maybeSingle()
+        : customerId
+          ? admin
+              .from("profiles")
+              .select("email")
+              .eq("stripe_customer_id", customerId)
+              .maybeSingle()
+          : admin
+              .from("profiles")
+              .select("email")
+              .eq("stripe_subscription_id", subscription.id)
+              .maybeSingle();
+      const { data: profileRow } = await query;
+      if (profileRow && typeof profileRow.email === "string") {
+        recipientEmail = profileRow.email.trim();
+      }
+
+      if (recipientEmail) {
+        try {
+          const appUrl =
+            process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://findleads.dev";
+          await sendSubscriptionCanceledEmail({
+            to: recipientEmail,
+            subscriptionId: subscription.id,
+            appUrl,
+          });
+        } catch {
+          // Non-blocking: never fail the Stripe webhook because email delivery failed
+        }
       }
     }
 

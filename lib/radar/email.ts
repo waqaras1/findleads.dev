@@ -197,25 +197,50 @@ export function buildDigestEmailHtml(input: BuildDigestEmailInput): {
   };
 }
 
-export async function sendDigestEmail(input: {
+export interface TransactionalEmailInput {
   to: string;
   subject: string;
   html: string;
   text: string;
   idempotencyKey: string;
-}): Promise<{ ok: boolean; id?: string; skipped?: boolean; error?: string }> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
+}
+
+export interface TransactionalEmailResult {
+  ok: boolean;
+  id?: string;
+  skipped?: boolean;
+  error?: string;
+}
+
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export async function sendTransactionalEmail(
+  input: TransactionalEmailInput
+): Promise<TransactionalEmailResult> {
+  const apiKey = stripOuterQuotes(process.env.RESEND_API_KEY ?? "");
   if (!apiKey) {
     return {
       ok: false,
       skipped: true,
-      error: "Email delivery is not configured on this server.",
+      error: "Email delivery is not configured yet.",
     };
   }
 
-  const from =
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    "FindLeads.dev <alerts@findleads.dev>";
+  const configuredFrom = stripOuterQuotes(process.env.RESEND_FROM_EMAIL ?? "");
+  const from = configuredFrom || "FindLeads <alerts@botraai.com>";
+  const recipient = input.to.trim();
+  if (!recipient) {
+    return { ok: false, error: "Missing recipient email address." };
+  }
 
   try {
     const response = await fetch("https://api.resend.com/emails", {
@@ -228,7 +253,7 @@ export async function sendDigestEmail(input: {
       },
       body: JSON.stringify({
         from,
-        to: [input.to],
+        to: [recipient],
         subject: input.subject,
         html: input.html,
         text: input.text,
@@ -268,4 +293,355 @@ export async function sendDigestEmail(input: {
       error: "Email service request timed out.",
     };
   }
+}
+
+export async function sendDigestEmail(
+  input: TransactionalEmailInput
+): Promise<TransactionalEmailResult> {
+  return sendTransactionalEmail(input);
+}
+
+function resolveBaseAppUrl(appUrl: string): string {
+  return sanitizeSafeHttpUrl(appUrl || "https://findleads.dev").replace(
+    /\/+$/,
+    ""
+  );
+}
+
+function resolveDashboardUrl(appUrl: string): string {
+  return `${resolveBaseAppUrl(appUrl)}/dashboard`;
+}
+
+export function buildWelcomeIdempotencyKey(userId: string): string {
+  return `welcome-${userId.trim()}`;
+}
+
+export function buildProActivatedIdempotencyKey(sessionId: string): string {
+  return `pro-welcome-${sessionId.trim()}`;
+}
+
+export function buildSubscriptionCanceledIdempotencyKey(
+  subscriptionId: string
+): string {
+  return `pro-canceled-${subscriptionId.trim()}`;
+}
+
+interface TransactionalLayoutInput {
+  subject: string;
+  preheader: string;
+  heading: string;
+  intro: string;
+  bodyHtml: string;
+  ctaLabel: string;
+  ctaHref: string;
+  footerNote: string;
+}
+
+function buildTransactionalLayout(input: TransactionalLayoutInput): string {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <title>${escapeHtml(input.subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#09090B;color:#FAFAFA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(input.preheader)}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#09090B;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;">
+            <tr>
+              <td style="padding:0 4px 18px 4px;">
+                <div style="font-size:13px;font-weight:600;color:#FAFAFA;letter-spacing:-0.01em;">
+                  FindLeads.dev
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#111114;border:1px solid #27272A;border-radius:16px;padding:26px 24px;">
+                <h1 style="margin:0 0 10px 0;font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-0.02em;color:#FAFAFA;">
+                  ${escapeHtml(input.heading)}
+                </h1>
+                <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#A1A1AA;">
+                  ${escapeHtml(input.intro)}
+                </p>
+                ${input.bodyHtml}
+                <div style="margin-top:22px;">
+                  <a href="${escapeHtml(input.ctaHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:10px 18px;border-radius:999px;background-color:#10B981;color:#04120C;font-size:13px;font-weight:600;text-decoration:none;">
+                    ${escapeHtml(input.ctaLabel)}
+                  </a>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:14px 4px 0 4px;font-size:12px;line-height:1.5;color:#71717A;">
+                ${escapeHtml(input.footerNote)}
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+function buildFeatureRows(
+  items: ReadonlyArray<{ title: string; description: string }>
+): string {
+  const rows = items
+    .map(
+      (item) => `
+                  <tr>
+                    <td style="padding:0 0 12px 0;">
+                      <div style="font-size:13px;font-weight:600;color:#FAFAFA;margin-bottom:2px;">
+                        ${escapeHtml(item.title)}
+                      </div>
+                      <div style="font-size:12.5px;line-height:1.55;color:#A1A1AA;">
+                        ${escapeHtml(item.description)}
+                      </div>
+                    </td>
+                  </tr>`
+    )
+    .join("");
+  return `
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#0B0B0E;border:1px solid #1F1F24;border-radius:12px;padding:16px 18px;">
+                  ${rows}
+                </table>`;
+}
+
+export interface BuildWelcomeEmailInput {
+  appUrl: string;
+  firstName?: string | null;
+}
+
+export function buildWelcomeEmail(input: BuildWelcomeEmailInput): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const cleanFirst = input.firstName
+    ? stripNonAsciiControl(input.firstName).slice(0, 40)
+    : "";
+  const dashboardHref = resolveDashboardUrl(input.appUrl);
+  const greeting = cleanFirst ? `Welcome, ${cleanFirst}.` : "Welcome to FindLeads.";
+  const subject = "Welcome to FindLeads — your live buyer radar is ready";
+
+  const features = [
+    {
+      title: "Live Radar across 8 communities",
+      description:
+        "Scores live buying intent 1-10 across Reddit, X, LinkedIn, HN, Stack Overflow, Bluesky, Indie Hackers and Lobsters.",
+    },
+    {
+      title: "Reply Studio",
+      description:
+        "Drafts natural, rule-safe replies in four tones calibrated to each thread. Your first draft is unlocked free.",
+    },
+    {
+      title: "Contact Agent",
+      description:
+        "Verifies work emails with tech-stack context, or arms 24/7 monitors to catch fresh buyers automatically.",
+    },
+  ];
+
+  const html = buildTransactionalLayout({
+    subject,
+    preheader: "Pick a goal and launch your first live run in under 30 seconds.",
+    heading: greeting,
+    intro:
+      "Your workspace is ready. Pick a goal and launch your first live run in under 30 seconds.",
+    bodyHtml: buildFeatureRows(features),
+    ctaLabel: "Open Dashboard",
+    ctaHref: dashboardHref,
+    footerNote:
+      "You are receiving this one-time email because you created a FindLeads account.",
+  });
+
+  const text = [
+    subject,
+    "",
+    greeting,
+    "",
+    "Your workspace is ready. Pick a goal and launch your first live run in under 30 seconds.",
+    "",
+    ...features.flatMap((item) => [`${item.title}: ${item.description}`, ""]),
+    `Open Dashboard: ${dashboardHref}`,
+  ]
+    .join("\n")
+    .trim();
+
+  return { subject, html, text };
+}
+
+export async function sendWelcomeEmail(input: {
+  to: string;
+  userId: string;
+  appUrl: string;
+  firstName?: string | null;
+}): Promise<TransactionalEmailResult> {
+  const email = buildWelcomeEmail({
+    appUrl: input.appUrl,
+    firstName: input.firstName,
+  });
+  return sendTransactionalEmail({
+    to: input.to,
+    subject: email.subject,
+    html: email.html,
+    text: email.text,
+    idempotencyKey: buildWelcomeIdempotencyKey(input.userId),
+  });
+}
+
+export interface BuildProActivatedEmailInput {
+  appUrl: string;
+  planLabel?: string | null;
+}
+
+export function buildProActivatedEmail(
+  input: BuildProActivatedEmailInput
+): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const cleanPlan =
+    stripNonAsciiControl(input.planLabel ?? "").slice(0, 40) ||
+    "FindLeads Pro";
+  const dashboardHref = resolveDashboardUrl(input.appUrl);
+  const subject = "Your FindLeads Pro plan is active";
+
+  const features = [
+    {
+      title: "All 8 communities live",
+      description:
+        "Every buying thread, direct link, quote and reply angle unlocked across all supported communities.",
+    },
+    {
+      title: "Unlimited Reply Studio",
+      description:
+        "All four reply tones with brand voice, link controls and custom angles on every thread.",
+    },
+    {
+      title: "Contact Agent and 24/7 monitors",
+      description:
+        "100 verified lookups per month, recurring buyer alerts and CRM pipeline export.",
+    },
+  ];
+
+  const html = buildTransactionalLayout({
+    subject,
+    preheader: "Your $29/mo Pro subscription is active and every feature is unlocked.",
+    heading: `${cleanPlan} is active.`,
+    intro:
+      "Your $29/mo Pro subscription is confirmed and every feature is now unlocked in your workspace.",
+    bodyHtml: buildFeatureRows(features),
+    ctaLabel: "Open Dashboard",
+    ctaHref: dashboardHref,
+    footerNote:
+      "You can manage or cancel your subscription anytime under Alerts & Billing.",
+  });
+
+  const text = [
+    subject,
+    "",
+    `${cleanPlan} is active.`,
+    "",
+    "Your $29/mo Pro subscription is confirmed and every feature is now unlocked in your workspace.",
+    "",
+    ...features.flatMap((item) => [`${item.title}: ${item.description}`, ""]),
+    `Open Dashboard: ${dashboardHref}`,
+  ]
+    .join("\n")
+    .trim();
+
+  return { subject, html, text };
+}
+
+export async function sendProActivatedEmail(input: {
+  to: string;
+  sessionId: string;
+  appUrl: string;
+  planLabel?: string | null;
+}): Promise<TransactionalEmailResult> {
+  const email = buildProActivatedEmail({
+    appUrl: input.appUrl,
+    planLabel: input.planLabel,
+  });
+  return sendTransactionalEmail({
+    to: input.to,
+    subject: email.subject,
+    html: email.html,
+    text: email.text,
+    idempotencyKey: buildProActivatedIdempotencyKey(input.sessionId),
+  });
+}
+
+export interface BuildSubscriptionCanceledEmailInput {
+  appUrl: string;
+}
+
+export function buildSubscriptionCanceledEmail(
+  input: BuildSubscriptionCanceledEmailInput
+): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const dashboardHref = resolveDashboardUrl(input.appUrl);
+  const subject = "Your FindLeads Pro subscription has ended";
+
+  const html = buildTransactionalLayout({
+    subject,
+    preheader: "Billing has ended and your workspace is back on the Free plan.",
+    heading: "Your Pro subscription has ended.",
+    intro:
+      "Billing has ended and your account has returned to the Free plan. Your saved scans, pipeline leads, research dossiers and alert settings remain intact.",
+    bodyHtml: buildFeatureRows([
+      {
+        title: "Your data stays intact",
+        description:
+          "Saved leads, research contacts, monitors and preferences are preserved on your account.",
+      },
+      {
+        title: "Back on Free",
+        description:
+          "You can still run live scans, preview buyer threads and use your free Reply Studio draft.",
+      },
+    ]),
+    ctaLabel: "Open Dashboard",
+    ctaHref: dashboardHref,
+    footerNote:
+      "You can resubscribe anytime from Alerts & Billing in your dashboard.",
+  });
+
+  const text = [
+    subject,
+    "",
+    "Your Pro subscription has ended.",
+    "",
+    "Billing has ended and your account has returned to the Free plan. Your saved scans, pipeline leads, research dossiers and alert settings remain intact.",
+    "",
+    `Open Dashboard: ${dashboardHref}`,
+  ]
+    .join("\n")
+    .trim();
+
+  return { subject, html, text };
+}
+
+export async function sendSubscriptionCanceledEmail(input: {
+  to: string;
+  subscriptionId: string;
+  appUrl: string;
+}): Promise<TransactionalEmailResult> {
+  const email = buildSubscriptionCanceledEmail({ appUrl: input.appUrl });
+  return sendTransactionalEmail({
+    to: input.to,
+    subject: email.subject,
+    html: email.html,
+    text: email.text,
+    idempotencyKey: buildSubscriptionCanceledIdempotencyKey(input.subscriptionId),
+  });
 }

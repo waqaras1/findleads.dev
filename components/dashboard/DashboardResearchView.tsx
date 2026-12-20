@@ -486,6 +486,14 @@ function getGitHubAvatarUrl(githubUrl: string | null | undefined): string | null
   return `https://github.com/${encodeURIComponent(handle)}.png?size=96`;
 }
 
+function getDossierAvatarUrl(dossier: LeadDossier): string | null {
+  const githubAvatar = getGitHubAvatarUrl(dossier.socials.github);
+  if (githubAvatar) return githubAvatar;
+  const stored = (dossier.avatarUrl ?? "").trim();
+  if (stored && /^https?:\/\//i.test(stored)) return stored;
+  return null;
+}
+
 function getResearchedSubtitle(dossier: LeadDossier): string {
   const headline = (dossier.headline ?? "").trim();
   const company = (dossier.companyName ?? "").trim();
@@ -898,6 +906,33 @@ export function DashboardResearchView({
           id: "website",
           label: siteNorm || "Website",
           href: activeDossier.socials.website,
+        });
+      }
+    }
+    if (!items.some((item) => item.id === "website")) {
+      const personalSiteSource = (activeDossier.sources ?? []).find((source) => {
+        if (source.kind !== "website" && source.kind !== "web") return false;
+        const host = normalizeHostUrl(source.url);
+        if (!host || host.endsWith("linkedin.com") || host.endsWith("github.com")) {
+          return false;
+        }
+        if (companyHostNorm && host === companyHostNorm) return false;
+        return true;
+      });
+      const fallbackSite =
+        personalSiteSource?.url ??
+        (activeDossier.companyDomain &&
+        !getEmployerDomainForDisplay(activeDossier) &&
+        /(?:vercel\.app|netlify\.app|github\.io|pages\.dev|\.dev$|\.me$)/i.test(
+          activeDossier.companyDomain
+        )
+          ? `https://${activeDossier.companyDomain}`
+          : null);
+      if (fallbackSite) {
+        items.push({
+          id: "website",
+          label: normalizeHostUrl(fallbackSite) || "Website",
+          href: fallbackSite,
         });
       }
     }
@@ -1857,10 +1892,10 @@ export function DashboardResearchView({
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.10] bg-zinc-900 text-[13px] font-semibold text-zinc-200">
-                      {getGitHubAvatarUrl(artifact.socials.github) ? (
+                      {getDossierAvatarUrl(artifact) ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={getGitHubAvatarUrl(artifact.socials.github) ?? ""}
+                          src={getDossierAvatarUrl(artifact) ?? ""}
                           alt=""
                           aria-hidden="true"
                           className="h-full w-full object-cover"
@@ -2468,10 +2503,10 @@ export function DashboardResearchView({
                         >
                           <div className="flex items-start gap-3 pr-6">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.10] bg-zinc-900 text-[13px] font-semibold text-zinc-200">
-                              {getGitHubAvatarUrl(record.dossier.socials.github) ? (
+                              {getDossierAvatarUrl(record.dossier) ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
-                                  src={getGitHubAvatarUrl(record.dossier.socials.github) ?? ""}
+                                  src={getDossierAvatarUrl(record.dossier) ?? ""}
                                   alt=""
                                   aria-hidden="true"
                                   className="h-full w-full object-cover"
@@ -2786,10 +2821,10 @@ export function DashboardResearchView({
                   <div className="flex items-start gap-4">
                     <div className="relative h-14 w-14 shrink-0">
                       <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-zinc-900 font-mono text-[18px] font-semibold text-zinc-200">
-                        {getGitHubAvatarUrl(activeDossier.socials.github) ? (
+                        {getDossierAvatarUrl(activeDossier) ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={getGitHubAvatarUrl(activeDossier.socials.github) ?? ""}
+                            src={getDossierAvatarUrl(activeDossier) ?? ""}
                             alt=""
                             aria-hidden="true"
                             className="h-full w-full object-cover"
@@ -3213,6 +3248,70 @@ export function DashboardResearchView({
                     </div>
                   );
                 })()}
+
+                {/* Tech Stack & OSS Signals */}
+                {((activeDossier.techStack &&
+                  (Boolean(activeDossier.techStack.emailProvider) ||
+                    (activeDossier.techStack.tools?.length ?? 0) > 0)) ||
+                  (activeDossier.osintSignals?.ossPackages?.length ?? 0) > 0) && (
+                  <div className="space-y-2">
+                    {activeDossier.techStack &&
+                      (activeDossier.techStack.emailProvider ||
+                        (activeDossier.techStack.tools?.length ?? 0) > 0) && (
+                        <div className="space-y-1.5">
+                          <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                            Tech Stack
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeDossier.techStack.emailProvider && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-mono text-zinc-300">
+                                {activeDossier.techStack.emailProvider}
+                                {activeDossier.techStack.dmarcPolicy && (
+                                  <span className="text-zinc-500">
+                                    · DMARC {activeDossier.techStack.dmarcPolicy}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {activeDossier.techStack.tools.slice(0, 8).map((tool) => (
+                              <span
+                                key={tool}
+                                className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-mono text-zinc-300"
+                              >
+                                {tool}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    {activeDossier.osintSignals?.ossPackages &&
+                      activeDossier.osintSignals.ossPackages.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
+                            Open Source
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeDossier.osintSignals.ossPackages
+                              .slice(0, 4)
+                              .map((pkg) => (
+                                <a
+                                  key={`${pkg.registry}:${pkg.name}`}
+                                  href={pkg.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={pkg.description ?? pkg.name}
+                                  className="inline-flex max-w-[220px] items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[11px] text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
+                                >
+                                  <span className="truncate">
+                                    {pkg.registry === "npm" ? "npm" : "PyPI"}/{pkg.name}
+                                  </span>
+                                </a>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
 
                 {/* 4. Verified Sources */}
                 {cleanSources.length > 0 && (

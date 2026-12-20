@@ -1,6 +1,9 @@
 import type { Platform, ProductProfile, RawCandidatePost } from "./types.ts";
 
 const VOYAGE_TIMEOUT_MS = 4_500;
+const JINA_RERANK_TIMEOUT_MS = 4_500;
+const JINA_RERANK_ENDPOINT = "https://api.jina.ai/v1/rerank";
+const JINA_RERANK_MODEL = "jina-reranker-v3";
 const DEFAULT_VOYAGE_RERANK_MODEL = "rerank-3-lite";
 const MAX_RERANK_BATCH = 64;
 const MAX_DOC_CHARS = 700;
@@ -153,97 +156,177 @@ export function applyDiversityCap(
   return selected;
 }
 
+function extractRankedCandidates(
+  payload: VoyageRerankPayload,
+  pool: RawCandidatePost[]
+): Array<{ candidate: RawCandidatePost; score: number }> {
+  const rawItems = Array.isArray(payload.data)
+    ? payload.data
+    : Array.isArray(payload.results)
+      ? payload.results
+      : [];
+
+  const seenIndexes = new Set<number>();
+  const ranked: Array<{ candidate: RawCandidatePost; score: number }> = [];
+
+  for (const item of rawItems) {
+    if (
+      typeof item.index !== "number" ||
+      !Number.isInteger(item.index) ||
+      item.index < 0 ||
+      item.index >= pool.length ||
+      seenIndexes.has(item.index)
+    ) {
+      continue;
+    }
+    seenIndexes.add(item.index);
+    const score =
+      typeof item.relevance_score === "number" &&
+      Number.isFinite(item.relevance_score)
+        ? item.relevance_score
+        : 0.5;
+    ranked.push({
+      candidate: pool[item.index],
+      score,
+    });
+  }
+
+  ranked.sort((a, b) => b.score - a.score);
+  return ranked;
+}
+
+async function rerankWithJina(params: {
+  apiKey: string;
+  query: string;
+  documents: string[];
+  pool: RawCandidatePost[];
+  topK: number;
+}): Promise<RawCandidatePost[] | null> {
+  try {
+    const topN = Math.min(
+      Math.max(params.topK, MIN_KEPT_AFTER_THRESHOLD),
+      params.documents.length
+    );
+    const response = await fetch(JINA_RERANK_ENDPOINT, {
+      method: "POST",
+      signal: AbortSignal.timeout(JINA_RERANK_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        model: JINA_RERANK_MODEL,
+        query: params.query,
+        documents: params.documents,
+        top_n: topN,
+        return_documents: false,
+      }),
+    });
+
+    if (!response.ok) {
+      console.warn(
+        `[FindLeads] Jina rerank skipped (HTTP ${response.status})`
+      );
+      return null;
+    }
+
+    const payload = (await response.json()) as VoyageRerankPayload;
+    const ranked = extractRankedCandidates(payload, params.pool);
+    if (ranked.length === 0) return null;
+
+    const reranked = applyDiversityCap(ranked, params.topK);
+    if (reranked.length === 0) return null;
+
+    console.info(
+      `[FindLeads] Jina reranker fallback succeeded (${reranked.length}/${ranked.length} candidates kept)`
+    );
+    return reranked;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "timeout";
+    console.warn(`[FindLeads] Jina rerank failed (${message})`);
+    return null;
+  }
+}
+
 export async function rerankCandidatesWithVoyage(
   candidates: RawCandidatePost[],
   profile: ProductProfile,
   topK = 22
 ): Promise<{ candidates: RawCandidatePost[]; usedVoyage: boolean }> {
   const apiKey = process.env.VOYAGE_API_KEY?.trim();
-  if (!apiKey || candidates.length <= 8) {
+  const jinaApiKey = process.env.JINA_API_KEY?.trim();
+  if (candidates.length <= 8 || (!apiKey && !jinaApiKey)) {
     return { candidates, usedVoyage: false };
   }
 
   const pool = candidates.slice(0, MAX_RERANK_BATCH);
   const documents = pool.map(formatCandidateDocument);
   const query = buildRerankIntentQuery(profile);
-  const endpoint = resolveVoyageRerankEndpoint(
-    apiKey,
-    process.env.VOYAGE_API_BASE_URL
-  );
-  const model =
-    process.env.VOYAGE_RERANK_MODEL?.trim() || DEFAULT_VOYAGE_RERANK_MODEL;
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      signal: AbortSignal.timeout(VOYAGE_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        query,
-        documents,
-        top_k: Math.min(Math.max(topK, MIN_KEPT_AFTER_THRESHOLD), documents.length),
-        truncation: true,
-      }),
-    });
+  if (apiKey) {
+    const endpoint = resolveVoyageRerankEndpoint(
+      apiKey,
+      process.env.VOYAGE_API_BASE_URL
+    );
+    const model =
+      process.env.VOYAGE_RERANK_MODEL?.trim() || DEFAULT_VOYAGE_RERANK_MODEL;
 
-    if (!response.ok) {
-      console.warn(
-        `[FindLeads] Voyage rerank skipped (HTTP ${response.status})`
-      );
-      return { candidates, usedVoyage: false };
-    }
-
-    const payload = (await response.json()) as VoyageRerankPayload;
-    const rawItems = Array.isArray(payload.data)
-      ? payload.data
-      : Array.isArray(payload.results)
-        ? payload.results
-        : [];
-
-    const seenIndexes = new Set<number>();
-    const ranked: Array<{ candidate: RawCandidatePost; score: number }> = [];
-
-    for (const item of rawItems) {
-      if (
-        typeof item.index !== "number" ||
-        !Number.isInteger(item.index) ||
-        item.index < 0 ||
-        item.index >= pool.length ||
-        seenIndexes.has(item.index)
-      ) {
-        continue;
-      }
-      seenIndexes.add(item.index);
-      const score =
-        typeof item.relevance_score === "number" &&
-        Number.isFinite(item.relevance_score)
-          ? item.relevance_score
-          : 0.5;
-      ranked.push({
-        candidate: pool[item.index],
-        score,
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        signal: AbortSignal.timeout(VOYAGE_TIMEOUT_MS),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          query,
+          documents,
+          top_k: Math.min(Math.max(topK, MIN_KEPT_AFTER_THRESHOLD), documents.length),
+          truncation: true,
+        }),
       });
+
+      if (response.ok) {
+        const payload = (await response.json()) as VoyageRerankPayload;
+        const ranked = extractRankedCandidates(payload, pool);
+        if (ranked.length > 0) {
+          const reranked = applyDiversityCap(ranked, topK);
+          if (reranked.length > 0) {
+            return { candidates: reranked, usedVoyage: true };
+          }
+        }
+        if (!jinaApiKey) return { candidates, usedVoyage: false };
+      } else if (response.status !== 429 && response.status < 500) {
+        console.warn(
+          `[FindLeads] Voyage rerank skipped (HTTP ${response.status})`
+        );
+        return { candidates, usedVoyage: false };
+      }
+      console.warn(
+        `[FindLeads] Voyage rerank fallback triggered (HTTP ${response.status})`
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "timeout";
+      console.warn(`[FindLeads] Voyage rerank fallback (${message})`);
     }
-
-    if (ranked.length === 0) {
-      return { candidates, usedVoyage: false };
-    }
-
-    ranked.sort((a, b) => b.score - a.score);
-    const reranked = applyDiversityCap(ranked, topK);
-
-    return {
-      candidates: reranked.length > 0 ? reranked : candidates,
-      usedVoyage: reranked.length > 0,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "timeout";
-    console.warn(`[FindLeads] Voyage rerank fallback (${message})`);
-    return { candidates, usedVoyage: false };
   }
+
+  if (jinaApiKey) {
+    const reranked = await rerankWithJina({
+      apiKey: jinaApiKey,
+      query,
+      documents,
+      pool,
+      topK,
+    });
+    if (reranked) {
+      return { candidates: reranked, usedVoyage: true };
+    }
+  }
+
+  return { candidates, usedVoyage: false };
 }

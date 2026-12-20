@@ -25,11 +25,20 @@ import {
   formatSafeDossierTitle,
   hasVerifiedSubstance,
   humanizeEmailStatusText,
+  canonicalEmailDedupeKey,
   isFreeEmailDomain,
   isLegacyGreetingContactRow,
+  isSameEmailIdentity,
+  looksLikePromotionalHeadline,
+  pickConcreteHeadline,
+  truncateHeadlineWords,
+  extractRoleAndEmployerFromText,
+  isDirectorySubdomainHost,
   isLikelyDirectoryOrListingUrl,
   isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
+  isPersonalWebsiteHostForPerson,
+  matchesTargetPersonName,
   isNewPersonInExistingThread,
   isThirdPartyLinkedInPostTitle,
   normalizeEmployerDomain,
@@ -85,8 +94,35 @@ import {
   parseEntityHints,
   parseGoogleGroundingPayload,
   parsePodcastRssFeed,
+  rescueEmployerDomainViaExa,
+  resolveCompanyIntelViaSerper,
 } from "./tools.ts";
-import { isLinkInBioUrl } from "./web-enrichment.ts";
+import {
+  extractCanonicalSocialProfiles,
+  extractDirectoryProfileOutboundLinks,
+  extractNextDataArtifacts,
+  fetchPagesWithJinaAndTavily,
+  isLinkInBioUrl,
+} from "./web-enrichment.ts";
+import {
+  analyzeDomainDnsStack,
+  fingerprintHttpStack,
+  mergeTechStackSignals,
+} from "./tech-stack.ts";
+import {
+  hashEmailSha256,
+  isGravatarMatchForLead,
+} from "./gravatar.ts";
+import {
+  discoverNpmMaintainerInfo,
+  extractPypiPackageNamesFromUrls,
+  extractVerifiedNpmMaintainerInfo,
+  fetchHackerNewsProfile,
+  fetchPypiPackageOwner,
+  isHackerNewsProfileVerified,
+  parseHackerNewsProfileAbout,
+  parseRfc5322Email,
+} from "./deep-osint.ts";
 import {
   ensureRouterCompanyGroundedInPrompt,
   fallbackRouteTurn,
@@ -2466,4 +2502,886 @@ test("multi-turn switch from Asim Nizam to Arslan Jan Soomro is detected as a ne
     isNewPersonInExistingThread("Asim Nizam", null),
     false
   );
+});
+
+
+test("Gmail dot-variant addresses are deduped as the same identity", () => {
+  assert.equal(
+    canonicalEmailDedupeKey("arslanjs.dev@gmail.com"),
+    canonicalEmailDedupeKey("arslanjsdev@gmail.com")
+  );
+  assert.equal(
+    canonicalEmailDedupeKey("Arslan.JS.Dev@GoogleMail.com"),
+    canonicalEmailDedupeKey("arslanjsdev@gmail.com")
+  );
+  assert.equal(isSameEmailIdentity("arslanjs.dev@gmail.com", "arslanjsdev@gmail.com"), true);
+  assert.equal(
+    isSameEmailIdentity("arslanjs.dev@gmail.com", "other.person@gmail.com"),
+    false
+  );
+
+  const ranked = rankDiscoveredEmails([
+    {
+      email: "arslanjs.dev@gmail.com",
+      status: "verified",
+      source: "Personal website",
+      sourceUrl: "https://arslanjs.dev",
+      isGeneric: false,
+    },
+    {
+      email: "arslanjsdev@gmail.com",
+      status: "public",
+      source: "Public listing",
+      sourceUrl: "https://arslanjs.dev/contact",
+      isGeneric: false,
+    },
+    {
+      email: "arslan.js.dev@gmail.com",
+      status: "public",
+      source: "Public listing",
+      sourceUrl: "https://arslanjs.dev/contact",
+      isGeneric: false,
+    },
+  ]);
+  assert.equal(ranked.filter((e) => /gmail\.com$/.test(e.email)).length, 1);
+  assert.equal(ranked[0]?.email, "arslanjs.dev@gmail.com");
+  assert.equal(ranked[0]?.status, "verified");
+});
+
+test("concrete job title beats promotional LinkedIn tagline, and truncation never cuts shouldn't", () => {
+  assert.equal(
+    looksLikePromotionalHeadline("Automate the work. Scale your business with AI"),
+    true
+  );
+  assert.equal(looksLikePromotionalHeadline("Senior Full-Stack AI Engineer"), false);
+  assert.equal(
+    pickConcreteHeadline([
+      "Automate the work. Scale your business with AI",
+      "Senior Full-Stack AI Engineer",
+    ]),
+    "Senior Full-Stack AI Engineer"
+  );
+
+  const raw = "Senior Full-Stack AI Engineer who builds reliable systems and shouldn't ever break";
+  const cut = truncateHeadlineWords(raw, raw.indexOf("shouldn't") + 8);
+  assert.equal(cut.includes("shouldn'"), false);
+  assert.ok(!cut.endsWith("shouldn"));
+  assert.ok(cut.endsWith("and") || cut.endsWith("shouldn't"));
+  assert.ok(cut.length <= raw.indexOf("shouldn't") + 8);
+});
+
+
+test("Tavily /extract batch fallback parses thin direct/Jina pages safely", async () => {
+  const prevJina = process.env.JINA_API_KEY;
+  const prevTavily = process.env.TAVILY_API_KEY;
+  process.env.JINA_API_KEY = "jina-test-key";
+  process.env.TAVILY_API_KEY = "tavily-test-key";
+
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    calls.push({ url, init });
+    if (url.startsWith("https://r.jina.ai/")) {
+      return new Response("Loading...", {
+        status: 200,
+        headers: { "Content-Type": "text/plain" },
+      });
+    }
+    if (url === "https://api.tavily.com/extract") {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              url: "https://btabcorp.com",
+              raw_content:
+                "BTAB Group builds operational software. Contact hello@btabcorp.com.\n" +
+                "<header><a href=\"mailto:hi@himalayas.app\">Directory</a></header>\n" +
+                "<footer><a href=\"mailto:logohi@himalayas.app\">Footer</a></footer>\n" +
+                "[LinkedIn](https://www.linkedin.com/in/asim-nizam) and [X](https://x.com/btabgroup)\n" +
+                "Placeholder noreply@example.com should never be used.",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const pages = await fetchPagesWithJinaAndTavily(
+      ["https://btabcorp.com", "https://btabcorp.com/about"],
+      {
+        fetchDirect: async () => ({
+          status: 200,
+          bodyText: "<html><body><main>Loading</main></body></html>",
+        }),
+        fetchImpl,
+      }
+    );
+
+    const tavilyCall = calls.find((c) => c.url === "https://api.tavily.com/extract");
+    assert.ok(tavilyCall);
+    const tavilyHeaders = new Headers(tavilyCall?.init?.headers);
+    assert.equal(tavilyHeaders.get("Authorization"), "Bearer tavily-test-key");
+    const tavilyBody = JSON.parse(String(tavilyCall?.init?.body ?? "{}")) as {
+      urls?: string[];
+      extract_depth?: string;
+    };
+    assert.deepEqual(tavilyBody.urls, ["https://btabcorp.com/", "https://btabcorp.com/about"]);
+    assert.equal(tavilyBody.extract_depth, "basic");
+
+    const homepage = pages[0];
+    assert.ok(homepage);
+    assert.equal(homepage?.isMarkdown, true);
+    assert.match(homepage?.text ?? "", /hello@btabcorp\.com/);
+
+    const emails = extractEmailsFromText(homepage!.text, homepage!.url, "Tavily extract");
+    assert.deepEqual(
+      emails.map((e) => e.email),
+      ["hello@btabcorp.com"]
+    );
+    assert.equal(emails.some((e) => e.email.includes("himalayas.app")), false);
+    assert.equal(emails.some((e) => e.email.includes("noreply") || e.email.includes("logohi")), false);
+
+    const socials = extractCanonicalSocialProfiles(homepage!.text, homepage!.url);
+    assert.equal(socials.linkedin, "https://www.linkedin.com/in/asim-nizam");
+    assert.equal(socials.x, "https://x.com/btabgroup");
+  } finally {
+    if (prevJina === undefined) delete process.env.JINA_API_KEY;
+    else process.env.JINA_API_KEY = prevJina;
+    if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = prevTavily;
+  }
+});
+
+test("Exa category company rescue accepts a valid employer domain and rejects directories", async () => {
+  const originalFetch = globalThis.fetch;
+  const prevExa = process.env.EXA_API_KEY;
+  const prevSerper = process.env.SERPER_API_KEY;
+  process.env.EXA_API_KEY = "exa-test-key";
+  process.env.SERPER_API_KEY = "serper-test-key";
+
+  const captured: {
+    exaRequest: { url: string; body: Record<string, unknown>; auth: string | null } | null;
+  } = { exaRequest: null };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url === "https://google.serper.dev/search") {
+      return new Response(
+        JSON.stringify({
+          organic: [
+            {
+              title: "Asim Nizam - Himalayas",
+              link: "https://himalayas.app/talent/asim-nizam",
+              snippet: "Asim Nizam at BTAB Group.",
+            },
+            {
+              title: "Asim Nizam - The Org",
+              link: "https://theorg.com/org/btab-group/org-chart/asim-nizam",
+              snippet: "Asim Nizam at BTAB Group.",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url === "https://api.exa.ai/search") {
+      const headers = new Headers(init?.headers);
+      captured.exaRequest = {
+        url,
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        auth: headers.get("x-api-key"),
+      };
+      return new Response(
+        JSON.stringify({
+          results: [
+            { url: "https://himalayas.app/talent/asim-nizam", title: "Himalayas" },
+            { url: "https://theorg.com/org/btab-group/org-chart/asim-nizam", title: "The Org" },
+            { url: "https://btabcorp.com/about", title: "BTAB Group" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const rescued = await rescueEmployerDomainViaExa("BTAB Group");
+    assert.equal(rescued, "btabcorp.com");
+    const exaRequest = captured.exaRequest;
+    assert.ok(exaRequest);
+    assert.equal(exaRequest?.auth, "exa-test-key");
+    assert.equal(exaRequest?.body.type, "lite");
+    assert.equal(exaRequest?.body.category, "company");
+    assert.equal(exaRequest?.body.numResults, 3);
+    assert.deepEqual(exaRequest?.body.contents, { highlights: { maxCharacters: 400 } });
+
+    const intel = await resolveCompanyIntelViaSerper("BTAB Group");
+    assert.equal(intel.domain, "btabcorp.com");
+    assert.ok(intel.hits.some((h) => h.link === "https://btabcorp.com"));
+
+    captured.exaRequest = null;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://api.exa.ai/search") {
+        return new Response(
+          JSON.stringify({
+            results: [
+              { url: "https://himalayas.app/talent/asim-nizam", title: "Himalayas" },
+              { url: "https://theorg.com/org/btab-group/org-chart/asim-nizam", title: "The Org" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+    assert.equal(await rescueEmployerDomainViaExa("BTAB Group"), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevExa === undefined) delete process.env.EXA_API_KEY;
+    else process.env.EXA_API_KEY = prevExa;
+    if (prevSerper === undefined) delete process.env.SERPER_API_KEY;
+    else process.env.SERPER_API_KEY = prevSerper;
+  }
+});
+
+
+test("analyzeDomainDnsStack detects providers, DMARC, and SaaS tools while skipping blocked domains", async () => {
+  const dnsResult = await analyzeDomainDnsStack("btabcorp.com", {
+    resolveMxFn: (async () => [
+      { exchange: "aspmx.l.google.com", priority: 1 },
+      { exchange: "alt1.aspmx.l.google.com", priority: 5 },
+    ]) as unknown as typeof import("node:dns/promises").resolveMx,
+    resolveTxtFn: (async (host: string) => {
+      if (host === "_dmarc.btabcorp.com") {
+        return [["v=DMARC1; p=reject; rua=mailto:dmarc@btabcorp.com"]];
+      }
+      return [
+        ["v=spf1 include:sendgrid.net include:_spf.google.com include:hubspotemail.net ~all"],
+        ["hubspot-developer-verification=abc123"],
+        ["stripe-verification=xyz"],
+      ];
+    }) as unknown as typeof import("node:dns/promises").resolveTxt,
+  });
+  assert.ok(dnsResult);
+  assert.equal(dnsResult?.emailProvider, "Google Workspace");
+  assert.equal(dnsResult?.dmarcPolicy, "reject");
+  assert.ok(dnsResult?.tools.includes("HubSpot"));
+  assert.ok(dnsResult?.tools.includes("Stripe"));
+  assert.ok(dnsResult?.tools.includes("SendGrid"));
+
+  const m365 = await analyzeDomainDnsStack("contoso.com", {
+    resolveMxFn: (async () => [
+      { exchange: "contoso-com.mail.protection.outlook.com", priority: 0 },
+    ]) as unknown as typeof import("node:dns/promises").resolveMx,
+    resolveTxtFn: (async () => [["v=spf1 include:spf.protection.outlook.com -all"]]) as unknown as typeof import("node:dns/promises").resolveTxt,
+  });
+  assert.equal(m365?.emailProvider, "Microsoft 365");
+
+  // Blocked directories and consumer domains are skipped with zero DNS work.
+  let called = 0;
+  const blockedDeps = {
+    resolveMxFn: (async () => {
+      called += 1;
+      return [];
+    }) as unknown as typeof import("node:dns/promises").resolveMx,
+    resolveTxtFn: (async () => {
+      called += 1;
+      return [];
+    }) as unknown as typeof import("node:dns/promises").resolveTxt,
+  };
+  for (const blocked of ["himalayas.app", "theorg.com", "linkedin.com", "gmail.com", "yahoo.com"]) {
+    assert.equal(await analyzeDomainDnsStack(blocked, blockedDeps), null);
+  }
+  assert.equal(called, 0);
+
+  const httpTools = fingerprintHttpStack(
+    '<html><head><script src="https://js.hs-scripts.com/123.js"></script>' +
+      '<script>window.__NEXT_DATA__={}</script>' +
+      '<script src="https://cdn.shopify.com/app.js"></script>' +
+      '<script src="https://widget.intercom.io/widget/abc"></script></head></html>',
+    { server: "cloudflare", "x-vercel-id": "iad1::abc" }
+  );
+  assert.ok(httpTools.includes("Next.js"));
+  assert.ok(httpTools.includes("HubSpot"));
+  assert.ok(httpTools.includes("Intercom"));
+  assert.ok(httpTools.includes("Cloudflare"));
+  assert.ok(httpTools.includes("Vercel"));
+
+  const merged = mergeTechStackSignals("btabcorp.com", dnsResult, httpTools);
+  assert.equal(merged.domain, "btabcorp.com");
+  assert.equal(merged.emailProvider, "Google Workspace");
+  assert.ok(merged.tools.includes("HubSpot"));
+  assert.ok(merged.tools.includes("Intercom"));
+  assert.ok(merged.tools.includes("Stripe"));
+  assert.ok(merged.tools.length <= 8);
+  assert.equal(merged.tools.filter((t) => t === "HubSpot").length, 1);
+});
+
+test("Gravatar v3 helpers hash emails, match only verified identities, and ignore unrelated profiles", async () => {
+  assert.equal(
+    hashEmailSha256("  Asim.Nizam@BTABCorp.com "),
+    hashEmailSha256("asim.nizam@btabcorp.com")
+  );
+  assert.match(hashEmailSha256("Asim.Nizam@BTABCorp.com"), /^[a-f0-9]{64}$/);
+
+  const profile = {
+    displayName: "Asim Nizam",
+    verifiedAccounts: [
+      { service: "github", url: "https://github.com/asim-gh" },
+    ],
+  };
+  assert.equal(isGravatarMatchForLead(profile, "Asim Nizam", []), true);
+  assert.equal(
+    isGravatarMatchForLead(profile, "Asim Nizam", ["https://github.com/asim-gh"])
+      ,
+    true
+  );
+  assert.equal(isGravatarMatchForLead(profile, "Jordan Mazer", []), false);
+  assert.equal(
+    isGravatarMatchForLead(profile, "Jordan Mazer", [
+      "https://github.com/jordan-gh",
+      "https://www.linkedin.com/in/jordan-mazer",
+    ]),
+    false
+  );
+
+  const originalFetch = globalThis.fetch;
+  const prevKey = process.env.GRAVATAR_API_KEY;
+  delete process.env.GRAVATAR_API_KEY;
+  const { fetchGravatarProfile } = await import("./gravatar.ts");
+  try {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    assert.equal(await fetchGravatarProfile("asim@btabcorp.com"), null);
+
+    let seenAuth: string | null = null;
+    process.env.GRAVATAR_API_KEY = "grav-key";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenAuth = headers.get("Authorization");
+      return new Response(
+        JSON.stringify({
+          display_name: "Asim Nizam",
+          avatar_url: "https://secure.gravatar.com/avatar/x",
+          job_title: "Founder",
+          company: "BTAB Group",
+          location: "Lahore",
+          about_me: "Operator",
+          verified_accounts: [
+            { service: "github", url: "https://github.com/asim-gh" },
+          ],
+          links: [{ url: "https://btabcorp.com" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+    const found = await fetchGravatarProfile("asim@btabcorp.com");
+    assert.equal(seenAuth, "Bearer grav-key");
+    assert.equal(found?.displayName, "Asim Nizam");
+    assert.equal(found?.avatarUrl, "https://secure.gravatar.com/avatar/x");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevKey === undefined) delete process.env.GRAVATAR_API_KEY;
+    else process.env.GRAVATAR_API_KEY = prevKey;
+  }
+});
+
+test("extractNextDataArtifacts safely recovers same-person socials and emails from __NEXT_DATA__", () => {
+  const html = `
+    <html><body>
+      <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"author":{"github":"https://github.com/asim-gh","linkedin":"https://www.linkedin.com/in/asim-nizam","x":"https://x.com/asim_ops"},"contact":{"email":"Asim@BTABCorp.com","footer":"hi@himalayas.app","junk":"noreply@example.com","cal":"https://cal.com/asim/30min"}}}}
+      </script>
+    </body></html>
+  `;
+  const artifacts = extractNextDataArtifacts(html);
+  assert.equal(artifacts.socials.github, "https://github.com/asim-gh");
+  assert.equal(artifacts.socials.linkedin, "https://www.linkedin.com/in/asim-nizam");
+  assert.equal(artifacts.socials.x, "https://x.com/asim_ops");
+  assert.deepEqual(artifacts.emails, ["asim@btabcorp.com"]);
+  assert.equal(artifacts.bookingUrl, "https://cal.com/asim/30min");
+
+  assert.deepEqual(extractNextDataArtifacts("<html>no data</html>"), {
+    socials: {},
+    emails: [],
+    bookingUrl: null,
+  });
+  assert.deepEqual(
+    extractNextDataArtifacts(
+      '<script id="__NEXT_DATA__">{not valid json</script>'
+    ),
+    { socials: {}, emails: [], bookingUrl: null }
+  );
+});
+
+test("Hacker News profile parsing and anti-false-positive gate reject unverified handles", async () => {
+  const parsed = parseHackerNewsProfileAbout(
+    'Founder at BTAB Group. Personal site <a href="https://btabcorp.com">btabcorp.com</a> ' +
+      'and <a href="https://github.com/asim-gh">github</a>. Email: <a href="mailto:asim@btabcorp.com">asim@btabcorp.com</a> ' +
+      'Footer <a href="mailto:hi@himalayas.app">hi@himalayas.app</a>'
+  );
+  assert.match(parsed.aboutText, /BTAB Group/);
+  assert.equal(parsed.websiteUrl, "https://btabcorp.com");
+  assert.equal(parsed.socials.github, "https://github.com/asim-gh");
+  assert.deepEqual(parsed.emails, ["asim@btabcorp.com"]);
+
+  assert.equal(
+    isHackerNewsProfileVerified(parsed.aboutText, "asim_hn", {
+      cleanFullName: "Asim Nizam",
+      employerName: "BTAB Group",
+    }),
+    true
+  );
+  assert.equal(
+    isHackerNewsProfileVerified(parsed.aboutText, "asim_hn", {
+      cleanFullName: "Asim Nizam",
+    }),
+    false
+  );
+  assert.equal(
+    isHackerNewsProfileVerified("Founder at BTAB Group, builds tools.", "asim_hn", {
+      cleanFullName: "Asim Nizam",
+    }),
+    false
+  );
+  assert.equal(
+    isHackerNewsProfileVerified("Asim Nizam — founder at BTAB Group.", "asim_hn", {
+      cleanFullName: "Asim Nizam",
+    }),
+    true
+  );
+  assert.equal(
+    isHackerNewsProfileVerified("I build developer tools at https://btabcorp.com.", "asim_hn", {
+      personalDomain: "btabcorp.com",
+    }),
+    true
+  );
+  assert.equal(
+    isHackerNewsProfileVerified("github.com/asim-gh", "asim_hn", {
+      knownSocialUrls: ["https://github.com/asim-gh"],
+    }),
+    true
+  );
+  assert.equal(
+    isHackerNewsProfileVerified("", "asim_hn", { explicitHackerNews: true }),
+    true
+  );
+
+  const prevHandle = process.env.HN_TEST_TOKEN;
+  void prevHandle;
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          id: "asim_hn",
+          karma: 42,
+          about: "Asim Nizam, founder at BTAB Group. asim@btabcorp.com",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as typeof fetch;
+    const ok = await fetchHackerNewsProfile("asim_hn", {
+      cleanFullName: "Asim Nizam",
+    });
+    assert.equal(ok?.karma, 42);
+    assert.deepEqual(ok?.emails, ["asim@btabcorp.com"]);
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          id: "random_hn",
+          karma: 3,
+          about: "Just some unrelated account writing about keyboards.",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as typeof fetch;
+    assert.equal(
+      await fetchHackerNewsProfile("random_hn", { cleanFullName: "Asim Nizam" }),
+      null
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("npm maintainer miner requires matching handle plus repo or author name; PyPI parses RFC 5322 emails", async () => {
+  const npmPayload = {
+    objects: [
+      {
+        package: {
+          name: "verified-pkg",
+          description: "Verified package",
+          links: {
+            npm: "https://www.npmjs.com/package/verified-pkg",
+            repository: "https://github.com/asim-gh/verified-pkg",
+          },
+          maintainers: [
+            { username: "asim-gh", email: "asim@btabcorp.com" },
+            { username: "other", email: "other@example.org" },
+          ],
+        },
+      },
+      {
+        package: {
+          name: "wrong-repo",
+          links: { repository: "https://github.com/someone-else/wrong-repo" },
+          maintainers: [{ username: "asim-gh", email: "leak@other.com" }],
+        },
+      },
+      {
+        package: {
+          name: "spoofed-user",
+          links: {
+            repository: "https://github.com/random/whatever",
+          },
+          maintainers: [{ username: "not-asim", email: "spoof@random.com" }],
+        },
+      },
+      {
+        package: {
+          name: "author-name-matched",
+          description: "Maintained by real name",
+          links: { repository: "https://github.com/org/author-name-matched" },
+          author: { name: "Asim Nizam", email: "author@btabcorp.com" },
+          maintainers: [{ username: "asim-gh", email: "asim@btabcorp.com" }],
+        },
+      },
+    ],
+  };
+  const npm = extractVerifiedNpmMaintainerInfo(npmPayload, "asim-gh", {
+    cleanFullName: "Asim Nizam",
+  });
+  assert.deepEqual(npm.packages.map((p) => p.name), [
+    "verified-pkg",
+    "author-name-matched",
+  ]);
+  assert.deepEqual(npm.emails.sort(), [
+    "asim@btabcorp.com",
+    "author@btabcorp.com",
+  ]);
+  assert.equal(npm.emails.includes("leak@other.com"), false);
+  assert.equal(npm.emails.includes("spoof@random.com"), false);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(npmPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    assert.deepEqual(
+      await discoverNpmMaintainerInfo("asim-gh", {
+        cleanFullName: "Asim Nizam",
+        isDeveloperLead: false,
+      }),
+      { emails: [], packages: [] }
+    );
+    const fetched = await discoverNpmMaintainerInfo("asim-gh", {
+      cleanFullName: "Asim Nizam",
+      isDeveloperLead: true,
+    });
+    assert.equal(fetched.packages.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(parseRfc5322Email('"Asim Nizam" <Asim@BTABCorp.com>'), {
+    name: "Asim Nizam",
+    email: "asim@btabcorp.com",
+  });
+  assert.deepEqual(parseRfc5322Email("Asim Nizam <asim@btabcorp.com>"), {
+    name: "Asim Nizam",
+    email: "asim@btabcorp.com",
+  });
+  assert.deepEqual(parseRfc5322Email("plain@btabcorp.com"), {
+    name: null,
+    email: "plain@btabcorp.com",
+  });
+  assert.deepEqual(parseRfc5322Email("not an email"), { name: null, email: null });
+
+  assert.deepEqual(
+    extractPypiPackageNamesFromUrls([
+      "https://pypi.org/project/btab-cli/",
+      "https://pypi.org/project/btab-cli",
+      "https://github.com/asim-gh/other",
+    ]),
+    ["btab-cli"]
+  );
+
+  const pypiPayload = {
+    info: {
+      name: "btab-cli",
+      summary: "CLI for BTAB",
+      author: "Asim Nizam",
+      author_email: '"Asim Nizam" <Asim@BTABCorp.com>',
+      maintainer_email: "Linux Maintainer <maintainer@btabcorp.com>",
+      project_urls: { Source: "https://github.com/asim-gh/btab-cli" },
+    },
+  };
+  try {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(pypiPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const pypi = await fetchPypiPackageOwner("btab-cli", {
+      cleanFullName: "Asim Nizam",
+      githubHandle: "asim-gh",
+    });
+    assert.deepEqual(pypi?.emails, [
+      "asim@btabcorp.com",
+      "maintainer@btabcorp.com",
+    ]);
+    assert.equal(pypi?.package.name, "btab-cli");
+    assert.equal(pypi?.package.registry, "pypi");
+    assert.equal(
+      await fetchPypiPackageOwner("btab-cli", { cleanFullName: "Someone Else" }),
+      null
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("matchesTargetPersonName accepts transliteration variants and rejects unrelated people/domains", () => {
+  assert.equal(
+    matchesTargetPersonName("Mairaj Shoaib — CEO, Outsource Origin LLC", [
+      "Mairaj Shuaib",
+    ]),
+    true
+  );
+  assert.equal(
+    matchesTargetPersonName(
+      "https://people.connectedpakistan.pk/mairaj-shoaib",
+      ["Mairaj Shuaib"]
+    ),
+    true
+  );
+  assert.equal(
+    matchesTargetPersonName("Mairaj Shoaib | LinkedIn", ["Mairaj Shuaib"]),
+    true
+  );
+  assert.equal(
+    matchesTargetPersonName("Care Speech and Hearing Centre, Srinagar", [
+      "Mairaj Shuaib",
+    ]),
+    false
+  );
+  assert.equal(
+    matchesTargetPersonName(
+      "Trophic analysis of a historical network: structure and dynamics",
+      ["Mairaj Shuaib"]
+    ),
+    false
+  );
+  // Requires both first and last name tokens, not just a shared surname.
+  assert.equal(
+    matchesTargetPersonName("Ahmed Shoaib — Accountant", ["Mairaj Shuaib"]),
+    false
+  );
+});
+
+test("people.connectedpakistan.pk is treated as a profile directory, never companyDomain or personalSite", () => {
+  const url = "https://people.connectedpakistan.pk/mairaj-shoaib";
+  assert.equal(isDirectorySubdomainHost("people.connectedpakistan.pk"), true);
+  assert.equal(isMarketplaceOrPlatformDomain("people.connectedpakistan.pk"), true);
+  assert.equal(isLikelyDirectoryOrListingUrl(url), true);
+  assert.equal(
+    normalizeEmployerDomain("people.connectedpakistan.pk", "Outsource Origin LLC"),
+    null
+  );
+  assert.equal(
+    normalizeEmployerDomain("people.connectedpakistan.pk", "Outsource Origin LLC", {
+      sourceUrl: url,
+    }),
+    null
+  );
+  assert.equal(
+    isLikelyPersonalPortfolioHit(
+      {
+        url,
+        title: "Mairaj Shoaib — CEO, Outsource Origin LLC",
+        snippet: "Mairaj Shoaib profile on Connected Pakistan.",
+      },
+      "Mairaj Shoaib"
+    ),
+    false
+  );
+  // Directory subdomains across common prefixes are rejected automatically.
+  for (const host of [
+    "members.acme.org",
+    "directory.acme.org",
+    "profiles.acme.org",
+    "alumni.acme.org",
+    "talent.acme.org",
+    "speakers.acme.org",
+  ]) {
+    assert.equal(isMarketplaceOrPlatformDomain(host), true, host);
+  }
+  // A genuine personal hostname still passes the strict host rule.
+  assert.equal(
+    isPersonalWebsiteHostForPerson("asimnizam.vercel.app", "Asim Nizam"),
+    true
+  );
+  assert.equal(
+    isPersonalWebsiteHostForPerson("arslanjs.dev", "Arslan Jan Soomro"),
+    true
+  );
+  assert.equal(
+    isPersonalWebsiteHostForPerson("people.connectedpakistan.pk", "Mairaj Shoaib"),
+    false
+  );
+});
+
+test("directory profile link extraction strips header/nav/share links and host-brand socials", () => {
+  const html = `
+    <html><body>
+      <header>
+        <a href="https://people.connectedpakistan.pk/people">People</a>
+        <a href="https://x.com/connectedpakistan">Follow Connected Pakistan</a>
+        <a href="https://www.linkedin.com/company/connectedpakistan">LinkedIn</a>
+      </header>
+      <nav>
+        <a href="https://www.facebook.com/connectedpakistan">Facebook</a>
+      </nav>
+      <main>
+        <h1>Mairaj Shoaib</h1>
+        <p>CEO of Outsource Origin LLC</p>
+        <a href="https://www.linkedin.com/in/mairaj-shoaib">LinkedIn</a>
+        <a href="https://x.com/mairaj_shoaib">X</a>
+        <a href="https://www.instagram.com/mairaj.shoaib">Instagram</a>
+        <a href="https://outsourceorigin.com">Outsource Origin</a>
+        <a href="https://www.facebook.com/sharer/sharer.php?u=https://people.connectedpakistan.pk/mairaj-shoaib">Share</a>
+        <a href="https://twitter.com/intent/tweet?url=x">Tweet</a>
+        <a href="https://www.linkedin.com/sharing/share-offsite/?url=x">Share</a>
+        <a href="https://api.whatsapp.com/send?text=hi">WhatsApp</a>
+        <a href="https://wa.me/123456789">WA</a>
+        <a href="https://t.me/share/url?url=x">Telegram</a>
+        <a href="https://www.reddit.com/submit?url=x">Reddit</a>
+        <a href="mailto:?subject=Share">Mail</a>
+      </main>
+      <footer>
+        <a href="https://www.youtube.com/@connectedpakistan">YouTube</a>
+        <a href="https://www.linkedin.com/company/connectedpakistan">Footer LinkedIn</a>
+        <p>Contact hello@connectedpakistan.pk</p>
+      </footer>
+    </body></html>
+  `;
+  const result = extractDirectoryProfileOutboundLinks(
+    html,
+    "https://people.connectedpakistan.pk/mairaj-shoaib"
+  );
+  assert.equal(result.socials.linkedin, "https://www.linkedin.com/in/mairaj-shoaib");
+  assert.equal(result.socials.x, "https://x.com/mairaj_shoaib");
+  assert.equal(result.socials.instagram, "https://www.instagram.com/mairaj.shoaib");
+  assert.equal(result.socials.facebook, undefined);
+  assert.equal(result.socials.youtube, undefined);
+  assert.deepEqual(result.websites, ["https://outsourceorigin.com"]);
+  assert.equal(
+    result.emails.some((e) => e.includes("connectedpakistan")),
+    false
+  );
+  assert.match(result.cleanedText, /CEO of Outsource Origin LLC/);
+  assert.equal(result.cleanedText.includes("Share"), false);
+  assert.equal(result.cleanedText.includes("Follow Connected Pakistan"), false);
+});
+
+test("CEO of Outsource Origin LLC survives synthesis and never degrades to Operator or directory domain", () => {
+  const extracted = extractRoleAndEmployerFromText(
+    "Mairaj Shoaib is CEO of Outsource Origin LLC. Based in Lahore."
+  );
+  assert.equal(extracted.employer, "Outsource Origin LLC");
+  assert.equal(extracted.headline, "CEO of Outsource Origin LLC");
+
+  const founderExtract = extractRoleAndEmployerFromText(
+    "Mairaj Shoaib — Founder & CEO, Outsource Origin"
+  );
+  assert.equal(founderExtract.employer, "Outsource Origin");
+  assert.match(founderExtract.headline ?? "", /^Founder & CEO, Outsource Origin/);
+
+  const verifiedDossier: LeadDossier = {
+    cacheKey: "v7:q:test",
+    fullName: "Mairaj Shoaib",
+    headline: "CEO of Outsource Origin LLC",
+    companyName: "Outsource Origin LLC",
+    companyDomain: "outsourceorigin.com",
+    location: null,
+    bioSummary:
+      "Mairaj Shoaib is CEO of Outsource Origin LLC (outsourceorigin.com). Best contact route identified: contact@outsourceorigin.com (public).",
+    avatarUrl: null,
+    emails: [],
+    bestEmail: null,
+    phone: null,
+    whatsappUrl: null,
+    socials: { linkedin: "https://www.linkedin.com/in/mairaj-shoaib" },
+    recentSignals: [],
+    outreachHooks: ["Speak directly to their priorities as CEO of Outsource Origin LLC."],
+    sources: [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  const synthesized = sanitizeSynthesizedDossier({
+    verifiedDossier,
+    llmSynthesis: {
+      bioSummary:
+        "Mairaj Shoaib is an Operator operating at people.connectedpakistan.pk.",
+      outreachHooks: [
+        "Reference their work operating at people.connectedpakistan.pk.",
+      ],
+    },
+  });
+  assert.equal(synthesized.headline, "CEO of Outsource Origin LLC");
+  assert.equal(synthesized.companyName, "Outsource Origin LLC");
+  assert.equal(synthesized.companyDomain, "outsourceorigin.com");
+  assert.equal(
+    synthesized.bioSummary,
+    verifiedDossier.bioSummary
+  );
+  assert.equal(synthesized.bioSummary.includes("Operator"), false);
+  assert.equal(synthesized.bioSummary.includes("operating at"), false);
+  assert.equal(
+    synthesized.outreachHooks.some((h) => /operator|operating at/i.test(h)),
+    false
+  );
+
+  const brief = buildDeterministicBriefMarkdown({
+    fullName: "Mairaj Shoaib",
+    headline: "CEO of Outsource Origin LLC",
+    companyName: "Outsource Origin LLC",
+    companyDomain: "outsourceorigin.com",
+    bestEmail: {
+      email: "contact@outsourceorigin.com",
+      status: "public",
+      source: "Company website",
+      sourceUrl: "https://outsourceorigin.com",
+      isGeneric: true,
+    },
+    emailCount: 1,
+    socials: { linkedin: "https://www.linkedin.com/in/mairaj-shoaib" },
+  });
+  assert.match(brief, /CEO of Outsource Origin LLC/);
+  assert.match(brief, /Outsource Origin LLC/);
+  assert.equal(brief.includes("Operator"), false);
+  assert.equal(brief.includes("operating at"), false);
+  assert.equal(brief.includes("people.connectedpakistan.pk"), false);
+
+  const briefNoRole = buildDeterministicBriefMarkdown({
+    fullName: "Mairaj Shoaib",
+    headline: null,
+    companyName: "Outsource Origin LLC",
+    companyDomain: "outsourceorigin.com",
+    bestEmail: null,
+    emailCount: 0,
+    socials: {},
+  });
+  assert.equal(briefNoRole.includes("Operator"), false);
+  assert.equal(briefNoRole.includes("operating at"), false);
 });

@@ -81,6 +81,7 @@ export async function POST(request: Request) {
     "Rules:",
     "- ZERO emojis or hype clichés ('game-changer', 'revolutionize', 'synergy', 'hope this finds you well').",
     "- Cite only real company/role/signal context provided.",
+    "- When techStack, ossPackages, hnAbout, or llmsTxtSummary are provided, reference real stack or OSS work naturally where relevant; never invent tools, packages, or facts.",
     brandVoice?.persona ? `Sender voice: ${brandVoice.persona}` : "",
     brandVoice?.proofPoints?.length
       ? `Sender proof points: ${brandVoice.proofPoints.join(" | ")}`
@@ -102,6 +103,10 @@ export async function POST(request: Request) {
     bestEmail: dossier.bestEmail?.email ?? null,
     recentSignals: dossier.recentSignals.slice(0, 2),
     outreachHooks: dossier.outreachHooks,
+    techStack: dossier.techStack ?? null,
+    ossPackages: dossier.osintSignals?.ossPackages ?? [],
+    hnAbout: dossier.osintSignals?.hnAbout ?? null,
+    llmsTxtSummary: dossier.osintSignals?.llmsTxtSummary ?? null,
   });
 
   const llmGen = await generateResearchTextWithModelChoice({

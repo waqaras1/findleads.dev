@@ -1,4 +1,10 @@
-import { areNameTokensFuzzyMatch } from "./utils.ts";
+import {
+  areNameTokensFuzzyMatch,
+  isDirectorySubdomainHost,
+  isMarketplaceOrPlatformDomain,
+  isPersonalWebsiteHostForPerson,
+  matchesTargetPersonName,
+} from "./utils.ts";
 
 export interface AnchorIdentity {
   linkedinUrl: string | null;
@@ -168,23 +174,15 @@ const DISTINCT_US_CITIES = [
 ];
 
 const DIRECTORY_PROFILE_HOST_RE =
-  /(?:^|\.)(?:himalayas\.app|theorg\.com|wellfound\.com|angel\.co|remoteok\.com|weworkremotely\.com|indeed\.com|glassdoor\.com|ziprecruiter\.com|contactout\.com|rocketreach\.co|zoominfo\.com|apollo\.io|lusha\.com|signalhire\.com|clay\.earth|crunchbase\.com|pitchbook\.com|leadiq\.com|adapt\.io|clearbit\.com|hunter\.io|peopleperhour\.com|upwork\.com|fiverr\.com|freelancer\.com|contra\.com|arc\.dev|turing\.com|gun\.io|linkedin\.com|x\.com|twitter\.com|github\.com|stackoverflow\.com|bsky\.app|reddit\.com|producthunt\.com|about\.me|linktr\.ee|read\.cv|behance\.net|dribbble\.com)$/i;
+  /(?:^|\.)(?:himalayas\.app|connectedpakistan\.pk|theorg\.com|wellfound\.com|angel\.co|remoteok\.com|weworkremotely\.com|indeed\.com|glassdoor\.com|ziprecruiter\.com|contactout\.com|rocketreach\.co|zoominfo\.com|apollo\.io|lusha\.com|signalhire\.com|clay\.earth|crunchbase\.com|pitchbook\.com|leadiq\.com|adapt\.io|clearbit\.com|hunter\.io|peopleperhour\.com|upwork\.com|fiverr\.com|freelancer\.com|contra\.com|arc\.dev|turing\.com|gun\.io|linkedin\.com|x\.com|twitter\.com|github\.com|stackoverflow\.com|bsky\.app|reddit\.com|producthunt\.com|about\.me|linktr\.ee|read\.cv|behance\.net|dribbble\.com)$/i;
 
 function candidateTextMentionsFullName(
   candidate: { url: string; title?: string; snippet?: string; bodyText?: string },
   fullName: string | null | undefined
 ): boolean {
   if (!fullName) return false;
-  const tokens = fullName
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 3);
-  if (tokens.length === 0) return false;
-  const hay = `${candidate.url} ${candidate.title ?? ""} ${candidate.snippet ?? ""}`.toLowerCase();
-  const compactHay = hay.replace(/[^a-z0-9]/g, "");
-  return tokens.every(
-    (tok) => hay.includes(tok) || compactHay.includes(tok)
-  );
+  const hay = `${candidate.url} ${candidate.title ?? ""} ${candidate.snippet ?? ""}`;
+  return matchesTargetPersonName(hay, [fullName]);
 }
 
 export function isLikelyPersonalPortfolioHit(
@@ -199,23 +197,13 @@ export function isLikelyPersonalPortfolioHit(
     return false;
   }
   if (DIRECTORY_PROFILE_HOST_RE.test(host)) return false;
-  const hostCompact = host.replace(/[^a-z0-9]/g, "");
-  const tokens = fullName
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 3);
-  if (tokens.length === 0) return false;
-  const first = tokens[0];
-  const last = tokens[tokens.length - 1];
-  const hostHasName =
-    (hostCompact.includes(first) && hostCompact.includes(last)) ||
-    (first.length >= 1 && hostCompact.includes(`${first[0]}${last}`)) ||
-    (last.length >= 4 && hostCompact.includes(last));
-  const personalTld =
-    /\.(?:dev|me|app|io|co|xyz|site|tech)$/i.test(host) ||
-    /(?:vercel\.app|netlify\.app|github\.io|pages\.dev|web\.app|about\.me|read\.cv)$/i.test(host);
+  if (isDirectorySubdomainHost(host)) return false;
+  if (isMarketplaceOrPlatformDomain(host)) return false;
+  // Never treat a profile-subpath slug (e.g. people.connectedpakistan.pk/mairaj-shoaib)
+  // as a personal website unless the hostname itself belongs to the person.
+  if (!isPersonalWebsiteHostForPerson(host, fullName)) return false;
   const mentionsName = candidateTextMentionsFullName(candidate, fullName);
-  return mentionsName && (hostHasName || personalTld);
+  return mentionsName;
 }
 
 export function isCandidateSourceConsistentWithAnchor(
@@ -323,7 +311,12 @@ export function isCandidateSourceConsistentWithAnchor(
     candidateHost = "";
   }
   const mentionsPerson = candidateTextMentionsFullName(candidate, anchor.fullName);
-  if (candidateHost && DIRECTORY_PROFILE_HOST_RE.test(candidateHost) && mentionsPerson) {
+  if (
+    candidateHost &&
+    (DIRECTORY_PROFILE_HOST_RE.test(candidateHost) ||
+      isDirectorySubdomainHost(candidateHost)) &&
+    mentionsPerson
+  ) {
     return true;
   }
   // Personal portfolio sites matching the person's name remain first-class sources

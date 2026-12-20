@@ -1,4 +1,5 @@
 import { decodeHtmlEntities } from "./scrape.ts";
+import { hydrateXTweet } from "./x-provider.ts";
 import type { Platform } from "./types.ts";
 
 const HYDRATE_TIMEOUT_MS = 3_200;
@@ -399,94 +400,32 @@ async function hydrateReddit(
 }
 
 async function hydrateX(url: string): Promise<HydratedThreadContext | null> {
-  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
-  if (!apiKey) return null;
-
-  const idMatch = url.match(/\/status(?:es)?\/(\d+)/i);
-  const tweetId = idMatch?.[1];
-  if (!tweetId) return null;
-
-  const params = new URLSearchParams({ tweetId });
-  const response = await fetch(
-    `https://api.twitterapi.io/twitter/tweet/replies?${params.toString()}`,
-    {
-      method: "GET",
-      headers: {
-        "X-API-Key": apiKey,
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(NATIVE_HYDRATE_TIMEOUT_MS),
-    }
-  );
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as Record<string, unknown>;
-  const rootObj =
-    payload.data && typeof payload.data === "object"
-      ? (payload.data as Record<string, unknown>)
-      : payload;
-
+  const hydrated = await hydrateXTweet(url);
+  if (!hydrated) return null;
   const parts: string[] = [];
-  const parentTweet =
-    rootObj.parentTweet && typeof rootObj.parentTweet === "object"
-      ? (rootObj.parentTweet as Record<string, unknown>)
-      : rootObj.tweet && typeof rootObj.tweet === "object"
-        ? (rootObj.tweet as Record<string, unknown>)
-        : null;
-
-  if (parentTweet && typeof parentTweet.text === "string") {
-    const cleaned = cleanPlainText(parentTweet.text);
-    if (cleaned) {
-      parts.push(`Post:\n${cleaned.slice(0, 500)}`);
-    }
+  parts.push(`Post:\n${hydrated.text.slice(0, 500)}`);
+  const authorBits: string[] = [];
+  if (hydrated.authorHandle) authorBits.push(hydrated.authorHandle);
+  if (hydrated.authorBio) authorBits.push(hydrated.authorBio.slice(0, 140));
+  if (hydrated.authorFollowers !== null) {
+    authorBits.push(`${hydrated.authorFollowers} followers`);
   }
-
-  const rawReplies = Array.isArray(rootObj.replies)
-    ? rootObj.replies
-    : Array.isArray(rootObj.tweets)
-      ? rootObj.tweets
-      : Array.isArray(payload.tweets)
-        ? payload.tweets
-        : [];
-
-  const replies: string[] = [];
-  for (const item of rawReplies) {
-    if (!item || typeof item !== "object") continue;
-    const tweet = item as Record<string, unknown>;
-    if (String(tweet.id ?? "") === tweetId && parts.length === 0) {
-      if (typeof tweet.text === "string") {
-        const cleanedRoot = cleanPlainText(tweet.text);
-        if (cleanedRoot) {
-          parts.push(`Post:\n${cleanedRoot.slice(0, 500)}`);
-        }
-      }
-      continue;
-    }
-
-    const rawText = typeof tweet.text === "string" ? cleanPlainText(tweet.text) : "";
-    if (!rawText || rawText.length <= 12) continue;
-
-    const authorObj =
-      tweet.author && typeof tweet.author === "object"
-        ? (tweet.author as Record<string, unknown>)
-        : null;
-    const handle =
-      typeof authorObj?.userName === "string" && authorObj.userName.trim()
-        ? `@${authorObj.userName.trim().replace(/^@/, "")}`
-        : "";
-    replies.push(`- ${handle ? `${handle}: ` : ""}${rawText.slice(0, 210)}`);
-    if (replies.length >= 5) break;
+  if (authorBits.length > 0) {
+    parts.push(`Author: ${authorBits.join(" · ")}`);
   }
-
-  if (replies.length > 0) {
-    parts.push(`Existing replies:\n${replies.join("\n")}`);
+  const engagement = [
+    hydrated.likeCount > 0 ? `${hydrated.likeCount} likes` : null,
+    hydrated.replyCount > 0 ? `${hydrated.replyCount} replies` : null,
+    hydrated.retweetCount > 0 ? `${hydrated.retweetCount} reposts` : null,
+  ].filter(Boolean);
+  if (engagement.length > 0) {
+    parts.push(`Engagement: ${engagement.join(", ")}`);
   }
-
   const text = clampContext(parts);
   if (!text) return null;
   return {
     text,
-    replyCount: replies.length,
+    replyCount: hydrated.replyCount,
     source: "full_thread",
   };
 }

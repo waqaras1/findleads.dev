@@ -15,6 +15,7 @@ import {
   isGenericLeadAuthor,
 } from "./handoff.ts";
 import { isPlausiblePersonName } from "./person-name.ts";
+import { fetchXUserFromScrapeCreators } from "../radar/x-provider.ts";
 import { safeFetchPublicUrl } from "./safe-fetch.ts";
 import type {
   DiscoveredEmail,
@@ -25,6 +26,8 @@ import type {
 } from "./types.ts";
 import {
   areNameTokensFuzzyMatch,
+  hostMatchesEmployerName,
+  matchesTargetPersonName,
   normalizeCitationUrl,
   normalizePersonSearchName,
   isLikelyDirectoryOrListingUrl,
@@ -36,7 +39,6 @@ import { classifySocialUrl, mergeLeadSocials } from "./web-enrichment.ts";
 
 const LINKEDIN_TIMEOUT_MS = 5_500;
 const EXA_TIMEOUT_MS = 5_000;
-const X_TIMEOUT_MS = 4_500;
 const GITHUB_TIMEOUT_MS = 4_500;
 const SERPER_TIMEOUT_MS = 4_500;
 
@@ -716,7 +718,8 @@ export interface ExaPeopleResult {
 }
 
 export async function searchPeopleExa(
-  query: string
+  query: string,
+  targetNames: string[] = []
 ): Promise<ExaPeopleResult | null> {
   const apiKey = process.env.EXA_API_KEY?.trim();
   if (!apiKey || !query.trim()) return null;
@@ -758,6 +761,13 @@ export async function searchPeopleExa(
         : typeof item.text === "string"
           ? cleanText(item.text.slice(0, 320))
           : "";
+
+      if (targetNames.length > 0) {
+        const combined = `${title} ${url} ${highlightText}`;
+        if (!matchesTargetPersonName(combined, targetNames)) {
+          continue;
+        }
+      }
 
       matches.push({ title, url, highlightText });
 
@@ -807,88 +817,25 @@ export interface XUserProfileData {
 export async function fetchXUserProfile(
   rawHandle: string
 ): Promise<XUserProfileData | null> {
-  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
-  const handle = rawHandle.trim().replace(/^@/, "");
-  if (!apiKey || !handle) return null;
-
-  try {
-    const response = await fetch(
-      `https://api.twitterapi.io/twitter/user/info?userName=${encodeURIComponent(
-        handle
-      )}`,
-      {
-        method: "GET",
-        headers: {
-          "X-API-Key": apiKey,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(X_TIMEOUT_MS),
-      }
-    );
-    if (!response.ok) return null;
-
-    const payload = (await response.json()) as {
-      status?: string;
-      data?: {
-        unavailable?: boolean;
-        userName?: string;
-        name?: string;
-        description?: string;
-        location?: string;
-        followers?: number;
-        profilePicture?: string;
-        url?: string;
-        entities?: {
-          url?: {
-            urls?: Array<{ expanded_url?: string }>;
-          };
-          description?: {
-            urls?: Array<{ expanded_url?: string }>;
-          };
-        };
-      };
-    };
-
-    if (payload.status !== "success" || !payload.data || payload.data.unavailable) {
-      return null;
-    }
-
-    const user = payload.data;
-    const expandedSite =
-      user.entities?.url?.urls?.[0]?.expanded_url ??
-      user.entities?.description?.urls?.[0]?.expanded_url ??
-      user.url ??
-      null;
-    const companyDomain = normalizeCompanyDomainFromUrl(expandedSite);
-    const bio = typeof user.description === "string" ? cleanText(user.description) : null;
-    const profileUrl = `https://x.com/${user.userName || handle}`;
-
-    const emails = bio
-      ? extractEmailsFromText(bio, profileUrl, "X bio")
-      : [];
-
-    return {
-      handle: user.userName || handle,
-      fullName: typeof user.name === "string" ? cleanText(user.name) : null,
-      bio,
-      location:
-        typeof user.location === "string" && user.location.trim()
-          ? cleanText(user.location)
-          : null,
-      followers:
-        typeof user.followers === "number" && Number.isFinite(user.followers)
-          ? user.followers
-          : null,
-      websiteUrl: companyDomain ? `https://${companyDomain}` : null,
-      companyDomain,
-      avatarUrl:
-        typeof user.profilePicture === "string" ? user.profilePicture : null,
-      emails,
-      profileUrl,
-    };
-  } catch {
-    return null;
-  }
+  const hint = await fetchXUserFromScrapeCreators(rawHandle);
+  if (!hint) return null;
+  const companyDomain = normalizeCompanyDomainFromUrl(hint.websiteUrl);
+  const profileUrl = hint.profileUrl;
+  const emails = hint.bio
+    ? extractEmailsFromText(hint.bio, profileUrl, "X bio")
+    : [];
+  return {
+    handle: hint.handle,
+    fullName: hint.fullName,
+    bio: hint.bio,
+    location: hint.location,
+    followers: hint.followers,
+    websiteUrl: companyDomain ? `https://${companyDomain}` : null,
+    companyDomain,
+    avatarUrl: hint.avatarUrl,
+    emails,
+    profileUrl,
+  };
 }
 
 export interface GitHubRepoHighlight {
@@ -1581,6 +1528,77 @@ export function extractLinkedInAnchorFromSerperResult(
   };
 }
 
+export function buildExaCompanyRescueRequestBody(employerName: string): {
+  query: string;
+  type: "lite";
+  category: "company";
+  numResults: number;
+  contents: { highlights: { maxCharacters: number } };
+} {
+  const cleanName = cleanText(employerName);
+  return {
+    query: `"${cleanName}" official website`,
+    type: "lite",
+    category: "company",
+    numResults: 3,
+    contents: { highlights: { maxCharacters: 400 } },
+  };
+}
+
+export async function rescueEmployerDomainViaExa(
+  employerName: string
+): Promise<string | null> {
+  const apiKey = process.env.EXA_API_KEY?.trim();
+  const cleanName = cleanText(employerName);
+  if (!apiKey || !cleanName) return null;
+
+  try {
+    const response = await fetch("https://api.exa.ai/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(4_500),
+      headers: {
+        "x-api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(buildExaCompanyRescueRequestBody(cleanName)),
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as {
+      results?: Array<{
+        url?: string;
+        title?: string;
+        highlights?: string[];
+      }>;
+    };
+
+    for (const item of payload.results ?? []) {
+      const rawUrl = typeof item.url === "string" ? item.url.trim() : "";
+      if (!rawUrl) continue;
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        continue;
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (!host || !host.includes(".")) continue;
+      if (isMarketplaceOrPlatformDomain(host)) continue;
+      if (isLikelyDirectoryOrListingUrl(parsed.toString())) continue;
+      const rootDomain = extractDomainIfCompany(host);
+      if (!rootDomain) continue;
+      if (!hostMatchesEmployerName(host, cleanName)) continue;
+      if (!hostMatchesEmployerName(rootDomain, cleanName)) continue;
+      return rootDomain;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveCompanyIntelViaSerper(
   companyName: string
 ): Promise<{
@@ -1591,8 +1609,40 @@ export async function resolveCompanyIntelViaSerper(
 }> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
   const cleanCompany = companyName.trim();
-  if (!apiKey || !cleanCompany) {
+  if (!cleanCompany) {
     return { domain: null, emails: [], phones: [], hits: [] };
+  }
+
+  const applyExaCompanyRescue = async (intel: {
+    domain: string | null;
+    emails: DiscoveredEmail[];
+    phones: string[];
+    hits: Array<{ title: string; link: string; snippet: string }>;
+  }) => {
+    if (intel.domain) return intel;
+    const exaDomain = await rescueEmployerDomainViaExa(cleanCompany);
+    if (!exaDomain) return intel;
+    return {
+      ...intel,
+      domain: exaDomain,
+      hits: [
+        ...intel.hits,
+        {
+          title: `${cleanCompany} official website`,
+          link: `https://${exaDomain}`,
+          snippet: "Resolved via Exa company search",
+        },
+      ],
+    };
+  };
+
+  if (!apiKey) {
+    return applyExaCompanyRescue({
+      domain: null,
+      emails: [],
+      phones: [],
+      hits: [],
+    });
   }
 
   try {
@@ -1606,7 +1656,12 @@ export async function resolveCompanyIntelViaSerper(
       body: JSON.stringify({ q: `"${cleanCompany}" official website`, num: 5 }),
     });
     if (!response.ok) {
-      return { domain: null, emails: [], phones: [], hits: [] };
+      return applyExaCompanyRescue({
+        domain: null,
+        emails: [],
+        phones: [],
+        hits: [],
+      });
     }
 
     const payload = (await response.json()) as {
@@ -1630,10 +1685,51 @@ export async function resolveCompanyIntelViaSerper(
       }));
 
     const intel = extractCorporateIntelFromSnippets(hits, cleanCompany);
-    return { ...intel, hits };
+    return applyExaCompanyRescue({ ...intel, hits });
   } catch {
-    return { domain: null, emails: [], phones: [], hits: [] };
+    return applyExaCompanyRescue({
+      domain: null,
+      emails: [],
+      phones: [],
+      hits: [],
+    });
   }
+}
+
+export async function forceEmployerDomainProbe(
+  companyName: string
+): Promise<string | null> {
+  const stripped = companyName
+    .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|solutions|technologies|technology|group|pvt|private\s+limited|plc|llp)\.?\b/gi, " ")
+    .replace(/[^a-z0-9\s]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const candidates = buildCandidateBrandDomains(stripped || companyName);
+  const tried = new Set<string>();
+  for (const candidate of candidates) {
+    if (tried.has(candidate) || isMarketplaceOrPlatformDomain(candidate)) continue;
+    tried.add(candidate);
+    try {
+      const res = await safeFetchPublicUrl(`https://${candidate}`, {
+        timeoutMs: 3_000,
+        maxBytes: 96 * 1024,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+          Accept: "text/html",
+        },
+      });
+      if (res.status >= 200 && res.status < 400 && res.bodyText) {
+        const visible = res.bodyText.slice(0, 16_000).toLowerCase();
+        const brandCompact = stripped.replace(/[^a-z0-9]/g, "").toLowerCase();
+        if (brandCompact && visible.replace(/[^a-z0-9]/g, "").includes(brandCompact)) {
+          return candidate;
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
 }
 
 export async function resolveCompanyDomainViaSerper(
@@ -1739,7 +1835,12 @@ export function filterAndValidateCandidateOptions(
       continue;
     }
 
-    // Require fuzzy phonetic overlap against the searched bare name
+    // Require strict token/transliteration match against the searched person name
+    const candidateText = `${fullName} ${headline ?? ""} ${bioSnippet ?? ""} ${rawProfileUrl ?? ""}`;
+    const strictNameMatch = matchesTargetPersonName(
+      candidateText,
+      queryTokens.length > 0 ? [queryTokens.join(" ")] : [searchedFullName]
+    );
     const candTokens = fullName
       .toLowerCase()
       .split(/[^a-z0-9]+/)
@@ -1747,7 +1848,7 @@ export function filterAndValidateCandidateOptions(
     const matchedQueryTokens = queryTokens.filter((qt) =>
       candTokens.some((ct) => areNameTokensFuzzyMatch(qt, ct))
     ).length;
-    if (matchedQueryTokens < minMatches) continue;
+    if (!strictNameMatch && matchedQueryTokens < minMatches) continue;
 
     // Validate profileUrl strictly against actual SERP URLs (zero hallucinated URLs)
     const normalizedProfile = rawProfileUrl

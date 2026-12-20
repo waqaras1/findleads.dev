@@ -114,6 +114,25 @@ export interface LeadDossier {
   alternateNames?: string[];
   skillsOrTools?: string[];
   avatarUrl?: string | null;
+  techStack?: {
+    domain: string;
+    emailProvider: string | null;
+    dmarcPolicy: string | null;
+    tools: string[];
+  } | null;
+  osintSignals?: {
+    gravatarMatched?: boolean;
+    hnHandle?: string | null;
+    hnKarma?: number | null;
+    hnAbout?: string | null;
+    ossPackages?: Array<{
+      registry: "npm" | "pypi";
+      name: string;
+      description?: string;
+      url: string;
+    }>;
+    llmsTxtSummary?: string | null;
+  };
   emails: DiscoveredEmail[];
   bestEmail: DiscoveredEmail | null;
   phone?: string | null;

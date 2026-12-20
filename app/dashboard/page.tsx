@@ -55,8 +55,14 @@ export default async function DashboardPage({
     listDossiersForUser(ctx.user.id, 25),
   ]);
 
+  const xSearchConfigured = Boolean(
+    process.env.SCRAPECREATORS_API_KEY?.trim() ||
+      process.env.SERPER_API_KEY?.trim()
+  );
+
   return (
     <DashboardShell
+      xSearchConfigured={xSearchConfigured}
       initialUser={ctx.user}
       initialIsPro={ctx.isPro}
       initialAlertFrequency={ctx.alertFrequency}

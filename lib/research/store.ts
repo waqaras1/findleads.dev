@@ -11,6 +11,8 @@ import { cleanAndDeduplicateDossiers } from "./utils.ts";
 export { cleanAndDeduplicateDossiers };
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const DOSSIER_SCHEMA_VERSION = 8;
+const SUPPORTED_SCHEMA_VERSIONS = new Set([7, 8]);
 const MAX_MEMORY_DOSSIERS = 150;
 
 const globalForDossiers = globalThis as typeof globalThis & {
@@ -194,7 +196,12 @@ export async function findFreshDossierByCacheKey(
 
       if (!error && data) {
         const row = data as unknown as LeadDossierRow;
-        if (row.dossier_json?.schemaVersion !== 7) return null;
+        if (
+          typeof row.dossier_json?.schemaVersion !== "number" ||
+          !SUPPORTED_SCHEMA_VERSIONS.has(row.dossier_json.schemaVersion)
+        ) {
+          return null;
+        }
         const mapped = mapDossierRow(row);
         putInMemoryStore(userId, mapped);
         return mapped;
@@ -291,7 +298,7 @@ export async function upsertDossierForUser(
         best_email: bestEmail,
         best_email_status: bestStatus,
         dossier_json: {
-          schemaVersion: 7,
+          schemaVersion: DOSSIER_SCHEMA_VERSION,
           dossier,
           messages: trimmedMessages,
         },

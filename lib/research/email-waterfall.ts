@@ -3,6 +3,7 @@ import { isPlausiblePersonName, splitFullName } from "./person-name.ts";
 import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { DiscoveredEmail } from "./types.ts";
 import {
+  canonicalEmailDedupeKey,
   isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
   shouldAllowCorporateEmailGuessing,
@@ -555,12 +556,19 @@ export function rankDiscoveredEmails(
   const deduped = new Map<string, DiscoveredEmail>();
   for (const item of emails) {
     if (item.status === "invalid") continue;
-    const key = item.email.trim().toLowerCase();
-    if (!key || isPlaceholderOrJunkEmail(key)) continue;
+    const address = item.email.trim().toLowerCase();
+    if (!address || isPlaceholderOrJunkEmail(address)) continue;
+    const key = canonicalEmailDedupeKey(address);
 
     const existing = deduped.get(key);
-    if (!existing || scoreEmailRank(item) < scoreEmailRank(existing)) {
-      deduped.set(key, { ...item, email: key });
+    const itemRank = scoreEmailRank(item);
+    if (
+      !existing ||
+      itemRank < scoreEmailRank(existing) ||
+      // Preserve the canonical dotted/word address when both are equally ranked.
+      (itemRank === scoreEmailRank(existing) && address.length > existing.email.length)
+    ) {
+      deduped.set(key, { ...item, email: address });
     }
   }
 
@@ -570,7 +578,10 @@ export function rankDiscoveredEmails(
   return [...deduped.values()].sort((a, b) => {
     const diff = scoreEmailRank(a) - scoreEmailRank(b);
     if (diff !== 0) return diff;
-    return (orderMap.get(a.email) ?? 0) - (orderMap.get(b.email) ?? 0);
+    return (
+      (orderMap.get(canonicalEmailDedupeKey(a.email)) ?? 0) -
+      (orderMap.get(canonicalEmailDedupeKey(b.email)) ?? 0)
+    );
   });
 }
 

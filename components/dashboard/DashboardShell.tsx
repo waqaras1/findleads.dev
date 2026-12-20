@@ -95,6 +95,7 @@ interface MePayload {
 }
 
 interface DashboardShellProps {
+  xSearchConfigured?: boolean;
   initialUser: { id: string; email: string };
   initialIsPro: boolean;
   initialAlertFrequency: AlertFrequency;
@@ -119,6 +120,7 @@ const DEFAULT_REPLY_PROFILE: ReplyProfileSummary = {
 };
 
 export function DashboardShell({
+  xSearchConfigured = true,
   initialUser,
   initialIsPro,
   initialAlertFrequency,
@@ -1962,7 +1964,7 @@ export function DashboardShell({
                 <span>Pro Radar Active</span>
               </span>
               <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-                8/8
+                {xSearchConfigured ? "8/8" : "7/8"}
               </span>
             </div>
 

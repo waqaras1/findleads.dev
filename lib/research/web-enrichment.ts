@@ -1,6 +1,16 @@
 import { isPlausiblePersonName } from "./person-name.ts";
 import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
-import type { LeadSocials } from "./types.ts";
+import type { DiscoveredEmail, LeadSocials } from "./types.ts";
+import {
+  extractEmailsFromText,
+  isPlaceholderOrJunkEmail,
+} from "./email-waterfall.ts";
+import {
+  isDirectorySubdomainHost,
+  isLikelyDirectoryOrListingUrl,
+  isLikelyPlatformOrGenericEmail,
+  isMarketplaceOrPlatformDomain,
+} from "./utils.ts";
 
 const NOISE_HOSTS = [
   "wix.com",
@@ -357,6 +367,13 @@ export function extractCanonicalSocialProfiles(
     record(classifySocialUrl(href, baseUrl));
   }
 
+  for (const m of html.matchAll(/\]\((https?:\/\/[^)\s]+)\)/gi)) {
+    record(classifySocialUrl(m[1], baseUrl));
+  }
+  for (const m of html.matchAll(/(?:^|[\s(])(https?:\/\/[^\s<>"')\]]+)/gi)) {
+    record(classifySocialUrl(m[1], baseUrl));
+  }
+
   return result;
 }
 
@@ -581,66 +598,290 @@ export function stripHtmlToVisibleText(html: string): string {
     .trim();
 }
 
-export async function fetchPageWithJinaFallback(
-  rawUrl: string
-): Promise<{ text: string; isMarkdown: boolean; url: string } | null> {
-  let safeTarget: URL;
-  try {
-    safeTarget = validatePublicUrlSyntax(rawUrl);
-  } catch {
-    return null;
-  }
+export interface PageEnrichmentDeps {
+  fetchDirect?: (url: string) => Promise<{
+    status: number;
+    bodyText: string;
+    url?: string;
+    headers?: Headers | Record<string, string>;
+  }>;
+  fetchImpl?: typeof fetch;
+}
 
-  let directHtml = "";
-  let finalUrl = safeTarget.toString();
-  try {
-    const res = await safeFetchPublicUrl(safeTarget.toString(), {
-      timeoutMs: 3_800,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
-        Accept: "text/html,application/xhtml+xml",
-      },
-    });
-    if (res.status < 400 && res.bodyText) {
-      directHtml = res.bodyText;
-      finalUrl = res.url || finalUrl;
-      const visible = stripHtmlToVisibleText(directHtml);
-      if (visible.length >= 450) {
-        return { text: directHtml, isMarkdown: false, url: finalUrl };
-      }
-    }
-  } catch {
-    // Fall through to Jina Reader JS-SPA fallback
-  }
+export interface FetchedEnrichmentPage {
+  text: string;
+  isMarkdown: boolean;
+  url: string;
+  headers?: Record<string, string>;
+}
 
-  // Free JS-SPA markdown fallback via Jina Reader (works keyless at 20 RPM; optional JINA_API_KEY)
+const TAVILY_EXTRACT_ENDPOINT = "https://api.tavily.com/extract";
+const TAVILY_EXTRACT_TIMEOUT_MS = 5_500;
+const TAVILY_MAX_BATCH_URLS = 5;
+
+function isEligibleForTavilyFallback(rawUrl: string): boolean {
   try {
-    const jinaHeaders: Record<string, string> = {
-      Accept: "text/plain",
-      "X-Return-Format": "markdown",
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host) return false;
+    if (isMarketplaceOrPlatformDomain(host)) return false;
+    if (LINK_IN_BIO_HOSTS.has(host)) return false;
+    if (isLikelyDirectoryOrListingUrl(parsed.toString())) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function parseTavilyExtractPayload(
+  payload: unknown,
+  requestedUrls: readonly string[] = []
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const results =
+    payload && typeof payload === "object"
+      ? (payload as { results?: unknown }).results
+      : null;
+  if (!Array.isArray(results)) return out;
+
+  results.forEach((entry, index) => {
+    if (!entry || typeof entry !== "object") return;
+    const item = entry as {
+      url?: unknown;
+      raw_content?: unknown;
+      content?: unknown;
+      markdown?: unknown;
     };
-    const jinaKey = process.env.JINA_API_KEY?.trim();
-    if (jinaKey) {
-      jinaHeaders.Authorization = `Bearer ${jinaKey}`;
+    const rawText =
+      typeof item.raw_content === "string"
+        ? item.raw_content
+        : typeof item.content === "string"
+          ? item.content
+          : typeof item.markdown === "string"
+            ? item.markdown
+            : "";
+    const text = rawText.trim();
+    if (!text) return;
+
+    if (typeof item.url === "string" && item.url.trim()) {
+      const returnedUrl = item.url.trim();
+      if (!out.has(returnedUrl)) out.set(returnedUrl, text);
+    } else {
+      const requested = requestedUrls[index];
+      if (requested && !out.has(requested)) out.set(requested, text);
     }
-    const jinaRes = await fetch(`https://r.jina.ai/${finalUrl}`, {
-      method: "GET",
-      signal: AbortSignal.timeout(4_800),
-      headers: jinaHeaders,
+  });
+
+  return out;
+}
+
+export async function fetchTavilyExtractBatch(
+  targetUrls: string[],
+  fetchImpl: typeof fetch = fetch
+): Promise<Map<string, string>> {
+  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  if (!apiKey) return new Map();
+
+  const urls = targetUrls
+    .map((u) => u.trim())
+    .filter(Boolean)
+    .slice(0, TAVILY_MAX_BATCH_URLS);
+  if (urls.length === 0) return new Map();
+
+  try {
+    const response = await fetchImpl(TAVILY_EXTRACT_ENDPOINT, {
+      method: "POST",
+      signal: AbortSignal.timeout(TAVILY_EXTRACT_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        urls,
+        extract_depth: "basic",
+      }),
     });
-    if (jinaRes.ok) {
-      const md = (await jinaRes.text()).slice(0, 120_000);
-      if (md.trim().length >= 80) {
-        return { text: md, isMarkdown: true, url: finalUrl };
+    if (!response.ok) return new Map();
+    const payload = (await response.json()) as unknown;
+    return parseTavilyExtractPayload(payload, urls);
+  } catch {
+    return new Map();
+  }
+}
+
+interface PendingPageEnrichment {
+  index: number;
+  finalUrl: string;
+  directHtml: string;
+  jinaMarkdown: string;
+  settled: FetchedEnrichmentPage | null;
+}
+
+export async function fetchPagesWithJinaAndTavily(
+  rawUrls: string[],
+  deps: PageEnrichmentDeps = {}
+): Promise<Array<FetchedEnrichmentPage | null>> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const fetchDirect = deps.fetchDirect ?? safeFetchPublicUrl;
+
+  const pending: PendingPageEnrichment[] = await Promise.all(
+    rawUrls.map(async (rawUrl, index) => {
+      let safeTarget: URL;
+      try {
+        safeTarget = validatePublicUrlSyntax(rawUrl);
+      } catch {
+        return {
+          index,
+          finalUrl: rawUrl,
+          directHtml: "",
+          jinaMarkdown: "",
+          settled: null,
+        };
+      }
+
+      let directHtml = "";
+      let finalUrl = safeTarget.toString();
+      let settled: FetchedEnrichmentPage | null = null;
+
+      let directHeaders: Record<string, string> = {};
+      try {
+        const res = await fetchDirect(safeTarget.toString());
+        if (res.headers) {
+          const headerEntries =
+            typeof (res.headers as Headers).forEach === "function"
+              ? (() => {
+                  const obj: Record<string, string> = {};
+                  (res.headers as Headers).forEach((value, key) => {
+                    obj[key.toLowerCase()] = value;
+                  });
+                  return obj;
+                })()
+              : Object.fromEntries(
+                  Object.entries(res.headers as Record<string, string>).map(
+                    ([key, value]) => [key.toLowerCase(), String(value)]
+                  )
+                );
+          directHeaders = headerEntries;
+        }
+        if (res.status < 400 && res.bodyText) {
+          directHtml = res.bodyText;
+          finalUrl = res.url || finalUrl;
+          const visible = stripHtmlToVisibleText(directHtml);
+          if (visible.length >= 450) {
+            settled = {
+              text: directHtml,
+              isMarkdown: false,
+              url: finalUrl,
+              headers: directHeaders,
+            };
+          }
+        }
+      } catch {
+        // Fall through to Jina Reader JS-SPA fallback
+      }
+
+      let jinaMarkdown = "";
+      if (!settled) {
+        // Free JS-SPA markdown fallback via Jina Reader (works keyless at 20 RPM; optional JINA_API_KEY)
+        try {
+          const jinaHeaders: Record<string, string> = {
+            Accept: "text/plain",
+            "X-Return-Format": "markdown",
+          };
+          const jinaKey = process.env.JINA_API_KEY?.trim();
+          if (jinaKey) {
+            jinaHeaders.Authorization = `Bearer ${jinaKey}`;
+          }
+          const jinaRes = await fetchImpl(`https://r.jina.ai/${finalUrl}`, {
+            method: "GET",
+            signal: AbortSignal.timeout(4_800),
+            headers: jinaHeaders,
+          });
+          if (jinaRes.ok) {
+            const md = (await jinaRes.text()).slice(0, 120_000);
+            if (md.trim().length >= 400) {
+              settled = { text: md, isMarkdown: true, url: finalUrl };
+            } else if (md.trim().length >= 80) {
+              jinaMarkdown = md;
+            }
+          }
+        } catch {
+          // Continue to Tavily tier-3 fallback / direct HTML fallback
+        }
+      }
+
+      return { index, finalUrl, directHtml, jinaMarkdown, settled };
+    })
+  );
+
+  const unresolved = pending.filter(
+    (page) =>
+      !page.settled &&
+      isEligibleForTavilyFallback(page.finalUrl) &&
+      Boolean(process.env.TAVILY_API_KEY?.trim())
+  );
+  if (unresolved.length > 0) {
+    const targetUrls = [
+      ...new Set(
+        unresolved
+          .map((page) => page.finalUrl)
+          .filter(Boolean)
+          .slice(0, TAVILY_MAX_BATCH_URLS)
+      ),
+    ];
+    const extracted = await fetchTavilyExtractBatch(targetUrls, fetchImpl);
+    if (extracted.size > 0) {
+      for (const page of unresolved) {
+        let text = extracted.get(page.finalUrl) ?? "";
+        if (!text) {
+          const normalizedFinal = page.finalUrl.replace(/\/+$/, "");
+          for (const [key, value] of extracted) {
+            if (key.replace(/\/+$/, "") === normalizedFinal) {
+              text = value;
+              break;
+            }
+          }
+        }
+        if (text.trim()) {
+          page.settled = {
+            text,
+            isMarkdown: true,
+            url: page.finalUrl,
+          };
+        }
       }
     }
-  } catch {
-    // Return thin directHtml if we at least got something
   }
 
-  return directHtml
-    ? { text: directHtml, isMarkdown: false, url: finalUrl }
-    : null;
+  const results: Array<FetchedEnrichmentPage | null> = new Array(rawUrls.length).fill(null);
+  for (const page of pending) {
+    if (page.settled) {
+      results[page.index] = page.settled;
+    } else if (page.jinaMarkdown.trim().length >= 80) {
+      results[page.index] = {
+        text: page.jinaMarkdown,
+        isMarkdown: true,
+        url: page.finalUrl,
+      };
+    } else if (page.directHtml) {
+      results[page.index] = {
+        text: page.directHtml,
+        isMarkdown: false,
+        url: page.finalUrl,
+      };
+    }
+  }
+  return results;
+}
+
+export async function fetchPageWithJinaFallback(
+  rawUrl: string,
+  deps?: PageEnrichmentDeps
+): Promise<FetchedEnrichmentPage | null> {
+  const results = await fetchPagesWithJinaAndTavily([rawUrl], deps);
+  return results[0] ?? null;
 }
 
 const HUB_SKIP_OUTBOUND_HOSTS = new Set([
@@ -745,5 +986,393 @@ export async function expandLinkInBioHub(hubUrl: string): Promise<{
     emails: [...emailSet].slice(0, 6),
     bookingUrl,
     summaryText,
+  };
+}
+
+
+const NEXT_DATA_MAX_CHARS = 400_000;
+
+export function extractNextDataArtifacts(html: string): {
+  socials: LeadSocials;
+  emails: string[];
+  bookingUrl: string | null;
+} {
+  const empty = {
+    socials: {} as LeadSocials,
+    emails: [] as string[],
+    bookingUrl: null as string | null,
+  };
+  if (typeof html !== "string" || !html.includes("__NEXT_DATA__")) return empty;
+  const scriptMatch = html.match(
+    /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (!scriptMatch?.[1]) return empty;
+  const rawJson = scriptMatch[1].slice(0, NEXT_DATA_MAX_CHARS);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return empty;
+  }
+
+  const urlSet = new Set<string>();
+  const textChunks: string[] = [];
+  const visited = new Set<unknown>();
+  let budget = 6_000;
+
+  const walk = (node: unknown, depth: number) => {
+    if (budget <= 0 || depth > 18 || node == null) return;
+    if (typeof node === "string") {
+      budget -= 1;
+      const trimmed = node.trim();
+      if (!trimmed) return;
+      if (/^https?:\/\//i.test(trimmed)) {
+        urlSet.add(trimmed);
+      } else {
+        for (const match of trimmed.matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
+          urlSet.add(match[0].replace(/[.,;:)\]]+$/, ""));
+        }
+        if (trimmed.includes("@") && trimmed.length <= 400) {
+          textChunks.push(trimmed.slice(0, 400));
+        }
+      }
+      return;
+    }
+    if (typeof node !== "object") return;
+    if (visited.has(node)) return;
+    visited.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node.slice(0, 200)) walk(item, depth + 1);
+      return;
+    }
+    for (const value of Object.values(node as Record<string, unknown>)) {
+      walk(value, depth + 1);
+      if (budget <= 0) break;
+    }
+  };
+
+  walk(parsed, 0);
+
+  let socials: LeadSocials = {};
+  let bookingUrl: string | null = null;
+  for (const rawUrl of urlSet) {
+    const classified = classifySocialUrl(rawUrl);
+    if (classified) {
+      socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+      continue;
+    }
+    if (!bookingUrl && /cal\.com\//i.test(rawUrl)) {
+      const extractedBooking = extractBookingUrl(rawUrl);
+      if (extractedBooking) bookingUrl = extractedBooking;
+    }
+  }
+
+  const emails = new Set<string>();
+  const addEmails = (text: string) => {
+    for (const found of extractEmailsFromText(text, null, "Next.js data")) {
+      const email = found.email.toLowerCase();
+      if (isPlaceholderOrJunkEmail(email)) continue;
+      const domain = email.split("@")[1] ?? "";
+      if (isMarketplaceOrPlatformDomain(domain)) continue;
+      if (isLikelyPlatformOrGenericEmail(email, { sourceUrl: null })) continue;
+      emails.add(email);
+    }
+  };
+  for (const chunk of textChunks) addEmails(chunk);
+  return { socials, emails: [...emails].slice(0, 6), bookingUrl };
+}
+
+export interface SiteSupplementalDocs {
+  llmsTxtSummary: string | null;
+  emails: DiscoveredEmail[];
+  socials: LeadSocials;
+  imprintUrls: string[];
+}
+
+function normalizeBaseOrigin(rawBaseUrl: string): string | null {
+  try {
+    const parsed = validatePublicUrlSyntax(rawBaseUrl);
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSiteSupplementalDocs(
+  baseUrl: string,
+  options: { hasDirectEmail?: boolean; timeoutMs?: number } = {}
+): Promise<SiteSupplementalDocs> {
+  const origin = normalizeBaseOrigin(baseUrl);
+  const empty: SiteSupplementalDocs = {
+    llmsTxtSummary: null,
+    emails: [],
+    socials: {},
+    imprintUrls: [],
+  };
+  if (!origin) return empty;
+
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 3_000, 1_000), 3_500);
+  const fetchDoc = async (
+    path: string,
+    accept: string
+  ): Promise<{ text: string; contentType: string } | null> => {
+    try {
+      const res = await safeFetchPublicUrl(`${origin}${path}`, {
+        timeoutMs,
+        maxBytes: 96 * 1024,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; FindLeadsResearch/1.0)",
+          Accept: accept,
+        },
+      });
+      if (res.status !== 200) return null;
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (!res.bodyText) return null;
+      return { text: res.bodyText, contentType };
+    } catch {
+      return null;
+    }
+  };
+
+  const imprintPaths = ["/imprint", "/impressum"];
+  const needImprint = options.hasDirectEmail !== true;
+  const [llmsDoc, imprintDocsRaw] = await Promise.all([
+    fetchDoc("/llms.txt", "text/plain, text/markdown;q=0.9, */*;q=0.1"),
+    needImprint
+      ? Promise.all(
+          imprintPaths.map(async (path) => {
+            const doc = await fetchDoc(
+              path,
+              "text/html, text/plain;q=0.8, */*;q=0.1"
+            );
+            return doc ? { path, ...doc } : null;
+          })
+        )
+      : Promise.resolve([]),
+  ]);
+
+  let llmsTxtSummary: string | null = null;
+  if (
+    llmsDoc &&
+    (llmsDoc.contentType === "" ||
+      /text\/plain|text\/markdown|text\/x-markdown/.test(llmsDoc.contentType))
+  ) {
+    const cleaned = llmsDoc.text
+      .replace(/[#>*_`]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length >= 40) {
+      llmsTxtSummary = cleaned.slice(0, 800);
+    }
+  }
+
+  if (!needImprint) {
+    return { ...empty, llmsTxtSummary };
+  }
+
+  const imprintDocs = imprintDocsRaw;
+
+  let socials: LeadSocials = {};
+  const emails = new Map<string, DiscoveredEmail>();
+  const imprintUrls: string[] = [];
+
+  for (const doc of imprintDocs) {
+    if (!doc) continue;
+    const docUrl = `${origin}${doc.path}`;
+    imprintUrls.push(docUrl);
+    const text = doc.text.slice(0, 80_000);
+    socials = mergeLeadSocials(
+      socials,
+      extractCanonicalSocialProfiles(text, docUrl)
+    );
+    for (const found of extractEmailsFromText(text, docUrl, "Legal imprint")) {
+      const email = found.email.toLowerCase();
+      if (isPlaceholderOrJunkEmail(email)) continue;
+      const domain = email.split("@")[1] ?? "";
+      if (isMarketplaceOrPlatformDomain(domain)) continue;
+      if (
+        isLikelyPlatformOrGenericEmail(email, {
+          sourceUrl: docUrl,
+        })
+      ) {
+        continue;
+      }
+      if (!emails.has(email)) {
+        emails.set(email, { ...found, email });
+      }
+    }
+  }
+
+  return {
+    llmsTxtSummary,
+    emails: [...emails.values()].slice(0, 4),
+    socials,
+    imprintUrls,
+  };
+}
+
+
+const SHARE_OR_TRACKING_URL_RE =
+  /(?:facebook\.com\/sharer(?:\/sharer)?\.php|facebook\.com\/share\.php|twitter\.com\/intent\/tweet|x\.com\/intent\/tweet|linkedin\.com\/(?:shareArticle|sharing|share)|api\.whatsapp\.com\/send|wa\.me\/|t\.me\/share|reddit\.com\/submit|pinterest\.com\/pin\/create|mailto:\?subject=|mailto:.*[?&]subject=)/i;
+
+function stripChromeBlocks(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<aside[\s\S]*?<\/aside>/gi, " ");
+}
+
+export interface DirectoryProfileOutbound {
+  socials: LeadSocials;
+  websites: string[];
+  emails: string[];
+  bookingUrl: string | null;
+  cleanedText: string;
+}
+
+export function extractDirectoryProfileOutboundLinks(
+  pageContent: string,
+  pageUrl: string
+): DirectoryProfileOutbound {
+  const empty: DirectoryProfileOutbound = {
+    socials: {},
+    websites: [],
+    emails: [],
+    bookingUrl: null,
+    cleanedText: "",
+  };
+  if (!pageContent) return empty;
+
+  let pageHost = "";
+  try {
+    pageHost = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return empty;
+  }
+  const hostParts = pageHost.split(".");
+  // For subdomain directories (people.connectedpakistan.pk), brand token is the root label
+  const brandToken = (hostParts.length > 2 ? hostParts[hostParts.length - 2] : hostParts[0] ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const rootBase =
+    hostParts.length > 2 ? hostParts.slice(-2).join(".") : pageHost;
+
+  const cleanedWithShareAnchors = stripChromeBlocks(pageContent).replace(
+    /<a\b[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>[\s\S]*?<\/a>/gi,
+    (match, dq: string | undefined, sq: string | undefined) => {
+      const href = dq ?? sq ?? "";
+      return SHARE_OR_TRACKING_URL_RE.test(href) ? " " : match;
+    }
+  );
+  const cleaned = cleanedWithShareAnchors;
+  const rawUrls = new Set<string>();
+  for (const m of cleaned.matchAll(/href\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const raw = decodeBasicEntities(m[1] ?? m[2] ?? "").trim();
+    if (!raw || /^(?:javascript:|#|tel:|mailto:)/i.test(raw)) continue;
+    try {
+      const resolved = new URL(raw, pageUrl);
+      if (resolved.protocol === "https:" || resolved.protocol === "http:") {
+        rawUrls.add(resolved.toString());
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const m of cleaned.matchAll(/\]\((https?:\/\/[^)\s]+)\)/gi)) {
+    rawUrls.add(m[1].replace(/[.,;:]+$/, ""));
+  }
+  for (const m of cleaned.matchAll(/(?:^|[\s(])(https?:\/\/[^\s<>"')\]]+)/gi)) {
+    rawUrls.add(m[1].replace(/[.,;:)\]]+$/, ""));
+  }
+  for (const m of cleaned.matchAll(/rel\s*=\s*["'](?:me|nofollow|noopener)["'][^>]*href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
+    rawUrls.add(decodeBasicEntities(m[1]));
+  }
+
+  let socials: LeadSocials = {};
+  const websites: string[] = [];
+  const websiteHosts = new Set<string>();
+
+  for (const rawUrl of rawUrls) {
+    if (SHARE_OR_TRACKING_URL_RE.test(rawUrl)) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host) continue;
+    if (host === pageHost || host === rootBase || host.endsWith(`.${rootBase}`)) {
+      continue;
+    }
+    // Ignore directory's own brand social handles (e.g. connectedpakistan on X/LinkedIn)
+    const classified = classifySocialUrl(rawUrl);
+    if (classified) {
+      const handle = classified.url
+        .toLowerCase()
+        .replace(/^https?:\/\/(?:www\.)?/, "")
+        .split("/")
+        .filter(Boolean)
+        .pop() ?? "";
+      const handleCompact = handle.replace(/[^a-z0-9]/g, "");
+      if (
+        brandToken.length >= 4 &&
+        (handleCompact === brandToken || handleCompact.endsWith(brandToken) || handleCompact.startsWith(brandToken))
+      ) {
+        continue;
+      }
+      if (!socials[classified.key]) {
+        socials = mergeLeadSocials(socials, { [classified.key]: classified.url });
+      }
+      continue;
+    }
+    if (
+      isMarketplaceOrPlatformDomain(host) ||
+      isDirectorySubdomainHost(host) ||
+      isLikelyDirectoryOrListingUrl(parsed.toString()) ||
+      HUB_SKIP_OUTBOUND_HOSTS.has(host) ||
+      /(?:cdn|static|assets|img|images|fonts)\./i.test(host) ||
+      /\.(?:png|jpe?g|webp|gif|svg|css|js|woff2?|ico)$/i.test(parsed.pathname)
+    ) {
+      continue;
+    }
+    // Skip common generic directories that are not person socials
+    if (/^(?:google|apple|microsoft|wikipedia|youtube|facebook|linkedin|x|twitter|instagram|tiktok)\./i.test(host)) {
+      continue;
+    }
+    if (!websiteHosts.has(host)) {
+      websiteHosts.add(host);
+      websites.push(parsed.origin);
+    }
+  }
+
+  const emailSet = new Set<string>();
+  for (const found of extractEmailsFromText(cleaned, pageUrl, "Directory profile")) {
+    const email = found.email.toLowerCase();
+    if (isPlaceholderOrJunkEmail(email)) continue;
+    const domain = email.split("@")[1] ?? "";
+    if (isMarketplaceOrPlatformDomain(domain)) continue;
+    emailSet.add(email);
+  }
+  for (const m of cleaned.matchAll(/mailto:([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/gi)) {
+    const email = m[1].toLowerCase();
+    if (isPlaceholderOrJunkEmail(email)) continue;
+    const domain = email.split("@")[1] ?? "";
+    if (isMarketplaceOrPlatformDomain(domain)) continue;
+    emailSet.add(email);
+  }
+
+  const cleanedText = stripHtmlToVisibleText(cleaned).slice(0, 2000);
+  return {
+    socials,
+    websites: websites.slice(0, 4),
+    emails: [...emailSet].slice(0, 4),
+    bookingUrl: extractBookingUrl(cleaned),
+    cleanedText,
   };
 }

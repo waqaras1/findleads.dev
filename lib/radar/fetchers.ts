@@ -1288,13 +1288,15 @@ export async function fetchAllPlatforms(
     combined.push(...exaRes.value.candidates);
   }
 
-  const hasVoyage = Boolean(process.env.VOYAGE_API_KEY?.trim());
+  const hasReranker = Boolean(
+    process.env.VOYAGE_API_KEY?.trim() || process.env.JINA_API_KEY?.trim()
+  );
   const balancedPool = deduplicateAndBalance(
     combined,
     profile.host,
     excludeKeywords,
     dismissedUrls,
-    hasVoyage ? MAX_RERANK_POOL : MAX_CANDIDATES
+    hasReranker ? MAX_RERANK_POOL : MAX_CANDIDATES
   );
 
   const reranked = await rerankCandidatesWithVoyage(

@@ -22,8 +22,12 @@ import {
   parseNativeRedditComments,
   parseScrapeCreatorsLinkedInPosts,
   parseScrapeCreatorsRedditPosts,
-  parseTwitterApiIoTweets,
 } from "./native-fetchers.ts";
+import {
+  parseScrapeCreatorsXTweets,
+  sanitizeXQueryForScrapeCreators,
+  hydrateXTweet,
+} from "./x-provider.ts";
 import {
   buildCompetitorProfile,
   extractProductProfile,
@@ -38,6 +42,7 @@ import {
 import { applyServerPaywall } from "./redact.ts";
 import {
   applyDiversityCap,
+  rerankCandidatesWithVoyage,
   resolveVoyageRerankEndpoint,
 } from "./reranker.ts";
 import {
@@ -518,15 +523,15 @@ test("parseScrapeCreatorsRedditPosts extracts full selftext and skips removed po
   assert.ok(posts[0].fullBodyPreview?.includes("25-person engineering org"));
 });
 
-test("parseTwitterApiIoTweets parses author followers/bio and filters retweets", () => {
-  const posts = parseTwitterApiIoTweets(
+test("parseScrapeCreatorsXTweets parses 64-bit string IDs, author fields, and filters retweets", () => {
+  const posts = parseScrapeCreatorsXTweets(
     {
       tweets: [
         {
-          id: "190001",
-          url: "https://x.com/sarahdev/status/190001",
+          id_str: "1900012345678901234",
+          url: "https://twitter.com/sarahdev/status/1900012345678901234",
           text: "Looking for a fast Jira alternative for a 20-person product team.",
-          createdAt: new Date(Date.now() - 3600_000).toISOString(),
+          created_at: new Date(Date.now() - 3600_000).toISOString(),
           likeCount: 14,
           replyCount: 5,
           retweetCount: 1,
@@ -534,6 +539,29 @@ test("parseTwitterApiIoTweets parses author followers/bio and filters retweets",
             userName: "sarahdev",
             description: "VP Engineering @ AcmeLabs",
             followers: 8400,
+          },
+        },
+        {
+          legacy: {
+            id_str: "1900012345678909999",
+            full_text: "Looking for a Linear alternative with better reporting today.",
+            favorite_count: 3,
+            reply_count: 2,
+            retweet_count: 1,
+            created_at: "2026-12-18T10:00:00Z",
+            retweeted_status_result: null,
+          },
+          core: {
+            user_results: {
+              result: {
+                legacy: {
+                  screen_name: "malikbuilds",
+                  name: "Malik",
+                  description: "Founder building ops tools",
+                  followers_count: 1200,
+                },
+              },
+            },
           },
         },
         {
@@ -549,11 +577,76 @@ test("parseTwitterApiIoTweets parses author followers/bio and filters retweets",
     []
   );
 
-  assert.equal(posts.length, 1);
+  assert.equal(posts.length, 2);
   assert.equal(posts[0].author, "@sarahdev");
   assert.equal(posts[0].authorHeadline, "VP Engineering @ AcmeLabs");
   assert.equal(posts[0].authorFollowers, 8400);
   assert.equal(posts[0].engagementCount, 20);
+  assert.equal(posts[0].url, "https://x.com/sarahdev/status/1900012345678901234");
+  // 64-bit ID preserved exactly as a string
+  assert.equal(
+    posts[1].url,
+    "https://x.com/malikbuilds/status/1900012345678909999"
+  );
+  assert.equal(posts[1].author, "@malikbuilds");
+  assert.equal(posts[1].authorHeadline, "Founder building ops tools");
+  assert.equal(posts[1].engagementCount, 6);
+});
+
+test("sanitizeXQueryForScrapeCreators strips X-only operators", () => {
+  const cleaned = sanitizeXQueryForScrapeCreators(
+    '(jira OR "Jira alternative") (alternative OR pricing) -is:retweet -filter:retweets lang:en since:2026-11-01 until:2026-12-01 min_faves:3 -filter:replies'
+  );
+  assert.ok(!/filter:/i.test(cleaned));
+  assert.ok(!/since:/i.test(cleaned));
+  assert.ok(!/until:/i.test(cleaned));
+  assert.ok(!/min_faves:/i.test(cleaned));
+  assert.ok(!/lang:/i.test(cleaned));
+  assert.ok(cleaned.includes("jira"));
+  assert.ok(cleaned.includes("alternative"));
+  assert.ok(!/\s{2,}/.test(cleaned));
+});
+
+test("hydrateXTweet maps ScrapeCreators tweet payloads into Reply Studio context", async () => {
+  const prevKey = process.env.SCRAPECREATORS_API_KEY;
+  process.env.SCRAPECREATORS_API_KEY = "test-key";
+  try {
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          id_str: "1900012345678901234",
+          text: "Looking for a fast Jira alternative for a 20-person team.",
+          created_at: "2026-12-18T10:00:00Z",
+          likeCount: 14,
+          replyCount: 5,
+          retweetCount: 1,
+          author: {
+            userName: "sarahdev",
+            name: "Sarah Dev",
+            description: "VP Engineering @ AcmeLabs",
+            followers: 8400,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as unknown as typeof fetch;
+    const hydrated = await hydrateXTweet(
+      "https://x.com/sarahdev/status/1900012345678901234",
+      { fetchImpl: fakeFetch }
+    );
+    assert.ok(hydrated);
+    assert.equal(hydrated?.id, "1900012345678901234");
+    assert.equal(hydrated?.authorHandle, "@sarahdev");
+    assert.equal(hydrated?.authorFollowers, 8400);
+    assert.equal(hydrated?.likeCount, 14);
+    assert.equal(hydrated?.replyCount, 5);
+    assert.equal(
+      hydrated?.url,
+      "https://x.com/sarahdev/status/1900012345678901234"
+    );
+  } finally {
+    if (prevKey === undefined) delete process.env.SCRAPECREATORS_API_KEY;
+    else process.env.SCRAPECREATORS_API_KEY = prevKey;
+  }
 });
 
 test("LinkedIn native parsers extract author headlines from ScrapeCreators and Apify payloads", () => {
@@ -948,4 +1041,100 @@ test("broader category profile strips self-brand competitors", () => {
   });
   assert.deepEqual(broader.competitors, ["Intercom"]);
   assert.ok(broader.queries.reddit.every((q) => !/botraai/i.test(q)));
+});
+
+
+test("Voyage 429 cascades to Jina /v1/rerank and preserves ranking", async () => {
+  const originalFetch = globalThis.fetch;
+  const prevVoyage = process.env.VOYAGE_API_KEY;
+  const prevVoyageBase = process.env.VOYAGE_API_BASE_URL;
+  const prevJina = process.env.JINA_API_KEY;
+  process.env.VOYAGE_API_KEY = "pa-test-voyage-key";
+  process.env.JINA_API_KEY = "jina-test-key";
+  delete process.env.VOYAGE_API_BASE_URL;
+
+  const requestedUrls: string[] = [];
+  const captured: { jinaBody: Record<string, unknown> | null } = { jinaBody: null };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    requestedUrls.push(url);
+    if (url === "https://api.voyageai.com/v1/rerank") {
+      return new Response(JSON.stringify({ detail: "rate limited" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url === "https://api.jina.ai/v1/rerank") {
+      captured.jinaBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("Authorization"), "Bearer jina-test-key");
+      return new Response(
+        JSON.stringify({
+          results: [
+            { index: 5, relevance_score: 0.98 },
+            { index: 2, relevance_score: 0.91 },
+            { index: 0, relevance_score: 0.84 },
+            { index: 1, relevance_score: 0.7 },
+            { index: 3, relevance_score: 0.6 },
+            { index: 4, relevance_score: 0.5 },
+            { index: 6, relevance_score: 0.4 },
+            { index: 7, relevance_score: 0.3 },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const profile = {
+      url: "https://clipsastra.com",
+      host: "clipsastra.com",
+      productName: "ClipsAstra",
+      oneLiner: "AI video clipping for podcasts and creators",
+      category: "Video Editing & Content Repurposing",
+      competitors: ["OpusClip"],
+      painKeywords: [],
+      isTechnical: false,
+      scanMode: "url" as const,
+      queries: { reddit: [], x: [], linkedin: [], hn: [], bluesky: [], github: [], indiehackers: [], stackoverflow: [] },
+    };
+    const candidates = Array.from({ length: 10 }, (_, i) => ({
+      id: `cand-${i}`,
+      platform: "reddit" as const,
+      community: "r/SaaS",
+      author: "u/tester",
+      title: `Looking for an OpusClip alternative ${i}`,
+      snippet: `Detailed buyer discussion ${i} about pricing and workflows.`,
+      url: `https://www.reddit.com/r/SaaS/comments/abc${i}/opus/`,
+      postedAt: "1d ago",
+      postedTimestamp: 1_700_000_000,
+      ranksOnGoogle: false,
+    }));
+
+    const result = await rerankCandidatesWithVoyage(candidates, profile, 8);
+    assert.equal(result.usedVoyage, true);
+    assert.equal(requestedUrls[0], "https://api.voyageai.com/v1/rerank");
+    assert.equal(requestedUrls[1], "https://api.jina.ai/v1/rerank");
+    const jinaBody = captured.jinaBody;
+    assert.ok(jinaBody);
+    assert.equal(jinaBody?.model, "jina-reranker-v3");
+    assert.equal(jinaBody?.return_documents, false);
+    assert.ok(Array.isArray(jinaBody?.documents));
+    assert.equal((jinaBody?.documents as unknown[]).length, 10);
+    assert.equal(jinaBody?.top_n, 8);
+    assert.deepEqual(
+      result.candidates.slice(0, 4).map((c) => c.id),
+      ["cand-5", "cand-2", "cand-0", "cand-1"]
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevVoyage === undefined) delete process.env.VOYAGE_API_KEY;
+    else process.env.VOYAGE_API_KEY = prevVoyage;
+    if (prevVoyageBase === undefined) delete process.env.VOYAGE_API_BASE_URL;
+    else process.env.VOYAGE_API_BASE_URL = prevVoyageBase;
+    if (prevJina === undefined) delete process.env.JINA_API_KEY;
+    else process.env.JINA_API_KEY = prevJina;
+  }
 });

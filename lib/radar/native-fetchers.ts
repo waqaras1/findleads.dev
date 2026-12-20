@@ -1,12 +1,16 @@
 import crypto from "node:crypto";
+import {
+  fetchBlueskyAuthenticated,
+  isBlueskyAuthConfigured,
+} from "./bluesky-auth.ts";
 import { matchesExcludedKeyword } from "./filters.ts";
+import { fetchNativeXPosts } from "./x-provider.ts";
 import type {
   ProductProfile,
   RawCandidatePost,
   TimeWindow,
 } from "./types.ts";
 
-const NATIVE_TIMEOUT_MS = 10_500;
 const REDDIT_SEARCH_TIMEOUT_MS = 8_500;
 const APIFY_TIMEOUT_MS = 12_000;
 
@@ -420,110 +424,6 @@ export function parseNativeRedditComments(
   return results;
 }
 
-export function parseTwitterApiIoTweets(
-  payload: unknown,
-  ownHost: string,
-  excludeKeywords: readonly string[] = []
-): RawCandidatePost[] {
-  if (!payload || typeof payload !== "object") return [];
-  const root = payload as Record<string, unknown>;
-  const rawList = Array.isArray(root.tweets)
-    ? root.tweets
-    : Array.isArray(root.data)
-      ? root.data
-      : [];
-
-  const cleanOwnHost = ownHost.trim().toLowerCase().replace(/^www\./, "");
-  const ownBrandSlug = (cleanOwnHost.split(".")[0] ?? "").toLowerCase();
-  const results: RawCandidatePost[] = [];
-
-  for (const entry of rawList) {
-    if (!entry || typeof entry !== "object") continue;
-    const tweet = entry as Record<string, unknown>;
-
-    if (tweet.retweeted_tweet) continue;
-    const rawText = typeof tweet.text === "string" ? cleanText(tweet.text) : "";
-    if (!rawText || rawText.length < 24 || rawText.startsWith("RT @")) continue;
-    if (/\b(airdrop|giveaway|whitelist spot|follow & retweet)\b/i.test(rawText)) {
-      continue;
-    }
-    if (matchesExcludedKeyword(rawText, excludeKeywords)) continue;
-
-    const authorObj =
-      tweet.author && typeof tweet.author === "object"
-        ? (tweet.author as Record<string, unknown>)
-        : null;
-    const userName =
-      typeof authorObj?.userName === "string"
-        ? authorObj.userName.trim().replace(/^@/, "")
-        : typeof authorObj?.username === "string"
-          ? authorObj.username.trim().replace(/^@/, "")
-          : "";
-
-    if (
-      ownBrandSlug &&
-      userName &&
-      userName.toLowerCase() === ownBrandSlug
-    ) {
-      continue;
-    }
-
-    const tweetId =
-      typeof tweet.id === "string"
-        ? tweet.id.trim()
-        : typeof tweet.id === "number"
-          ? String(tweet.id)
-          : "";
-    const rawUrl = typeof tweet.url === "string" ? tweet.url.trim() : "";
-    const canonicalTweetUrl = rawUrl
-      ? rawUrl.replace(/^https?:\/\/(?:www\.)?twitter\.com/i, "https://x.com")
-      : userName && tweetId
-        ? `https://x.com/${userName}/status/${tweetId}`
-        : "";
-
-    if (!canonicalTweetUrl || !canonicalTweetUrl.includes("/status/")) continue;
-    if (cleanOwnHost && rawText.toLowerCase().includes(`https://${cleanOwnHost}`)) {
-      continue;
-    }
-
-    const bio =
-      typeof authorObj?.description === "string"
-        ? clampString(authorObj.description, 90)
-        : null;
-    const followers =
-      typeof authorObj?.followers === "number" && Number.isFinite(authorObj.followers)
-        ? Math.max(0, Math.round(authorObj.followers))
-        : null;
-
-    const likes = typeof tweet.likeCount === "number" ? tweet.likeCount : 0;
-    const replies = typeof tweet.replyCount === "number" ? tweet.replyCount : 0;
-    const retweets =
-      typeof tweet.retweetCount === "number" ? tweet.retweetCount : 0;
-    const ts = parseTimestampSeconds(tweet.createdAt ?? tweet.created_at);
-
-    results.push({
-      id: buildStableId("x", canonicalTweetUrl),
-      platform: "x",
-      community: userName ? `@${userName}` : "X.com",
-      author: userName ? `@${userName}` : null,
-      authorHeadline: bio || null,
-      authorFollowers: followers,
-      title: clampString(rawText, 135),
-      snippet: clampString(rawText, 260),
-      url: canonicalTweetUrl,
-      postedAt: formatRelativeSeconds(ts),
-      postedTimestamp: ts,
-      ranksOnGoogle: false,
-      engagementCount: Math.max(0, Math.round(likes + replies + retweets)),
-      fullBodyPreview: rawText.slice(0, 500),
-    });
-
-    if (results.length >= 10) break;
-  }
-
-  return results;
-}
-
 export function parseApifyLinkedInPosts(
   items: unknown,
   excludeKeywords: readonly string[] = []
@@ -792,60 +692,7 @@ export async function fetchNativeX(
   timeWindow: TimeWindow,
   excludeKeywords: readonly string[]
 ): Promise<NativeFetchResult> {
-  const apiKey = process.env.TWITTERAPI_IO_KEY?.trim();
-  if (!apiKey) return { candidates: [], ok: false };
-
-  const runXSearch = async (
-    windowArg: TimeWindow,
-    queryType: "Latest" | "Top"
-  ): Promise<NativeFetchResult> => {
-    const params = new URLSearchParams({
-      query: buildXAdvancedQuery(profile, windowArg, excludeKeywords),
-      queryType,
-    });
-    const response = await fetch(
-      `https://api.twitterapi.io/twitter/tweet/advanced_search?${params.toString()}`,
-      {
-        method: "GET",
-        headers: {
-          "X-API-Key": apiKey,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(NATIVE_TIMEOUT_MS),
-      }
-    );
-    if (!response.ok) return { candidates: [], ok: false };
-
-    const data = (await response.json()) as unknown;
-    return {
-      candidates: parseTwitterApiIoTweets(
-        data,
-        profile.host,
-        excludeKeywords
-      ),
-      ok: true,
-    };
-  };
-
-  try {
-    const initial = await runXSearch(
-      timeWindow,
-      timeWindow === "7d" ? "Latest" : "Top"
-    );
-    if (
-      timeWindow === "7d" &&
-      initial.ok &&
-      initial.candidates.length < 3
-    ) {
-      const broadened = await runXSearch("30d", "Top");
-      if (broadened.ok && broadened.candidates.length > initial.candidates.length) {
-        return broadened;
-      }
-    }
-    return initial;
-  } catch {
-    return { candidates: [], ok: false };
-  }
+  return fetchNativeXPosts(profile, timeWindow, excludeKeywords);
 }
 
 export async function fetchNativeBluesky(
@@ -859,20 +706,16 @@ export async function fetchNativeBluesky(
       ? `${variants[0]} alternative`
       : profile.category.split(/\s+/).slice(0, 3).join(" ");
   if (!rawQuery) return { candidates: [], ok: false };
+  if (!isBlueskyAuthConfigured()) return { candidates: [], ok: false };
 
   try {
-    const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=${encodeURIComponent(
-      rawQuery
-    )}&sort=latest&limit=12`;
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "FindLeadsRadar/1.0 (+https://findleads.dev)",
-      },
-      signal: AbortSignal.timeout(4_500),
-    });
-    if (!response.ok) return { candidates: [], ok: false };
+    const response = await fetchBlueskyAuthenticated(
+      `/app.bsky.feed.searchPosts?q=${encodeURIComponent(
+        rawQuery
+      )}&limit=12&sort=latest`,
+      4_500
+    );
+    if (!response || !response.ok) return { candidates: [], ok: false };
 
     const payload = (await response.json()) as {
       posts?: Array<{

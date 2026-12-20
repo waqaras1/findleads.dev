@@ -11,7 +11,9 @@ export async function GET() {
       services: {
         serper: Boolean(process.env.SERPER_API_KEY),
         nativeReddit: Boolean(process.env.SCRAPECREATORS_API_KEY),
-        nativeX: Boolean(process.env.TWITTERAPI_IO_KEY),
+        nativeX: Boolean(
+          process.env.SCRAPECREATORS_API_KEY || process.env.SERPER_API_KEY
+        ),
         nativeLinkedIn: Boolean(
           process.env.APIFY_API_TOKEN || process.env.SCRAPECREATORS_API_KEY
         ),

@@ -12,25 +12,15 @@ function capitalizeWord(word: string): string {
 export function getFirstName(
   displayName?: string | null,
   email?: string | null
-): string {
-  if (displayName) {
-    const firstWord = displayName.trim().split(/\s+/)[0] ?? "";
-    const cleaned = firstWord.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");
-    if (cleaned && /^[A-Za-z]+$/.test(cleaned)) {
-      return capitalizeWord(cleaned);
-    }
+): string | null {
+  void email;
+  if (!displayName) return null;
+  const firstWord = displayName.trim().split(/\s+/)[0] ?? "";
+  const cleaned = firstWord.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");
+  if (cleaned && /^[A-Za-z]+$/.test(cleaned)) {
+    return capitalizeWord(cleaned);
   }
-
-  if (email) {
-    const localPart = email.trim().split("@")[0] ?? "";
-    const prefix = localPart.split(/[._+]/)[0] ?? "";
-    const alphaPrefix = prefix.match(/^[A-Za-z]+/)?.[0] ?? "";
-    if (alphaPrefix) {
-      return capitalizeWord(alphaPrefix);
-    }
-  }
-
-  return "there";
+  return null;
 }
 
 export interface OnboardingAutoOpenInput {

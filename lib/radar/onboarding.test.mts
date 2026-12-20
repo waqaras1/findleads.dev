@@ -13,18 +13,18 @@ test("getFirstName prefers a clean first word from display name", () => {
   assert.equal(getFirstName("Ada", null), "Ada");
 });
 
-test("getFirstName falls back to email alpha prefix when display name is missing", () => {
-  assert.equal(getFirstName(null, "waqaras.dev@gmail.com"), "Waqaras");
-  assert.equal(getFirstName("", "waqar.dev@gmail.com"), "Waqar");
-  assert.equal(getFirstName(null, "jane_doe+test@example.com"), "Jane");
-  assert.equal(getFirstName(null, "alex+tag@example.com"), "Alex");
+test("getFirstName returns null for email-only signups instead of using the handle", () => {
+  assert.equal(getFirstName(null, "waqaras.dev@gmail.com"), null);
+  assert.equal(getFirstName("", "waqar.dev@gmail.com"), null);
+  assert.equal(getFirstName(null, "cursormike@example.com"), null);
+  assert.equal(getFirstName(null, "jane_doe+test@example.com"), null);
 });
 
-test("getFirstName falls back to 'there' when no usable name exists", () => {
-  assert.equal(getFirstName(null, null), "there");
-  assert.equal(getFirstName("", ""), "there");
-  assert.equal(getFirstName("12345", "98765@example.com"), "there");
-  assert.equal(getFirstName("   ", null), "there");
+test("getFirstName returns null when no usable alphabetic name exists", () => {
+  assert.equal(getFirstName(null, null), null);
+  assert.equal(getFirstName("", ""), null);
+  assert.equal(getFirstName("12345", "98765@example.com"), null);
+  assert.equal(getFirstName("   ", null), null);
 });
 
 test("getOnboardingStorageKey namespaces by user id", () => {

@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useEffect, useRef } from "react";
 import {
   EmeraldMetallicText,
   MetallicText,
@@ -9,167 +8,68 @@ import {
 import {
   ArrowRightIcon,
   FindLeadsMark,
+  MailVerifyIcon,
+  MessageSquareIcon,
   PlatformIcon,
+  RadarMonitorIcon,
+  ShieldCheckIcon,
+  XCloseIcon,
 } from "@/components/icons/PlatformIcons";
 import { trackEvent } from "@/lib/analytics/posthog";
-import { getFirstName, type OnboardingGoal } from "@/lib/radar/onboarding";
+import { getFirstName } from "@/lib/radar/onboarding";
 import { ALL_PLATFORMS, PLATFORM_DISPLAY_NAMES } from "@/lib/radar/types";
-
-export interface OnboardingCompletePayload {
-  goal: OnboardingGoal;
-  value: string;
-  launchedAction: boolean;
-}
 
 interface OnboardingWelcomeModalProps {
   open: boolean;
-  userId: string;
-  email?: string | null;
   displayName?: string | null;
-  initialGoal?: OnboardingGoal | null;
-  onSkip: (atStep: 1 | 2 | 3) => void;
-  onComplete: (payload: OnboardingCompletePayload) => void;
+  onStartScan: () => void;
+  onOpenResearch: () => void;
+  onDismiss: () => void;
 }
 
-type Step = 1 | 2 | 3;
+const VIGNETTE_MASK =
+  "radial-gradient(ellipse 82% 92% at 50% 48%, black 30%, transparent 96%)";
 
-const GOAL_OPTIONS: ReadonlyArray<{
-  id: OnboardingGoal;
-  title: string;
-  description: string;
-  meta: string;
-}> = [
+const CORE_X = 270;
+const CORE_Y = 88;
+
+const NODE_POSITIONS = [
+  { x: 186, y: 146, delayMs: 80, hideOnMobile: false },
+  { x: 120, y: 135, delayMs: 140, hideOnMobile: true },
+  { x: 71, y: 118, delayMs: 200, hideOnMobile: false },
+  { x: 45, y: 98, delayMs: 260, hideOnMobile: true },
+  { x: 45, y: 78, delayMs: 320, hideOnMobile: true },
+  { x: 71, y: 58, delayMs: 380, hideOnMobile: false },
+  { x: 120, y: 41, delayMs: 440, hideOnMobile: true },
+  { x: 186, y: 30, delayMs: 500, hideOnMobile: false },
+] as const;
+
+const CAPABILITIES = [
   {
-    id: "product",
-    title: "Find buyers for my product",
-    description: "Paste your site URL to uncover active buyer threads.",
-    meta: "8 networks",
+    title: "Live Buyer Radar",
+    description:
+      "Uncover high-intent threads scored 1-10 across 8 communities.",
+    Icon: RadarMonitorIcon,
   },
   {
-    id: "competitor",
-    title: "Catch competitor switchers",
-    description: "Enter a competitor to find users seeking alternatives.",
-    meta: "Alternatives",
+    title: "Reply Studio",
+    description: "Draft natural, rule-safe replies calibrated to each thread.",
+    Icon: MessageSquareIcon,
   },
   {
-    id: "contact",
-    title: "Research a decision-maker",
-    description: "Drop a name, company, or LinkedIn URL to verify.",
-    meta: "Verified email",
+    title: "Contact Agent & Monitors",
+    description: "Verify decision-maker emails and catch new buyers 24/7.",
+    Icon: MailVerifyIcon,
   },
-];
-
-const GOAL_ACTION_CONFIG: Record<
-  OnboardingGoal,
-  {
-    headline: string;
-    placeholder: string;
-    cta: string;
-    examples: ReadonlyArray<string>;
-  }
-> = {
-  product: {
-    headline: "Scan your product across 8 communities.",
-    placeholder: "e.g. botraai.com or yoursite.com",
-    cta: "Scan 8 Communities",
-    examples: ["linear.app", "cal.com", "resend.com"],
-  },
-  competitor: {
-    headline: "Find buyers switching from a competitor.",
-    placeholder: "e.g. Calendly, Intercom, or HubSpot",
-    cta: "Find Switchers",
-    examples: ["Calendly", "Intercom", "Notion"],
-  },
-  contact: {
-    headline: "Research your first decision-maker.",
-    placeholder: "e.g. Name + Company or LinkedIn URL",
-    cta: "Research Contact",
-    examples: ["Peer Richelsen, Cal.com", "Guillermo Rauch, Vercel"],
-  },
-};
-
-function GoalGlyph({
-  goal,
-  selected,
-}: {
-  goal: OnboardingGoal;
-  selected: boolean;
-}) {
-  const className = `h-[18px] w-[18px] transition-colors ${
-    selected ? "text-[#10B981]" : "text-zinc-200"
-  }`;
-
-  if (goal === "product") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className={className}
-      >
-        <circle cx="12" cy="12" r="8.25" />
-        <circle cx="12" cy="12" r="4" />
-        <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
-        <path d="M12 1.75v2.5M12 19.75v2.5M1.75 12h2.5M19.75 12h2.5" />
-      </svg>
-    );
-  }
-
-  if (goal === "competitor") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className={className}
-      >
-        <path d="M4 8h13" />
-        <path d="m14 5 3 3-3 3" />
-        <path d="M20 16H7" />
-        <path d="m10 13-3 3 3 3" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <circle cx="10" cy="8" r="3.25" />
-      <path d="M4.25 19.25c.5-3 2.75-4.75 5.75-4.75s5.25 1.75 5.75 4.75" />
-      <circle cx="17.75" cy="15.25" r="2.75" />
-      <path d="m19.75 17.25 1.75 1.75" />
-    </svg>
-  );
-}
+] as const;
 
 export function OnboardingWelcomeModal({
   open,
-  email = null,
   displayName = null,
-  initialGoal = null,
-  onSkip,
-  onComplete,
+  onStartScan,
+  onOpenResearch,
+  onDismiss,
 }: OnboardingWelcomeModalProps) {
-  const [step, setStep] = useState<Step>(1);
-  const [goal, setGoal] = useState<OnboardingGoal>(initialGoal ?? "product");
-  const [actionValue, setActionValue] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const viewedTrackedRef = useRef(false);
 
   useEffect(() => {
@@ -188,432 +88,305 @@ export function OnboardingWelcomeModal({
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onSkip(step);
+        onDismiss();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onSkip, step]);
+  }, [open, onDismiss]);
 
   useEffect(() => {
-    if (open) return;
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (cancelled) return;
-      setStep(1);
-      setGoal(initialGoal ?? "product");
-      setActionValue("");
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, initialGoal]);
-
-  useEffect(() => {
-    if (!open) {
-      viewedTrackedRef.current = false;
-      return;
-    }
+    if (!open) return;
     if (!viewedTrackedRef.current) {
       viewedTrackedRef.current = true;
       trackEvent("onboarding_viewed");
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open || step !== 3) return;
-    const id = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [open, step]);
-
   if (!open) return null;
 
-  const firstName = getFirstName(displayName, email);
-  const actionConfig = GOAL_ACTION_CONFIG[goal];
-
-  const goToStep = (next: Step) => {
-    if (next > step) {
-      trackEvent("onboarding_step_completed", { step, goal });
-    }
-    setStep(next);
-  };
-
-  const handleSubmitAction = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = actionValue.trim();
-    if (!trimmed) return;
-    trackEvent("onboarding_step_completed", { step: 3, goal });
-    onComplete({ goal, value: trimmed, launchedAction: true });
-  };
-
-  const handleExploreFirst = () => {
-    trackEvent("onboarding_step_completed", { step: 3, goal });
-    onComplete({ goal, value: "", launchedAction: false });
-  };
+  const firstName = getFirstName(displayName);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
-      onClick={() => onSkip(step)}
+      onClick={onDismiss}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-welcome-title"
         onClick={(event) => event.stopPropagation()}
-        className="relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-[660px] overflow-y-auto rounded-[26px] border border-white/[0.11] bg-white/[0.03] p-1.5 shadow-[0_40px_120px_-20px_rgba(0,0,0,0.95)]"
+        className="relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-[540px] overflow-y-auto rounded-[26px] border border-white/[0.11] bg-white/[0.03] p-1.5 shadow-[0_40px_120px_-20px_rgba(0,0,0,0.95)]"
       >
         <div className="fl-electrolite-card relative overflow-hidden rounded-[20px] border border-white/[0.10] bg-[#0D0D11]">
-          <div className="relative">
+          <div className="relative h-[176px] w-full overflow-hidden border-b border-white/[0.06]">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 h-44"
+              className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  "radial-gradient(ellipse 72% 100% at 50% 0%, rgba(16, 185, 129, 0.16), transparent 72%)",
+                  "radial-gradient(ellipse 62% 96% at 50% 50%, rgba(16, 185, 129, 0.20), transparent 74%)",
               }}
             />
 
-            <div className="relative z-10 flex items-center justify-between gap-4 border-b border-white/[0.06] px-6 pt-4 pb-3.5">
-              <div className="flex items-center gap-2.5">
-                <FindLeadsMark className="h-[18px] w-[18px] shrink-0" />
-                <div
-                  className="flex items-center gap-1.5"
-                  aria-label={`Step ${step} of 3`}
-                >
-                  {[1, 2, 3].map((segment) => (
-                    <span
-                      key={segment}
-                      aria-hidden="true"
-                      className={`h-1 w-7 rounded-full transition-colors ${
-                        segment <= step ? "bg-[#10B981]" : "bg-white/[0.10]"
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span className="font-mono text-[11px] tracking-[0.04em] text-zinc-400">
-                  Step {step} of 3
-                </span>
-              </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-[0.15]"
+              style={{
+                backgroundImage:
+                  "radial-gradient(rgba(255, 255, 255, 0.42) 1px, transparent 1px)",
+                backgroundSize: "18px 18px",
+                maskImage: VIGNETTE_MASK,
+                WebkitMaskImage: VIGNETTE_MASK,
+              }}
+            />
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onSkip(step)}
-                  className="cursor-pointer text-[12px] text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            <svg
+              viewBox="0 0 540 176"
+              preserveAspectRatio="none"
+              fill="none"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              <g stroke="rgba(255, 255, 255, 0.07)" strokeWidth="1">
+                <circle cx={CORE_X} cy={CORE_Y} r="42" />
+                <circle cx={CORE_X} cy={CORE_Y} r="76" />
+                <circle cx={CORE_X} cy={CORE_Y} r="114" />
+                <circle
+                  cx={CORE_X}
+                  cy={CORE_Y}
+                  r="152"
+                  strokeDasharray="3 7"
+                  stroke="rgba(255, 255, 255, 0.055)"
+                />
+              </g>
+
+              <g stroke="rgba(255, 255, 255, 0.05)" strokeWidth="1">
+                <line x1="20" y1={CORE_Y} x2="520" y2={CORE_Y} />
+              </g>
+
+              <g>
+                {NODE_POSITIONS.map((node, index) => {
+                  const controlX = (node.x + CORE_X) / 2;
+                  const controlY =
+                    node.y + (CORE_Y - node.y) * 0.2 + (index < 4 ? 8 : -8);
+                  return (
+                    <path
+                      key={`rail-${index}`}
+                      d={`M ${node.x} ${node.y} Q ${controlX} ${controlY} ${CORE_X - 20} ${CORE_Y}`}
+                      stroke="rgba(16, 185, 129, 0.18)"
+                      strokeWidth="1"
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+              </g>
+
+              <defs>
+                <linearGradient
+                  id="onboarding-beam-a"
+                  x1={CORE_X + 22}
+                  y1={CORE_Y - 6}
+                  x2="392"
+                  y2="56"
+                  gradientUnits="userSpaceOnUse"
                 >
-                  Skip
-                </button>
-                <span className="rounded-md border border-white/[0.08] bg-[#0B0B0E]/80 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
-                  Esc
-                </span>
+                  <stop stopColor="#10B981" stopOpacity="0.75" />
+                  <stop offset="1" stopColor="#FAFAFA" stopOpacity="0.16" />
+                </linearGradient>
+                <linearGradient
+                  id="onboarding-beam-b"
+                  x1={CORE_X + 22}
+                  y1={CORE_Y + 6}
+                  x2="392"
+                  y2="120"
+                  gradientUnits="userSpaceOnUse"
+                >
+                  <stop stopColor="#FAFAFA" stopOpacity="0.42" />
+                  <stop offset="1" stopColor="#10B981" stopOpacity="0.22" />
+                </linearGradient>
+              </defs>
+
+              <path
+                d={`M ${CORE_X + 22} ${CORE_Y - 4} C 322 80, 340 56, 392 56`}
+                stroke="url(#onboarding-beam-a)"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+              <path
+                d={`M ${CORE_X + 22} ${CORE_Y + 4} C 322 96, 340 120, 392 120`}
+                stroke="url(#onboarding-beam-b)"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </svg>
+
+            {NODE_POSITIONS.map((node, index) => {
+              const platform = ALL_PLATFORMS[index];
+              return (
+                <div
+                  key={platform}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    node.hideOnMobile ? "hidden sm:block" : "block"
+                  }`}
+                  style={{
+                    left: `${(node.x / 540) * 100}%`,
+                    top: `${(node.y / 176) * 100}%`,
+                  }}
+                >
+                  <div
+                    title={PLATFORM_DISPLAY_NAMES[platform]}
+                    style={{ animationDelay: `${node.delayMs}ms` }}
+                    className="fl-pro-node-in flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.10] bg-[#141418] shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                  >
+                    <PlatformIcon
+                      platform={platform}
+                      className="h-[12px] w-[12px] sm:h-[13px] sm:w-[13px]"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+
+            <div
+              aria-hidden="true"
+              className="fl-pro-ripple pointer-events-none absolute top-1/2 left-1/2 h-20 w-20 rounded-full border border-emerald-400/50"
+            />
+            <div
+              aria-hidden="true"
+              style={{ animationDelay: "1.3s" }}
+              className="fl-pro-ripple pointer-events-none absolute top-1/2 left-1/2 h-20 w-20 rounded-full border border-emerald-400/35"
+            />
+
+            <div className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.18] bg-gradient-to-b from-[#172821] to-[#0D1311] shadow-[0_0_36px_rgba(16,185,129,0.32),inset_0_1px_0_rgba(255,255,255,0.22)]">
+                <FindLeadsMark className="h-6 w-6" />
               </div>
             </div>
 
-            {step === 1 && (
-              <div className="fl-step-enter">
-                <div className="px-6 pt-5 pb-6 sm:px-7">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">
-                      <span
-                        aria-hidden="true"
-                        className="relative flex h-[6px] w-[6px] shrink-0"
-                      >
-                        <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
-                        <span className="relative inline-flex h-[6px] w-[6px] rounded-full bg-[#10B981]" />
-                      </span>
-                      <span>Quick Start</span>
-                    </div>
-
-                    <div
-                      className="flex items-center gap-1.5 opacity-85"
-                      aria-label="All 8 supported communities"
-                    >
-                      {ALL_PLATFORMS.map((platform) => (
-                        <span
-                          key={platform}
-                          title={PLATFORM_DISPLAY_NAMES[platform]}
-                        >
-                          <PlatformIcon
-                            platform={platform}
-                            className="h-[13px] w-[13px]"
-                          />
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <h2
-                    id="onboarding-welcome-title"
-                    className="fl-heading-group group/h1 mt-2 text-[24px] font-semibold leading-[1.18] tracking-[-0.03em] sm:text-[26px]"
-                  >
-                    <MetallicText>
-                      {firstName
-                        ? `Welcome, ${firstName}.`
-                        : "Welcome to FindLeads."}
-                    </MetallicText>
-                    <br />
-                    <EmeraldMetallicText>
-                      What are you hunting for first?
-                    </EmeraldMetallicText>
-                  </h2>
-
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-                    Pick a starting point — your first live run launches in
-                    under 30 seconds.
-                  </p>
-                </div>
-
-                <div
-                  role="radiogroup"
-                  aria-label="Onboarding goal"
-                  className="space-y-2 px-6 sm:px-7"
-                >
-                  {GOAL_OPTIONS.map((option) => {
-                    const selected = goal === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => setGoal(option.id)}
-                        className={`flex w-full cursor-pointer items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
-                          selected
-                            ? "border-white/25 bg-white/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                            : "border-white/[0.08] bg-[#111114]/90 hover:border-white/[0.16] hover:bg-white/[0.03]"
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#141418]"
-                        >
-                          <GoalGlyph goal={option.id} selected={selected} />
-                        </span>
-
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[14px] font-semibold leading-snug text-white">
-                            {option.title}
-                          </span>
-                          <span className="mt-0.5 block text-[12.5px] leading-snug text-zinc-400 sm:truncate">
-                            {option.description}
-                          </span>
-                        </span>
-
-                        <span className="flex shrink-0 items-center gap-2.5">
-                          <span className="hidden font-mono text-[11px] text-zinc-500 sm:inline">
-                            {option.meta}
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
-                              selected
-                                ? "border-[#10B981]"
-                                : "border-white/[0.22]"
-                            }`}
-                          >
-                            {selected && (
-                              <span className="h-2 w-2 rounded-full bg-[#10B981]" />
-                            )}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-5 flex justify-end border-t border-white/[0.06] px-6 py-4 sm:px-7">
-                  <button
-                    type="button"
-                    onClick={() => goToStep(2)}
-                    className="group/cta fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C]"
-                  >
-                    <span>Continue</span>
-                    <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-0.5" />
-                  </button>
-                </div>
+            <div
+              style={{ animationDelay: "260ms" }}
+              className="fl-pro-node-in absolute top-[46px] right-2.5 z-10 w-[126px] rounded-xl border border-white/[0.10] bg-[#111114]/95 px-2 py-2 shadow-lg sm:right-4 sm:w-[132px] sm:px-2.5"
+            >
+              <div className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-[6px] w-[6px] shrink-0 rounded-full bg-[#10B981]"
+                />
+                <span className="truncate font-mono text-[10px] text-zinc-200 sm:text-[10.5px]">
+                  9.4 · High Intent
+                </span>
               </div>
-            )}
+              <p className="mt-0.5 text-[10px] text-zinc-500">
+                Live buyer thread
+              </p>
+            </div>
 
-            {step === 2 && (
-              <div className="fl-step-enter">
-                <div className="px-6 pt-5 pb-4 sm:px-7">
-                  <h2
-                    id="onboarding-welcome-title"
-                    className="fl-heading-group group/h1 text-[22px] font-semibold leading-[1.18] tracking-[-0.03em] sm:text-[24px]"
-                  >
-                    <MetallicText>Three steps from</MetallicText>{" "}
-                    <EmeraldMetallicText>
-                      signal to customer.
-                    </EmeraldMetallicText>
-                  </h2>
+            <div
+              style={{ animationDelay: "360ms" }}
+              className="fl-pro-node-in absolute top-[104px] right-2.5 z-10 w-[126px] rounded-xl border border-white/[0.10] bg-[#111114]/95 px-2 py-2 shadow-lg sm:right-4 sm:w-[132px] sm:px-2.5"
+            >
+              <div className="flex items-center gap-1.5">
+                <ShieldCheckIcon className="h-[12px] w-[12px] shrink-0 text-zinc-300" />
+                <span className="truncate font-mono text-[10px] text-zinc-200 sm:text-[10.5px]">
+                  Verified Email
+                </span>
+              </div>
+              <p className="mt-0.5 text-[10px] text-zinc-500">
+                Direct decision-maker
+              </p>
+            </div>
 
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-                    Everything runs live across public threads and verified
-                    contact sources.
-                  </p>
-                </div>
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Close welcome guide"
+              className="absolute top-3.5 right-3.5 z-10 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0B0B0E]/85 px-2.5 text-[11px] text-zinc-400 transition-colors hover:border-white/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            >
+              <span>Esc</span>
+              <XCloseIcon className="h-3 w-3" />
+            </button>
 
-                <div className="space-y-2 px-6 sm:px-7">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#0D0D11] to-transparent"
+            />
+          </div>
+
+          <div className="px-6 pt-4 pb-4.5 sm:px-7">
+            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-zinc-400">
+              <span
+                aria-hidden="true"
+                className="relative flex h-[6px] w-[6px] shrink-0"
+              >
+                <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75" />
+                <span className="relative inline-flex h-[6px] w-[6px] rounded-full bg-[#10B981]" />
+              </span>
+              <span>Welcome to FindLeads</span>
+            </div>
+
+            <h2
+              id="onboarding-welcome-title"
+              className="fl-heading-group group/h1 mt-1.5 text-[22px] font-semibold leading-[1.14] tracking-[-0.032em] sm:text-[25px]"
+            >
+              <MetallicText>
+                {firstName ? `Welcome, ${firstName}.` : "Welcome to FindLeads."}
+              </MetallicText>
+              <br />
+              <EmeraldMetallicText>
+                Find buyers already asking for you.
+              </EmeraldMetallicText>
+            </h2>
+
+            <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
+              Everything is armed across your workspace. Start with a domain
+              scan or jump straight into contact research.
+            </p>
+
+            <div className="mt-3 divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#111114]/85">
+              {CAPABILITIES.map((capability, index) => {
+                const Icon = capability.Icon;
+                return (
                   <div
-                    style={{ animationDelay: "60ms" }}
-                    className="fl-pro-rise rounded-xl border border-white/[0.08] bg-[#111114]/90 p-3.5"
+                    key={capability.title}
+                    style={{ animationDelay: `${120 + index * 70}ms` }}
+                    className="fl-pro-rise flex items-center gap-3 px-3.5 py-2"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400">
-                        01 · Live Buyer Radar
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161B]">
+                      <Icon className="h-3.5 w-3.5 text-zinc-300" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold leading-[1.2] text-white">
+                        {capability.title}
                       </p>
-                      <div
-                        className="flex items-center gap-1.5"
-                        aria-label="All 8 supported communities"
-                      >
-                        {ALL_PLATFORMS.map((platform) => (
-                          <span
-                            key={platform}
-                            title={PLATFORM_DISPLAY_NAMES[platform]}
-                          >
-                            <PlatformIcon
-                              platform={platform}
-                              className="h-[13px] w-[13px]"
-                            />
-                          </span>
-                        ))}
-                      </div>
+                      <p className="text-[12px] leading-[1.2] text-zinc-400">
+                        {capability.description}
+                      </p>
                     </div>
-                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-zinc-400">
-                      Scores live buying intent 1-10 across Reddit, X, LinkedIn,
-                      HN, Stack Overflow, Bluesky, Indie Hackers &amp; Lobsters.
-                    </p>
                   </div>
+                );
+              })}
+            </div>
 
-                  <div
-                    style={{ animationDelay: "130ms" }}
-                    className="fl-pro-rise rounded-xl border border-white/[0.08] bg-[#111114]/90 p-3.5"
-                  >
-                    <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400">
-                      02 · Reply Studio
-                    </p>
-                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-zinc-400">
-                      Drafts natural, rule-safe replies in 4 tones calibrated to
-                      each thread. Your first draft is unlocked free.
-                    </p>
-                  </div>
+            <div className="mt-3.5 flex flex-col items-center gap-2.5 sm:flex-row">
+              <button
+                type="button"
+                onClick={onStartScan}
+                className="group/cta fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C] sm:flex-1"
+              >
+                <span>Start Your First Scan</span>
+                <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-0.5" />
+              </button>
 
-                  <div
-                    style={{ animationDelay: "200ms" }}
-                    className="fl-pro-rise rounded-xl border border-white/[0.08] bg-[#111114]/90 p-3.5"
-                  >
-                    <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400">
-                      03 · Contact Agent &amp; Monitors
-                    </p>
-                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-zinc-400">
-                      Find verified work emails with tech-stack context, or arm
-                      24/7 monitors to catch fresh buyers automatically.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/[0.06] px-6 py-4 sm:px-7">
-                  <button
-                    type="button"
-                    onClick={() => setStep(1)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                  >
-                    <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goToStep(3)}
-                    className="group/cta fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C]"
-                  >
-                    <span>Set Up First Run</span>
-                    <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-0.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {step === 3 && (
-              <form onSubmit={handleSubmitAction} className="fl-step-enter">
-                <div className="px-6 pt-5 pb-4 sm:px-7">
-                  <h2
-                    id="onboarding-welcome-title"
-                    className="fl-heading-group group/h1 text-[22px] font-semibold leading-[1.18] tracking-[-0.03em] sm:text-[24px]"
-                  >
-                    <MetallicText>{actionConfig.headline}</MetallicText>
-                  </h2>
-
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-                    {goal === "product"
-                      ? "Drop your domain and we will scan live public threads for buyers asking for what you build."
-                      : goal === "competitor"
-                        ? "Name the tool you replace and we will surface users looking for a way out."
-                        : "Add a name, company, or LinkedIn URL to verify their email, signals, and tech stack."}
-                  </p>
-                </div>
-
-                <div className="px-6 sm:px-7">
-                  <div className="rounded-2xl border border-white/[0.12] bg-[#0B0B0E] p-1.5 transition-colors focus-within:border-[#10B981]/50">
-                    <input
-                      ref={inputRef}
-                      autoFocus
-                      type="text"
-                      spellCheck={false}
-                      value={actionValue}
-                      onChange={(event) => setActionValue(event.target.value)}
-                      placeholder={actionConfig.placeholder}
-                      aria-label={actionConfig.headline}
-                      className="w-full bg-transparent px-3.5 py-2.5 text-[14px] text-white placeholder:text-zinc-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {actionConfig.examples.map((example) => (
-                      <button
-                        key={example}
-                        type="button"
-                        onClick={() => setActionValue(example)}
-                        className="cursor-pointer rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-zinc-300 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                      >
-                        {example}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-6 py-4 sm:px-7">
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                  >
-                    <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
-                    <span>Back</span>
-                  </button>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleExploreFirst}
-                      className="cursor-pointer px-1 text-[12px] font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                    >
-                      Explore workspace first
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!actionValue.trim()}
-                      className="group/cta fl-cta-emerald fl-sweep [--sweep-bg:#FAFAFA] inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-[#04120C] transition-[transform,color] duration-300 hover:text-[#04120C] disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <span>{actionConfig.cta}</span>
-                      <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-300 group-hover/cta:translate-x-0.5" />
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
+              <button
+                type="button"
+                onClick={onOpenResearch}
+                className="fl-sweep [--sweep-bg:#FAFAFA] inline-flex w-full shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 transition-[border-color,color] duration-300 hover:border-white/70 hover:text-[#09090B] sm:w-auto"
+              >
+                <span>Explore Research Agent</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

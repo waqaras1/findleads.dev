@@ -1,19 +1,9 @@
-export type OnboardingGoal = "product" | "competitor" | "contact";
-
-export function isOnboardingGoal(value: unknown): value is OnboardingGoal {
-  return value === "product" || value === "competitor" || value === "contact";
-}
-
 function capitalizeWord(word: string): string {
   const lower = word.toLowerCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
-export function getFirstName(
-  displayName?: string | null,
-  email?: string | null
-): string | null {
-  void email;
+export function getFirstName(displayName?: string | null): string | null {
   if (!displayName) return null;
   const firstWord = displayName.trim().split(/\s+/)[0] ?? "";
   const cleaned = firstWord.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");

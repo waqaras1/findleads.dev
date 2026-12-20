@@ -7,24 +7,19 @@ import {
   type OnboardingAutoOpenInput,
 } from "./onboarding.ts";
 
-test("getFirstName prefers a clean first word from display name", () => {
-  assert.equal(getFirstName("Waqar Ahmed", "someone@example.com"), "Waqar");
-  assert.equal(getFirstName("  waqar ahmed  ", null), "Waqar");
-  assert.equal(getFirstName("Ada", null), "Ada");
+test("getFirstName returns a capitalized first word from a real display name", () => {
+  assert.equal(getFirstName("Waqar Ahmed"), "Waqar");
+  assert.equal(getFirstName("  waqar ahmed  "), "Waqar");
+  assert.equal(getFirstName("Ada"), "Ada");
 });
 
-test("getFirstName returns null for email-only signups instead of using the handle", () => {
-  assert.equal(getFirstName(null, "waqaras.dev@gmail.com"), null);
-  assert.equal(getFirstName("", "waqar.dev@gmail.com"), null);
-  assert.equal(getFirstName(null, "cursormike@example.com"), null);
-  assert.equal(getFirstName(null, "jane_doe+test@example.com"), null);
-});
-
-test("getFirstName returns null when no usable alphabetic name exists", () => {
-  assert.equal(getFirstName(null, null), null);
-  assert.equal(getFirstName("", ""), null);
-  assert.equal(getFirstName("12345", "98765@example.com"), null);
-  assert.equal(getFirstName("   ", null), null);
+test("getFirstName returns null when no real alphabetic name exists", () => {
+  assert.equal(getFirstName(null), null);
+  assert.equal(getFirstName(undefined), null);
+  assert.equal(getFirstName(""), null);
+  assert.equal(getFirstName("   "), null);
+  assert.equal(getFirstName("12345"), null);
+  assert.equal(getFirstName("cursormike"), "Cursormike");
 });
 
 test("getOnboardingStorageKey namespaces by user id", () => {

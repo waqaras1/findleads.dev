@@ -63,7 +63,7 @@ export async function POST() {
       : typeof metadata.name === "string" && metadata.name.trim()
         ? metadata.name.trim()
         : null;
-  const firstName = getFirstName(displayName, recipient);
+  const firstName = getFirstName(displayName);
 
   const result = await sendWelcomeEmail({
     to: recipient,

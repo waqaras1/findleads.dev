@@ -8,10 +8,6 @@ import {
   type Platform,
 } from "@/lib/radar/types";
 import {
-  isOnboardingGoal,
-  type OnboardingGoal,
-} from "@/lib/radar/onboarding";
-import {
   createServerSupabaseClient,
   createServiceRoleClient,
 } from "@/lib/supabase/server";
@@ -25,7 +21,6 @@ export interface UserContext {
     email: string;
     displayName: string | null;
     onboardingCompleted: boolean;
-    onboardingGoal: OnboardingGoal | null;
   } | null;
   plan: UserPlan;
   isPro: boolean;
@@ -141,15 +136,12 @@ export async function getCurrentUserContext(): Promise<UserContext> {
         : typeof metadata.name === "string" && metadata.name.trim()
           ? metadata.name.trim()
           : null;
-    const rawGoal = metadata.onboarding_goal;
-
     return {
       user: {
         id: user.id,
         email: user.email ?? "",
         displayName: rawDisplayName,
         onboardingCompleted: Boolean(metadata.onboarding_completed),
-        onboardingGoal: isOnboardingGoal(rawGoal) ? rawGoal : null,
       },
       plan,
       isPro: plan === "pro",

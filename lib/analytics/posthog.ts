@@ -14,7 +14,6 @@ export type FunnelEvent =
   | "user_signed_in"
   | "user_signed_out"
   | "onboarding_viewed"
-  | "onboarding_step_completed"
   | "onboarding_skipped"
   | "onboarding_completed";
 

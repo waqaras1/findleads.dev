@@ -17,10 +17,7 @@ import {
   type SearchStatus,
 } from "@/components/dashboard/DashboardSearchView";
 import { ProWelcomeModal } from "@/components/dashboard/ProWelcomeModal";
-import {
-  type OnboardingCompletePayload,
-  OnboardingWelcomeModal,
-} from "@/components/dashboard/OnboardingWelcomeModal";
+import { OnboardingWelcomeModal } from "@/components/dashboard/OnboardingWelcomeModal";
 import {
   ArrowRightIcon,
   BellIcon,
@@ -44,7 +41,6 @@ import {
 import type { AlertFrequency } from "@/lib/auth/plan";
 import {
   getOnboardingStorageKey,
-  type OnboardingGoal,
   shouldAutoOpenOnboarding,
 } from "@/lib/radar/onboarding";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
@@ -118,7 +114,6 @@ interface MePayload {
     email: string;
     displayName?: string | null;
     onboardingCompleted?: boolean;
-    onboardingGoal?: OnboardingGoal | null;
   } | null;
   plan: "free" | "pro";
   isPro: boolean;
@@ -128,7 +123,6 @@ interface MePayload {
   emailDigestEnabled?: boolean;
   brandVoice?: BrandVoiceProfile | null;
   onboardingCompleted?: boolean;
-  onboardingGoal?: OnboardingGoal | null;
   availableModels?: Record<ResearchModelChoice, boolean>;
 }
 
@@ -139,7 +133,6 @@ interface DashboardShellProps {
     email: string;
     displayName?: string | null;
     onboardingCompleted?: boolean;
-    onboardingGoal?: OnboardingGoal | null;
   };
   initialIsPro: boolean;
   initialAlertFrequency: AlertFrequency;
@@ -194,15 +187,6 @@ export function DashboardShell({
     Boolean(initialUpgraded && initialIsPro)
   );
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [pendingOnboardingSearch, setPendingOnboardingSearch] = useState<{
-    id: number;
-    mode: "url" | "competitor";
-    query: string;
-  } | null>(null);
-  const [pendingOnboardingPrompt, setPendingOnboardingPrompt] = useState<{
-    id: number;
-    prompt: string;
-  } | null>(null);
   const [focusSearchSignal, setFocusSearchSignal] = useState(0);
   const [alertFrequency, setAlertFrequency] = useState(initialAlertFrequency);
   const [alertPlatforms, setAlertPlatforms] = useState(initialAlertPlatforms);
@@ -457,7 +441,6 @@ export function DashboardShell({
             displayName: me.user.displayName ?? null,
             onboardingCompleted:
               me.onboardingCompleted ?? me.user.onboardingCompleted ?? false,
-            onboardingGoal: me.onboardingGoal ?? me.user.onboardingGoal ?? null,
           });
           identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
         }
@@ -1828,77 +1811,50 @@ export function DashboardShell({
     router.refresh();
   };
 
-  const persistOnboardingCompletion = useCallback(
-    (goal: OnboardingGoal | null) => {
-      try {
-        window.localStorage.setItem(
-          getOnboardingStorageKey(user.id),
-          "1"
-        );
-      } catch {
-        // Ignore storage errors
-      }
-      setUser((prev) => ({
-        ...prev,
-        onboardingCompleted: true,
-        onboardingGoal: goal ?? prev.onboardingGoal ?? null,
-      }));
-      const supabase = createBrowserSupabaseClient();
-      if (supabase) {
-        void (async () => {
-          try {
-            await supabase.auth.updateUser({
-              data: {
-                onboarding_completed: true,
-                ...(goal ? { onboarding_goal: goal } : {}),
-              },
-            });
-          } catch {
-            // Fail-safe: local persistence already succeeded
-          }
-        })();
-      }
-    },
-    [user.id]
-  );
+  const persistOnboardingCompletion = useCallback(() => {
+    try {
+      window.localStorage.setItem(getOnboardingStorageKey(user.id), "1");
+    } catch {
+      // Ignore storage errors
+    }
+    setUser((prev) => ({
+      ...prev,
+      onboardingCompleted: true,
+    }));
+    const supabase = createBrowserSupabaseClient();
+    if (supabase) {
+      void (async () => {
+        try {
+          await supabase.auth.updateUser({
+            data: { onboarding_completed: true },
+          });
+        } catch {
+          // Fail-safe: local persistence already succeeded
+        }
+      })();
+    }
+  }, [user.id]);
 
-  const handleOnboardingSkip = useCallback(
-    (atStep: 1 | 2 | 3) => {
-      trackEvent("onboarding_skipped", { at_step: atStep });
-      setOnboardingOpen(false);
-      persistOnboardingCompletion(null);
-    },
-    [persistOnboardingCompletion]
-  );
+  const handleOnboardingStartScan = useCallback(() => {
+    trackEvent("onboarding_completed", { destination: "search" });
+    setOnboardingOpen(false);
+    persistOnboardingCompletion();
+    setActiveView("search");
+    setFocusSearchSignal((n) => n + 1);
+  }, [persistOnboardingCompletion]);
 
-  const handleOnboardingComplete = useCallback(
-    (payload: OnboardingCompletePayload) => {
-      trackEvent("onboarding_completed", {
-        goal: payload.goal,
-        launched_action: payload.launchedAction,
-      });
-      setOnboardingOpen(false);
-      persistOnboardingCompletion(payload.goal);
+  const handleOnboardingOpenResearch = useCallback(() => {
+    trackEvent("onboarding_completed", { destination: "research" });
+    setOnboardingOpen(false);
+    persistOnboardingCompletion();
+    setActiveView("research");
+  }, [persistOnboardingCompletion]);
 
-      if (!payload.launchedAction) return;
-
-      if (payload.goal === "contact") {
-        setActiveView("research");
-        setPendingOnboardingPrompt({
-          id: Date.now(),
-          prompt: payload.value,
-        });
-      } else {
-        setActiveView("search");
-        setPendingOnboardingSearch({
-          id: Date.now(),
-          mode: payload.goal === "competitor" ? "competitor" : "url",
-          query: payload.value,
-        });
-      }
-    },
-    [persistOnboardingCompletion]
-  );
+  const handleOnboardingDismiss = useCallback(() => {
+    trackEvent("onboarding_skipped");
+    setOnboardingOpen(false);
+    persistOnboardingCompletion();
+  }, [persistOnboardingCompletion]);
 
   const onboardingAutoCheckedRef = useRef(false);
 
@@ -2458,8 +2414,6 @@ export function DashboardShell({
               isMonitoredTarget={isCurrentScanMonitored}
               monitoringBusy={monitoringBusy}
               focusSearchSignal={focusSearchSignal}
-              pendingOnboardingSearch={pendingOnboardingSearch}
-              onOnboardingSearchConsumed={() => setPendingOnboardingSearch(null)}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
@@ -2519,8 +2473,6 @@ export function DashboardShell({
               streamError={researchError}
               savedUrls={savedUrls}
               savingDossierId={savingDossierId}
-              pendingOnboardingPrompt={pendingOnboardingPrompt}
-              onOnboardingPromptConsumed={() => setPendingOnboardingPrompt(null)}
               onSubmitPrompt={(prompt, options) => {
                 void runResearchAgent(prompt, {
                   dossierId:
@@ -2698,12 +2650,10 @@ export function DashboardShell({
 
       <OnboardingWelcomeModal
         open={onboardingOpen}
-        userId={user.id}
-        email={user.email}
         displayName={user.displayName ?? null}
-        initialGoal={user.onboardingGoal ?? null}
-        onSkip={handleOnboardingSkip}
-        onComplete={handleOnboardingComplete}
+        onStartScan={handleOnboardingStartScan}
+        onOpenResearch={handleOnboardingOpenResearch}
+        onDismiss={handleOnboardingDismiss}
       />
 
       <ProWelcomeModal

@@ -109,12 +109,6 @@ interface DashboardSearchViewProps {
   isMonitoredTarget?: boolean;
   monitoringBusy?: boolean;
   focusSearchSignal?: number;
-  pendingOnboardingSearch?: {
-    id: number;
-    mode: "url" | "competitor";
-    query: string;
-  } | null;
-  onOnboardingSearchConsumed?: () => void;
   onNavigateTab: (
     tab: "search" | "research" | "monitors" | "pipeline" | "billing"
   ) => void;
@@ -158,8 +152,6 @@ export function DashboardSearchView({
   isMonitoredTarget = false,
   monitoringBusy = false,
   focusSearchSignal = 0,
-  pendingOnboardingSearch = null,
-  onOnboardingSearchConsumed,
   onNavigateTab,
   onStartScan,
   onRescan,
@@ -232,67 +224,6 @@ export function DashboardSearchView({
     });
     return () => window.cancelAnimationFrame(id);
   }, [focusSearchSignal]);
-
-  const lastOnboardingSearchIdRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!pendingOnboardingSearch) return;
-    if (lastOnboardingSearchIdRef.current === pendingOnboardingSearch.id) {
-      return;
-    }
-    lastOnboardingSearchIdRef.current = pendingOnboardingSearch.id;
-    const signal = pendingOnboardingSearch;
-
-    void Promise.resolve().then(() => {
-      const trimmed = signal.query.trim();
-      if (!trimmed) {
-        onOnboardingSearchConsumed?.();
-        return;
-      }
-
-      if (signal.mode === "competitor") {
-        const cleaned = trimmed.replace(/\s+/g, " ");
-        setValidationError(null);
-        setSearchMode("competitor");
-        setCompetitorInput(cleaned);
-        const slug =
-          cleaned
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "competitor";
-        onStartScan({
-          mode: "competitor",
-          host: slug,
-          competitorQuery: cleaned,
-          timeWindow,
-        });
-        onOnboardingSearchConsumed?.();
-        return;
-      }
-
-      setSearchMode("url");
-      onUrlInputChange(trimmed);
-      const parsed = normalizeProductUrl(trimmed);
-      if (parsed.ok) {
-        setValidationError(null);
-        onStartScan({
-          mode: "url",
-          normalizedUrl: parsed.data.normalizedUrl,
-          host: parsed.data.host,
-          timeWindow,
-        });
-      } else {
-        setValidationError(parsed.message);
-      }
-      onOnboardingSearchConsumed?.();
-    });
-  }, [
-    onOnboardingSearchConsumed,
-    onStartScan,
-    onUrlInputChange,
-    pendingOnboardingSearch,
-    timeWindow,
-  ]);
 
   useEffect(() => {
     if (status !== "scanning" || !scanStartedAt) return;

@@ -17,6 +17,8 @@ export async function GET() {
       alertWebhookUrl: ctx.alertWebhookUrl,
       brandVoice: ctx.brandVoice,
       emailDigestEnabled: ctx.emailDigestEnabled,
+      onboardingCompleted: ctx.user?.onboardingCompleted ?? false,
+      onboardingGoal: ctx.user?.onboardingGoal ?? null,
       availableModels: getAvailableResearchModels(),
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }

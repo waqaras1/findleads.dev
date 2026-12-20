@@ -4,6 +4,7 @@ import {
   type DashboardViewTab,
 } from "@/components/dashboard/DashboardShell";
 import { getCurrentUserContext } from "@/lib/auth/plan";
+import { getAvailableResearchModels } from "@/lib/radar/llm-models";
 import { claimScanForUser, listRecentScansForUser } from "@/lib/radar/store";
 import { listDossiersForUser } from "@/lib/research/store";
 
@@ -72,6 +73,7 @@ export default async function DashboardPage({
       initialBrandVoice={ctx.brandVoice}
       initialRecentScans={recentScans}
       initialRecentDossiers={recentDossiers}
+      initialAvailableModels={getAvailableResearchModels()}
       initialView={initialView}
       initialScanId={scanId}
       initialUpgraded={initialUpgraded}

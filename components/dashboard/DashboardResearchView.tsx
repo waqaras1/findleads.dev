@@ -103,6 +103,8 @@ interface DashboardResearchViewProps {
   ) => Promise<void>;
   onSaveToPipeline: (dossier: LeadDossier) => Promise<void>;
   onRetryFailedTurn?: (messageId: string, retryPrompt: string) => void;
+  pendingOnboardingPrompt?: { id: number; prompt: string } | null;
+  onOnboardingPromptConsumed?: () => void;
   modelChoice?: ResearchModelChoice;
   onChangeModelChoice?: (next: ResearchModelChoice) => void;
   availableModels?: Record<ResearchModelChoice, boolean>;
@@ -715,6 +717,8 @@ export function DashboardResearchView({
   onDraftOutreach,
   onSaveToPipeline,
   onRetryFailedTurn,
+  pendingOnboardingPrompt = null,
+  onOnboardingPromptConsumed,
   modelChoice = "auto",
   onChangeModelChoice,
   availableModels = { auto: true, gemini: true, claude: false, openai: true },
@@ -745,6 +749,24 @@ export function DashboardResearchView({
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const historyMenuRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const lastOnboardingPromptIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!pendingOnboardingPrompt) return;
+    if (lastOnboardingPromptIdRef.current === pendingOnboardingPrompt.id) {
+      return;
+    }
+    lastOnboardingPromptIdRef.current = pendingOnboardingPrompt.id;
+    const signal = pendingOnboardingPrompt;
+    void Promise.resolve().then(() => {
+      const trimmed = signal.prompt.trim();
+      if (trimmed) {
+        setLaunchpadInput("");
+        onSubmitPrompt(trimmed);
+      }
+      onOnboardingPromptConsumed?.();
+    });
+  }, [onOnboardingPromptConsumed, onSubmitPrompt, pendingOnboardingPrompt]);
 
   const isBusy = isSending || isStreaming;
   const shouldShowSplitArtifact =

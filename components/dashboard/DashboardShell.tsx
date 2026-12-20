@@ -18,6 +18,10 @@ import {
 } from "@/components/dashboard/DashboardSearchView";
 import { ProWelcomeModal } from "@/components/dashboard/ProWelcomeModal";
 import {
+  type OnboardingCompletePayload,
+  OnboardingWelcomeModal,
+} from "@/components/dashboard/OnboardingWelcomeModal";
+import {
   ArrowRightIcon,
   BellIcon,
   BookmarkIcon,
@@ -38,6 +42,11 @@ import {
   trackEvent,
 } from "@/lib/analytics/posthog";
 import type { AlertFrequency } from "@/lib/auth/plan";
+import {
+  getOnboardingStorageKey,
+  type OnboardingGoal,
+  shouldAutoOpenOnboarding,
+} from "@/lib/radar/onboarding";
 import { defaultIncludeLinkForPlatform } from "@/lib/radar/reply-safety";
 import {
   normalizeResearchModelChoice,
@@ -83,7 +92,13 @@ export type DashboardViewTab =
 
 interface MePayload {
   authenticated: boolean;
-  user: { id: string; email: string } | null;
+  user: {
+    id: string;
+    email: string;
+    displayName?: string | null;
+    onboardingCompleted?: boolean;
+    onboardingGoal?: OnboardingGoal | null;
+  } | null;
   plan: "free" | "pro";
   isPro: boolean;
   alertFrequency: AlertFrequency;
@@ -91,12 +106,20 @@ interface MePayload {
   alertWebhookUrl?: string | null;
   emailDigestEnabled?: boolean;
   brandVoice?: BrandVoiceProfile | null;
+  onboardingCompleted?: boolean;
+  onboardingGoal?: OnboardingGoal | null;
   availableModels?: Record<ResearchModelChoice, boolean>;
 }
 
 interface DashboardShellProps {
   xSearchConfigured?: boolean;
-  initialUser: { id: string; email: string };
+  initialUser: {
+    id: string;
+    email: string;
+    displayName?: string | null;
+    onboardingCompleted?: boolean;
+    onboardingGoal?: OnboardingGoal | null;
+  };
   initialIsPro: boolean;
   initialAlertFrequency: AlertFrequency;
   initialAlertPlatforms: Platform[];
@@ -105,6 +128,7 @@ interface DashboardShellProps {
   initialBrandVoice: BrandVoiceProfile | null;
   initialRecentScans: RecentScanSummary[];
   initialRecentDossiers?: DossierHistoryRecord[];
+  initialAvailableModels?: Record<ResearchModelChoice, boolean>;
   initialView: DashboardViewTab;
   initialScanId: string | null;
   initialUpgraded?: boolean;
@@ -130,6 +154,7 @@ export function DashboardShell({
   initialBrandVoice,
   initialRecentScans,
   initialRecentDossiers = [],
+  initialAvailableModels,
   initialView,
   initialScanId,
   initialUpgraded = false,
@@ -147,6 +172,16 @@ export function DashboardShell({
   const [proWelcomeOpen, setProWelcomeOpen] = useState(
     Boolean(initialUpgraded && initialIsPro)
   );
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [pendingOnboardingSearch, setPendingOnboardingSearch] = useState<{
+    id: number;
+    mode: "url" | "competitor";
+    query: string;
+  } | null>(null);
+  const [pendingOnboardingPrompt, setPendingOnboardingPrompt] = useState<{
+    id: number;
+    prompt: string;
+  } | null>(null);
   const [focusSearchSignal, setFocusSearchSignal] = useState(0);
   const [alertFrequency, setAlertFrequency] = useState(initialAlertFrequency);
   const [alertPlatforms, setAlertPlatforms] = useState(initialAlertPlatforms);
@@ -187,12 +222,14 @@ export function DashboardShell({
     useState<ResearchModelChoice>("auto");
   const [availableModels, setAvailableModels] = useState<
     Record<ResearchModelChoice, boolean>
-  >({
-    auto: true,
-    gemini: true,
-    claude: false,
-    openai: true,
-  });
+  >(
+    initialAvailableModels ?? {
+      auto: true,
+      gemini: true,
+      claude: false,
+      openai: true,
+    }
+  );
   const researchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -319,7 +356,11 @@ export function DashboardShell({
     }
   }, []);
 
+  const monitorsFetchedRef = useRef(false);
+  const monitorsDeferredRef = useRef(false);
+
   const fetchMonitors = useCallback(async () => {
+    monitorsFetchedRef.current = true;
     try {
       const response = await fetch("/api/monitors", { cache: "no-store" });
       if (!response.ok) return;
@@ -337,6 +378,27 @@ export function DashboardShell({
       // Non-blocking
     }
   }, []);
+
+  const scheduleDeferredMonitorsFetch = useCallback(() => {
+    if (monitorsFetchedRef.current || monitorsDeferredRef.current) return;
+    monitorsDeferredRef.current = true;
+    const run = () => {
+      if (!monitorsFetchedRef.current) {
+        void fetchMonitors();
+      }
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout: number }
+      ) => number;
+    };
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      idleWindow.requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      window.setTimeout(run, 350);
+    }
+  }, [fetchMonitors]);
 
   const loadScanById = useCallback(async (scanId: string) => {
     setScanStartedAt(Date.now());
@@ -369,7 +431,13 @@ export function DashboardShell({
         if (!response.ok) return null;
         const me = (await response.json()) as MePayload;
         if (me.user) {
-          setUser(me.user);
+          setUser({
+            ...me.user,
+            displayName: me.user.displayName ?? null,
+            onboardingCompleted:
+              me.onboardingCompleted ?? me.user.onboardingCompleted ?? false,
+            onboardingGoal: me.onboardingGoal ?? me.user.onboardingGoal ?? null,
+          });
           identifyUser(me.user.id, { plan: me.plan, email: me.user.email });
         }
         setIsPro(me.isPro);
@@ -453,6 +521,8 @@ export function DashboardShell({
       const params = new URLSearchParams(window.location.search);
       const urlCanceled = params.get("checkout_canceled") === "true";
       const urlWantsUpgrade = params.get("upgrade") === "1";
+      const urlUpgradedReturn =
+        params.has("upgraded") || params.has("session_id");
       const scanIdParam = params.get("scanId") ?? initialScanId;
 
       if (
@@ -479,14 +549,13 @@ export function DashboardShell({
       }
 
       const initialTasks: Array<Promise<unknown>> = [
-        fetchRecentScans(),
         ...(scanIdParam ? [loadScanById(scanIdParam)] : []),
-        ...(initialIsPro ? [fetchPipeline(), fetchMonitors()] : []),
+        ...(initialIsPro ? [fetchPipeline()] : []),
       ];
 
       let currentMe: MePayload | null = null;
       if (initialUpgraded && !initialIsPro) {
-        await Promise.all(initialTasks);
+        await Promise.all([...initialTasks, fetchRecentScans()]);
         if (initialSessionId && active) {
           try {
             const confirmRes = await fetch("/api/stripe/confirm", {
@@ -517,18 +586,23 @@ export function DashboardShell({
         if (active && currentMe?.isPro) {
           await Promise.all([fetchPipeline(), fetchMonitors()]);
         }
-      } else {
+      } else if (initialUpgraded || urlUpgradedReturn) {
         const [, meResult] = await Promise.all([
-          Promise.all(initialTasks),
+          Promise.all([...initialTasks, fetchRecentScans()]),
           refreshMe({ skipSideFetches: true }),
         ]);
         currentMe = meResult;
         if (active && currentMe?.isPro && !initialIsPro) {
           await Promise.all([fetchPipeline(), fetchMonitors()]);
         }
+      } else {
+        await Promise.all(initialTasks);
       }
 
       const effectiveIsPro = currentMe?.isPro ?? initialIsPro;
+      if (active && effectiveIsPro && !monitorsFetchedRef.current) {
+        scheduleDeferredMonitorsFetch();
+      }
       if (urlWantsUpgrade && !effectiveIsPro && active) {
         setActiveView("billing");
         setBannerNotice("Signed in — ready to unlock Pro below.");
@@ -550,7 +624,15 @@ export function DashboardShell({
     initialUpgraded,
     loadScanById,
     refreshMe,
+    scheduleDeferredMonitorsFetch,
   ]);
+
+  useEffect(() => {
+    if (activeView === "monitors" && !monitorsFetchedRef.current) {
+      monitorsFetchedRef.current = true;
+      void fetchMonitors();
+    }
+  }, [activeView, fetchMonitors]);
 
   const runLiveScan = async (params: DashboardScanTrigger) => {
     scanAbortRef.current?.abort();
@@ -1699,6 +1781,124 @@ export function DashboardShell({
     router.refresh();
   };
 
+  const persistOnboardingCompletion = useCallback(
+    (goal: OnboardingGoal | null) => {
+      try {
+        window.localStorage.setItem(
+          getOnboardingStorageKey(user.id),
+          "1"
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      setUser((prev) => ({
+        ...prev,
+        onboardingCompleted: true,
+        onboardingGoal: goal ?? prev.onboardingGoal ?? null,
+      }));
+      const supabase = createBrowserSupabaseClient();
+      if (supabase) {
+        void (async () => {
+          try {
+            await supabase.auth.updateUser({
+              data: {
+                onboarding_completed: true,
+                ...(goal ? { onboarding_goal: goal } : {}),
+              },
+            });
+          } catch {
+            // Fail-safe: local persistence already succeeded
+          }
+        })();
+      }
+    },
+    [user.id]
+  );
+
+  const handleOnboardingSkip = useCallback(
+    (atStep: 1 | 2 | 3) => {
+      trackEvent("onboarding_skipped", { at_step: atStep });
+      setOnboardingOpen(false);
+      persistOnboardingCompletion(null);
+    },
+    [persistOnboardingCompletion]
+  );
+
+  const handleOnboardingComplete = useCallback(
+    (payload: OnboardingCompletePayload) => {
+      trackEvent("onboarding_completed", {
+        goal: payload.goal,
+        launched_action: payload.launchedAction,
+      });
+      setOnboardingOpen(false);
+      persistOnboardingCompletion(payload.goal);
+
+      if (!payload.launchedAction) return;
+
+      if (payload.goal === "contact") {
+        setActiveView("research");
+        setPendingOnboardingPrompt({
+          id: Date.now(),
+          prompt: payload.value,
+        });
+      } else {
+        setActiveView("search");
+        setPendingOnboardingSearch({
+          id: Date.now(),
+          mode: payload.goal === "competitor" ? "competitor" : "url",
+          query: payload.value,
+        });
+      }
+    },
+    [persistOnboardingCompletion]
+  );
+
+  const onboardingAutoCheckedRef = useRef(false);
+
+  useEffect(() => {
+    if (onboardingAutoCheckedRef.current) return;
+    onboardingAutoCheckedRef.current = true;
+
+    let localDismissed = false;
+    try {
+      localDismissed =
+        window.localStorage.getItem(
+          getOnboardingStorageKey(initialUser.id)
+        ) === "1";
+    } catch {
+      // Ignore storage errors
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const isUpgradedReturn =
+      Boolean(initialUpgraded) ||
+      params.has("upgraded") ||
+      params.has("session_id");
+
+    const shouldOpen = shouldAutoOpenOnboarding({
+      onboardingCompleted: Boolean(initialUser.onboardingCompleted),
+      localDismissed,
+      isUpgradedReturn,
+      proWelcomeOpen,
+      hasInitialScanId: Boolean(initialScanId),
+      recentScansCount: initialRecentScans.length,
+      savedLeadsCount: 0,
+      dossiersCount: initialRecentDossiers.length,
+    });
+
+    if (shouldOpen) {
+      setOnboardingOpen(true);
+    }
+  }, [
+    initialUser.id,
+    initialUser.onboardingCompleted,
+    initialUpgraded,
+    initialScanId,
+    initialRecentScans.length,
+    initialRecentDossiers.length,
+    proWelcomeOpen,
+  ]);
+
   const uniqueRecentScans = recentScans.filter((scan, index, arr) => {
     const key = scan.host.trim().toLowerCase();
     return (
@@ -2061,13 +2261,26 @@ export function DashboardShell({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="shrink-0 cursor-pointer text-[11.5px] font-medium text-zinc-500 transition-colors hover:text-white"
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardingOpen(true);
+                setMobileNavOpen(false);
+              }}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            >
+              <span>Quick guide</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="shrink-0 cursor-pointer text-[11.5px] font-medium text-zinc-500 transition-colors hover:text-white"
+            >
+              Sign out
+            </button>
+          </div>
         </div>
       </div>
     </>
@@ -2192,12 +2405,14 @@ export function DashboardShell({
               alertFrequency={alertFrequency}
               hasWebhook={Boolean(alertWebhookUrl)}
               keyboardShortcutsPaused={Boolean(
-                activeReplyLead || proWelcomeOpen
+                activeReplyLead || proWelcomeOpen || onboardingOpen
               )}
               dismissedBannerVisible={Boolean(lastDismissed)}
               isMonitoredTarget={isCurrentScanMonitored}
               monitoringBusy={monitoringBusy}
               focusSearchSignal={focusSearchSignal}
+              pendingOnboardingSearch={pendingOnboardingSearch}
+              onOnboardingSearchConsumed={() => setPendingOnboardingSearch(null)}
               onNavigateTab={(tab) => setActiveView(tab)}
               onStartScan={(params) => void runLiveScan(params)}
               onRescan={(options) => {
@@ -2257,6 +2472,8 @@ export function DashboardShell({
               streamError={researchError}
               savedUrls={savedUrls}
               savingDossierId={savingDossierId}
+              pendingOnboardingPrompt={pendingOnboardingPrompt}
+              onOnboardingPromptConsumed={() => setPendingOnboardingPrompt(null)}
               onSubmitPrompt={(prompt, options) => {
                 void runResearchAgent(prompt, {
                   dossierId:
@@ -2418,6 +2635,16 @@ export function DashboardShell({
         }}
         onClose={() => setDrawerOpen(false)}
         onOpenUpgrade={() => void handleUpgradeCheckout()}
+      />
+
+      <OnboardingWelcomeModal
+        open={onboardingOpen}
+        userId={user.id}
+        email={user.email}
+        displayName={user.displayName ?? null}
+        initialGoal={user.onboardingGoal ?? null}
+        onSkip={handleOnboardingSkip}
+        onComplete={handleOnboardingComplete}
       />
 
       <ProWelcomeModal

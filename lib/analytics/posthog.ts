@@ -12,7 +12,11 @@ export type FunnelEvent =
   | "report_shared"
   | "user_signed_up"
   | "user_signed_in"
-  | "user_signed_out";
+  | "user_signed_out"
+  | "onboarding_viewed"
+  | "onboarding_step_completed"
+  | "onboarding_skipped"
+  | "onboarding_completed";
 
 let initialized = false;
 

@@ -33,12 +33,17 @@ import {
   pickConcreteHeadline,
   truncateHeadlineWords,
   extractRoleAndEmployerFromText,
+  extractEmbeddedDomainFromUrl,
+  isBlockedDirectoryBrandName,
   isDirectorySubdomainHost,
   isLikelyDirectoryOrListingUrl,
   isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
   isPersonalWebsiteHostForPerson,
   matchesTargetPersonName,
+  pickPreferredPersonName,
+  sanitizeDirectoryBrandMentions,
+  shouldKeepEmailForExplicitOrgContext,
   isNewPersonInExistingThread,
   isThirdPartyLinkedInPostTitle,
   normalizeEmployerDomain,
@@ -62,11 +67,14 @@ import {
   findEmailWithIcypeas,
   GENERIC_ROLE_LOCAL_PARTS,
   generateCorporateEmailPatterns,
+  filterPublicEmailsByMx,
   isGenericRoleEmail,
+  isValidEmailSyntax,
   mapMillionVerifierResult,
   rankDiscoveredEmails,
   runEmailDiscoveryWaterfall,
   verifyEmailWithMailsSo,
+  verifyEmailsBatchWithApify,
 } from "./email-waterfall.ts";
 import {
   isBlockedIp,
@@ -931,7 +939,7 @@ test("sanitizeLeadHeadline rejects company homepage slogans and preserves Linked
     "despina-tsitsibeou-102938"
   );
   assert.equal(liExtract?.headline, "Head of Campaigns @ 8x social");
-  assert.equal(formatEmailStatusLabel("pattern"), "Likely Match");
+  assert.equal(formatEmailStatusLabel("pattern"), "Best Match (MX OK)");
   assert.equal(formatEmailStatusLabel("public"), "Public Email");
 
   const proseOnly = extractExecutiveBriefOnly(
@@ -1496,10 +1504,10 @@ test("deterministic brief and brief sanitizer never print raw (pattern) jargon",
     socials: { linkedin: "https://www.linkedin.com/in/mairaj-shoaib" },
   });
   assert.equal(/\(\s*pattern\s*\)/i.test(brief), false);
-  assert.ok(brief.includes("(likely match)"));
+  assert.ok(brief.includes("(best match (mx ok))"));
   assert.equal(
     humanizeEmailStatusText("Best route: `a@b.com` (pattern)"),
-    "Best route: `a@b.com` (likely match)"
+    "Best route: `a@b.com` (Best Match (MX OK))"
   );
   assert.equal(
     humanizeEmailStatusText("Best route: `a@b.com` (catch_all)"),
@@ -3384,4 +3392,296 @@ test("CEO of Outsource Origin LLC survives synthesis and never degrades to Opera
   });
   assert.equal(briefNoRole.includes("Operator"), false);
   assert.equal(briefNoRole.includes("operating at"), false);
+});
+
+
+test("percent-encoded emails decode and dedupe, while truncated TLD addresses are rejected", () => {
+  assert.equal(
+    isValidEmailSyntax("wahmed1@ccny.cun%79.%65%64u"),
+    false
+  );
+  assert.equal(isValidEmailSyntax("wahmed1@ccny.cuny.edu"), true);
+  assert.equal(isValidEmailSyntax("wahmed1@ccny.cun"), false);
+
+  const extracted = extractEmailsFromText(
+    '<p>Email: wahmed1@ccny.cun%79.%65%64u or wahmed1@ccny.cuny.edu and broken wahmed1@ccny.cun</p>',
+    "https://example.edu/profile",
+    "Public search listing"
+  );
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0]?.email, "wahmed1@ccny.cuny.edu");
+
+  const htmlEntities = extractEmailsFromText(
+    "<p>jane&#64;acme&#x2e;io</p>",
+    "https://acme.io/contact",
+    "Company website"
+  );
+  assert.deepEqual(htmlEntities.map((e) => e.email), ["jane@acme.io"]);
+});
+
+test("inite.ai/en/atlas/botraai.com/visibility is rejected as a directory report while extracting botraai.com", () => {
+  const url = "https://inite.ai/en/atlas/botraai.com/visibility";
+  assert.equal(isLikelyDirectoryOrListingUrl(url), true);
+  assert.equal(isMarketplaceOrPlatformDomain("inite.ai"), true);
+  assert.equal(isBlockedDirectoryBrandName("INITE AI"), true);
+  assert.equal(extractEmbeddedDomainFromUrl(url), "botraai.com");
+  assert.equal(normalizeEmployerDomain("inite.ai", "BotraAI", { sourceUrl: url }), null);
+  assert.equal(isLikelyPersonalPortfolioHit({ url, title: "BotraAI visibility report" }, "Waqar Ahmed"), false);
+
+  const sanitized = sanitizeDirectoryBrandMentions(
+    "Waqar is associated with INITE AI and listed on inite.ai."
+  );
+  assert.equal(/INITE\s*AI/i.test(sanitized), false);
+  assert.equal(/inite\.ai/i.test(sanitized), false);
+});
+
+test("extractRoleAndEmployerFromText stops strictly before sentence terminators and prose continuations", () => {
+  const parsed = extractRoleAndEmployerFromText(
+    "I am the founder of BotraAI. Over the past few months we built a visibility platform for SaaS teams."
+  );
+  assert.equal(parsed.employer, "BotraAI");
+  assert.equal(parsed.headline, "Founder of BotraAI");
+  assert.equal(/Over the past/i.test(parsed.headline ?? ""), false);
+
+  const whoClause = extractRoleAndEmployerFromText(
+    "Waqar Ahmed is CEO of BotraAI who previously built developer tools."
+  );
+  assert.equal(whoClause.employer, "BotraAI");
+  assert.equal(whoClause.headline, "CEO of BotraAI");
+
+  const longClause = extractRoleAndEmployerFromText(
+    "She is Founder of Very Long Company Name That Keeps Going On with over ten years of experience."
+  );
+  assert.ok(longClause.employer);
+  assert.ok((longClause.employer?.split(/\s+/).length ?? 0) <= 5);
+  assert.equal(/(?:with over|years)/i.test(longClause.employer ?? ""), false);
+});
+
+test("real name from company-matched LinkedIn source beats creator brand handle 'Waqar Builds'", () => {
+  const preferred = pickPreferredPersonName({
+    currentName: "Waqar Builds",
+    userFirstName: "Waqar",
+    orgTerms: ["BotraAI", "botraai.com"],
+    candidateNames: [
+      {
+        name: "Waqar Builds",
+        contextText: "Waqar Builds YouTube channel about BotraAI",
+      },
+      {
+        name: "Waqar Ahmed",
+        contextText: "Waqar Ahmed - Founder at BotraAI | LinkedIn",
+      },
+    ],
+  });
+  assert.equal(preferred, "Waqar Ahmed");
+
+  const unrelated = pickPreferredPersonName({
+    currentName: "Waqar Builds",
+    userFirstName: "Waqar",
+    orgTerms: ["BotraAI", "botraai.com"],
+    candidateNames: [
+      {
+        name: "Waqar Ahmed",
+        contextText: "Waqar Ahmed - Software Engineer at University of Toronto",
+      },
+    ],
+  });
+  assert.equal(unrelated, "Waqar Builds");
+});
+
+test("common-name context lock drops unrelated @ccny.cuny.edu email for 'Waqar Ahmed, BotraAI'", () => {
+  assert.equal(
+    shouldKeepEmailForExplicitOrgContext({
+      email: "wahmed1@ccny.cuny.edu",
+      source: "Public search listing",
+      sourceUrl: "https://www.linkedin.com/in/waqar-ahmed",
+      contextText: "Waqar Ahmed - Student at CCNY",
+      orgTerms: ["botraai", "botraai.com"],
+      ownedDomains: [],
+    }),
+    false
+  );
+  assert.equal(
+    shouldKeepEmailForExplicitOrgContext({
+      email: "waqar@botraai.com",
+      source: "Company website",
+      sourceUrl: "https://botraai.com",
+      contextText: "BotraAI team",
+      orgTerms: ["botraai", "botraai.com"],
+      ownedDomains: ["botraai.com"],
+    }),
+    true
+  );
+  assert.equal(
+    shouldKeepEmailForExplicitOrgContext({
+      email: "waqar.ahmed@partner.io",
+      source: "Public search listing",
+      sourceUrl: "https://example.com/post",
+      contextText: "Waqar Ahmed, founder of BotraAI, contact waqar.ahmed@partner.io",
+      orgTerms: ["botraai", "botraai.com"],
+      ownedDomains: [],
+    }),
+    true
+  );
+});
+
+test("filterPublicEmailsByMx drops scraped public emails whose domain has zero MX records", async () => {
+  const emails = [
+    {
+      email: "wahmed1@ccny.cuny.edu",
+      status: "public" as const,
+      source: "Public search listing",
+      isGeneric: false,
+    },
+    {
+      email: "waqar@botraai.com",
+      status: "public" as const,
+      source: "Company website",
+      isGeneric: false,
+    },
+    {
+      email: "waqar@botraai.com",
+      status: "pattern" as const,
+      source: "Domain pattern (MX active)",
+      isGeneric: false,
+    },
+  ];
+  const filtered = await filterPublicEmailsByMx(
+    emails,
+    (async (domain: string) => {
+      if (domain === "ccny.cuny.edu") throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
+      return [{ exchange: "mx.google.com", priority: 1 }];
+    }) as unknown as typeof import("node:dns/promises").resolveMx
+  );
+  assert.equal(filtered.some((e) => e.email.includes("ccny")), false);
+  assert.equal(filtered.filter((e) => e.email === "waqar@botraai.com").length, 2);
+});
+
+test("verifyEmailsBatchWithApify sends one bearer-authenticated batch request and maps all statuses", async () => {
+  const prevToken = process.env.APIFY_API_TOKEN;
+  const prevAlt = process.env.APIFY_TOKEN;
+  process.env.APIFY_API_TOKEN = "apify-secret-token";
+  delete process.env.APIFY_TOKEN;
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  try {
+    const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(
+        JSON.stringify([
+          { email: "a@acme.io", result: "ok", resultcode: 1 },
+          { email: "b@acme.io", result: "catch_all", resultcode: 2 },
+          { email: "c@acme.io", result: "invalid", resultcode: 5 },
+          { email: "d@acme.io", result: "disposable", resultcode: 6 },
+          { email: "e@acme.io", result: "unknown", resultcode: 3 },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const results = await verifyEmailsBatchWithApify(
+      ["A@Acme.io", "b@acme.io", "b@acme.io", "c@acme.io", "d@acme.io", "e@acme.io"],
+      fetchImpl
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0]?.url,
+      "https://api.apify.com/v2/actors/account56~email-verifier/run-sync-get-dataset-items?timeout=20&memory=256&format=json&clean=1"
+    );
+    assert.equal(calls[0]?.url.includes("token="), false);
+    assert.equal(calls[0]?.url.includes("apify-secret-token"), false);
+    assert.equal(
+      new Headers(calls[0]?.init?.headers).get("Authorization"),
+      "Bearer apify-secret-token"
+    );
+    const body = JSON.parse(String(calls[0]?.init?.body ?? "{}")) as {
+      emails?: string[];
+    };
+    assert.deepEqual(body.emails, [
+      "a@acme.io",
+      "b@acme.io",
+      "c@acme.io",
+      "d@acme.io",
+      "e@acme.io",
+    ]);
+    assert.equal(results?.["a@acme.io"], "verified");
+    assert.equal(results?.["b@acme.io"], "catch_all");
+    assert.equal(results?.["c@acme.io"], "invalid");
+    assert.equal(results?.["d@acme.io"], "invalid");
+    assert.equal(results?.["e@acme.io"], "unknown");
+
+    const unavailable = await verifyEmailsBatchWithApify(["a@acme.io"], (async () =>
+      new Response("out of credits", { status: 402 })) as typeof fetch);
+    assert.equal(unavailable, null);
+  } finally {
+    if (prevToken === undefined) delete process.env.APIFY_API_TOKEN;
+    else process.env.APIFY_API_TOKEN = prevToken;
+    if (prevAlt === undefined) delete process.env.APIFY_TOKEN;
+    else process.env.APIFY_TOKEN = prevAlt;
+  }
+});
+
+test("waterfall keeps one top catch_all pattern, drops invalid emails, and preserves pattern on Apify failure", async () => {
+  const batchCalls: string[][] = [];
+  const res = await runEmailDiscoveryWaterfall({
+    companyDomain: null,
+    fullName: "Waqar Ahmed",
+    initialEmails: [
+      {
+        email: "waqar@botraai.com",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://botraai.com",
+        isGeneric: false,
+      },
+      {
+        email: "waqar.ahmed@botraai.com",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://botraai.com",
+        isGeneric: false,
+      },
+      {
+        email: "wahmed1@ccny.cuny.edu",
+        status: "public",
+        source: "Public search listing",
+        isGeneric: false,
+      },
+    ],
+    verifyEmailsBatchFn: async (emails) => {
+      batchCalls.push(emails);
+      return {
+        "waqar@botraai.com": "catch_all",
+        "waqar.ahmed@botraai.com": "catch_all",
+        "wahmed1@ccny.cuny.edu": "invalid",
+      };
+    },
+    icypeasFn: async () => null,
+  });
+  assert.equal(batchCalls.length, 1);
+  assert.equal(
+    res.emails.filter((e) => e.status === "catch_all").length,
+    1
+  );
+  assert.equal(res.bestEmail?.email, "waqar@botraai.com");
+  assert.equal(res.bestEmail?.status, "catch_all");
+  assert.equal(res.emails.some((e) => e.email.includes("ccny")), false);
+
+  const failed = await runEmailDiscoveryWaterfall({
+    companyDomain: null,
+    fullName: "Waqar Ahmed",
+    initialEmails: [
+      {
+        email: "waqar@botraai.com",
+        status: "pattern",
+        source: "Domain pattern (MX active)",
+        sourceUrl: "https://botraai.com",
+        isGeneric: false,
+      },
+    ],
+    verifyEmailsBatchFn: async () => null,
+    icypeasFn: async () => null,
+  });
+  assert.equal(failed.bestEmail?.email, "waqar@botraai.com");
+  assert.equal(failed.bestEmail?.status, "pattern");
+  assert.match(failed.bestEmail?.source ?? "", /MX/i);
 });

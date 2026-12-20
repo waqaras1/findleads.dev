@@ -20,6 +20,9 @@ export async function GET() {
         voyageRerank: Boolean(process.env.VOYAGE_API_KEY),
         mailsSo: Boolean(process.env.MAILS_SO_API_KEY),
         millionVerifier: Boolean(process.env.MILLIONVERIFIER_API_KEY),
+        apifyVerifier: Boolean(
+          process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN
+        ),
         icypeas: Boolean(process.env.ICYPEAS_API_KEY),
         llm: Boolean(
           process.env.GEMINI_API_KEY ||

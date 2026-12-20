@@ -1333,9 +1333,16 @@ export function buildSerperXRayResultFromHits(
     });
 
     if (snippet) {
-      emails.push(
-        ...extractEmailsFromText(snippet, link, "Public search listing")
-      );
+      for (const foundEmail of extractEmailsFromText(
+        snippet,
+        link,
+        "Public search listing"
+      )) {
+        emails.push({
+          ...foundEmail,
+          contextText: `${title} ${snippet}`,
+        });
+      }
     }
   }
 

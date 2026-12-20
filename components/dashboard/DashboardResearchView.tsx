@@ -669,7 +669,7 @@ function resolveArtifactHeaderStatus(
     return { label: "Catch-All", dotClass: "bg-amber-400" };
   }
   if (status === "pattern") {
-    return { label: "Likely Match", dotClass: "bg-zinc-400" };
+    return { label: "Best Match (MX OK)", dotClass: "bg-zinc-400" };
   }
   return { label: "Profile Matched", dotClass: "bg-zinc-400" };
 }

@@ -58,6 +58,7 @@ export interface DiscoveredEmail {
   status: EmailVerificationStatus;
   source: string;
   sourceUrl?: string | null;
+  contextText?: string | null;
   isGeneric: boolean;
 }
 

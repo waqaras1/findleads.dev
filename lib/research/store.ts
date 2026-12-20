@@ -11,8 +11,8 @@ import { cleanAndDeduplicateDossiers } from "./utils.ts";
 export { cleanAndDeduplicateDossiers };
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-const DOSSIER_SCHEMA_VERSION = 8;
-const SUPPORTED_SCHEMA_VERSIONS = new Set([7, 8]);
+const DOSSIER_SCHEMA_VERSION = 9;
+const SUPPORTED_SCHEMA_VERSIONS = new Set([9]);
 const MAX_MEMORY_DOSSIERS = 150;
 
 const globalForDossiers = globalThis as typeof globalThis & {

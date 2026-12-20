@@ -415,6 +415,63 @@ async function probeMailsSo(deep: boolean): Promise<StatusServiceEntry> {
   return { ...base, ...fail, latencyMs: res.ms, checkedAt: nowIso() };
 }
 
+async function probeApify(deep: boolean): Promise<StatusServiceEntry> {
+  const base = baseEntry(
+    "apify",
+    "Apify",
+    "Search & Email Spine",
+    "Batched real-time email verification",
+    "metered"
+  );
+  const token = (process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN)?.trim();
+  if (!token) return unconfiguredEntry(base);
+  if (!deep) {
+    const res = await timedFetch("https://api.apify.com/v2/users/me", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (res.ok) {
+      const payload = res.json as {
+        data?: {
+          username?: string;
+          plan?: { name?: string } | string;
+        };
+      } | null;
+      const plan =
+        typeof payload?.data?.plan === "string"
+          ? payload.data.plan
+          : payload?.data?.plan?.name ?? null;
+      return {
+        ...base,
+        status: "operational",
+        latencyMs: res.ms,
+        detail: plan ? `Token valid · ${plan}` : "Token valid",
+        checkedAt: nowIso(),
+      };
+    }
+    const fail = mapHttpFailure(res.status, "Apify");
+    return { ...base, ...fail, latencyMs: res.ms, checkedAt: nowIso() };
+  }
+  const res = await timedFetch(
+    "https://api.apify.com/v2/acts/account56~email-verifier",
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    }
+  );
+  if (res.ok) {
+    return {
+      ...base,
+      status: "operational",
+      latencyMs: res.ms,
+      detail: "Email verifier actor ready",
+      checkedAt: nowIso(),
+    };
+  }
+  const fail = mapHttpFailure(res.status, "Apify");
+  return { ...base, ...fail, latencyMs: res.ms, checkedAt: nowIso() };
+}
+
 async function probeJina(deep: boolean): Promise<StatusServiceEntry> {
   const base = baseEntry(
     "jina",
@@ -692,6 +749,7 @@ const SERVICE_IDS = [
   "serper",
   "exa",
   "mailsso",
+  "apify",
   "jina",
   "tavily",
   "hackernews",
@@ -732,6 +790,8 @@ async function runProbe(id: string, mode: ProbeMode): Promise<StatusServiceEntry
         return probeExa(deep);
       case "mailsso":
         return probeMailsSo(deep);
+      case "apify":
+        return probeApify(deep);
       case "jina":
         return probeJina(deep);
       case "tavily":

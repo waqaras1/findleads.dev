@@ -4,6 +4,7 @@ import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { DiscoveredEmail } from "./types.ts";
 import {
   canonicalEmailDedupeKey,
+  isFreeEmailDomain,
   isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
   shouldAllowCorporateEmailGuessing,
@@ -110,6 +111,77 @@ const DUMMY_EMAIL_LOCAL_PARTS = new Set([
 
 const EMAIL_ASSET_NOISE = /(\.png|\.jpg|\.jpeg|\.gif|\.webp|\.svg)$/i;
 
+const KNOWN_GENERIC_TLDS = new Set([
+  "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro",
+  "aero", "coop", "museum", "jobs", "mobi", "travel", "xxx", "post", "tel", "asia",
+  "cat", "io", "ai", "app", "dev", "co", "me", "tv", "cc", "ly", "to", "gg", "xyz",
+  "tech", "online", "site", "store", "shop", "blog", "cloud", "agency", "studio",
+  "design", "digital", "media", "news", "email", "live", "life", "world", "today",
+  "space", "website", "solutions", "services", "software", "systems", "network",
+  "group", "team", "works", "tools", "build", "builds", "codes", "computer",
+  "engineering", "company", "business", "market", "marketing", "consulting",
+  "finance", "capital", "ventures", "partners", "global", "international",
+  "academy", "school", "education", "institute", "foundation", "charity",
+  "community", "social", "finance", "fund", "gmbh", "limited", "link", "page",
+  "care", "clinic", "health", "insurance", "legal", "law", "property", "realty",
+  "rentals", "restaurant", "cafe", "bar", "art", "photo", "video", "music",
+]);
+
+export function isValidTld(tld: string): boolean {
+  const clean = (tld ?? "").trim().toLowerCase();
+  if (!/^[a-z]{2,24}$/.test(clean)) return false;
+  if (clean.length === 2) return true;
+  return KNOWN_GENERIC_TLDS.has(clean);
+}
+
+export function isValidEmailSyntax(rawEmail: string): boolean {
+  const email = (rawEmail ?? "").trim();
+  if (!email || email.length <= 5 || email.length >= 80) return false;
+  if (/%|\s/.test(email)) return false;
+  if (email.split("@").length !== 2) return false;
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return false;
+  if (!/^[A-Za-z0-9._+\-]+$/.test(local)) return false;
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false;
+  if (
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,24}$/.test(
+      domain.toLowerCase()
+    )
+  ) {
+    return false;
+  }
+  const labels = domain.toLowerCase().split(".");
+  const tld = labels[labels.length - 1] ?? "";
+  return isValidTld(tld);
+}
+
+function decodeNumericHtmlEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex: string) => {
+      const code = parseInt(hex, 16);
+      if (!Number.isFinite(code) || code < 32 || code > 126) return match;
+      return String.fromCharCode(code);
+    })
+    .replace(/&#(\d+);/g, (match, dec: string) => {
+      const code = parseInt(dec, 10);
+      if (!Number.isFinite(code) || code < 32 || code > 126) return match;
+      return String.fromCharCode(code);
+    });
+}
+
+function decodePercentObfuscation(text: string): string {
+  return text.replace(/%([0-9a-fA-F]{2})/g, (match, hex: string) => {
+    const code = parseInt(hex, 16);
+    if (!Number.isFinite(code)) return match;
+    const ch = String.fromCharCode(code);
+    return /[A-Za-z0-9._+\-@]/.test(ch) ? ch : match;
+  });
+}
+
+export function decodeEmailObfuscation(text: string): string {
+  return decodePercentObfuscation(decodeNumericHtmlEntities(text ?? ""));
+}
+
 export function isGenericRoleEmail(email: string): boolean {
   const atIndex = email.indexOf("@");
   if (atIndex <= 0) return false;
@@ -121,6 +193,7 @@ export function isPlaceholderOrJunkEmail(rawEmail: string): boolean {
   const email = rawEmail.trim().toLowerCase();
   if (!email || email.length <= 5 || email.length >= 80) return true;
   if (EMAIL_ASSET_NOISE.test(email)) return true;
+  if (!isValidEmailSyntax(email)) return true;
 
   const atIndex = email.indexOf("@");
   if (atIndex <= 0 || atIndex === email.length - 1) return true;
@@ -186,17 +259,28 @@ export function extractEmailsFromText(
   const sanitized = stripPlaceholdersAndScripts(textOrHtml);
 
   const add = (raw: string) => {
-    const email = raw
+    let decoded = raw;
+    try {
+      if (/%[0-9a-fA-F]{2}/.test(decoded)) {
+        decoded = decodeURIComponent(decoded);
+      }
+    } catch {
+      decoded = decodeEmailObfuscation(decoded);
+    }
+    decoded = decodeEmailObfuscation(decoded);
+    const email = decoded
       .toLowerCase()
       .trim()
       .replace(/^['"\\]+/, "")
       .replace(/[.,;:)>\\'"]+$/, "");
-    if (isPlaceholderOrJunkEmail(email) || found.has(email)) return;
+    if (isPlaceholderOrJunkEmail(email)) return;
+    const dedupeKey = canonicalEmailDedupeKey(email);
+    if (found.has(dedupeKey)) return;
     const emailDomain = email.split("@")[1] ?? "";
     // Never attribute a directory/platform's own site footer address to a listed person.
     if (isMarketplaceOrPlatformDomain(emailDomain)) return;
     if (isLikelyPlatformOrGenericEmail(email, { sourceUrl })) return;
-    found.set(email, {
+    found.set(dedupeKey, {
       email,
       status: "public",
       source: sourceLabel,
@@ -206,7 +290,13 @@ export function extractEmailsFromText(
   };
 
   for (const m of sanitized.matchAll(/mailto:([^"'?\s>]+)/gi)) {
-    add(m[1]);
+    let rawMailto = m[1];
+    try {
+      rawMailto = decodeURIComponent(rawMailto);
+    } catch {
+      rawMailto = decodeEmailObfuscation(rawMailto);
+    }
+    add(rawMailto);
   }
 
   for (const m of sanitized.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) {
@@ -214,13 +304,13 @@ export function extractEmailsFromText(
     if (decoded) add(decoded);
   }
 
-  const plain = stripTagsToSpaces(sanitized)
+  const plain = decodeEmailObfuscation(stripTagsToSpaces(sanitized))
     .replace(/\s*\[\s*at\s*\]\s*/gi, "@")
     .replace(/\s*\(\s*at\s*\)\s*/gi, "@")
     .replace(/\s*\[\s*dot\s*\]\s*/gi, ".")
     .replace(/\s*\(\s*dot\s*\)\s*/gi, ".");
 
-  for (const m of plain.matchAll(/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/gi)) {
+  for (const m of plain.matchAll(/[a-z0-9._%+\-]+@[a-z0-9.\-%]+\.[a-z%0-9]{2,24}/gi)) {
     add(m[0]);
   }
 
@@ -306,6 +396,90 @@ export async function checkDomainMx(
   }
 }
 
+const mxStatusCache = new Map<string, "ok" | "none" | "unknown">();
+const MX_PROBE_TIMEOUT_MS = 1_800;
+
+export async function lookupMxStatus(
+  domain: string,
+  resolveMxFn: typeof resolveMx = resolveMx
+): Promise<"ok" | "none" | "unknown"> {
+  const clean = (domain ?? "").trim().toLowerCase().replace(/^www\./, "");
+  if (!clean || !clean.includes(".") || isFreeEmailDomain(`probe@${clean}`)) {
+    return clean && clean.includes(".") ? "unknown" : "none";
+  }
+  const cached = mxStatusCache.get(clean);
+  if (cached) return cached;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const records = await Promise.race([
+      resolveMxFn(clean),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("MX_TIMEOUT")), MX_PROBE_TIMEOUT_MS);
+      }),
+    ]);
+    const status: "ok" | "none" = Array.isArray(records) && records.length > 0 ? "ok" : "none";
+    mxStatusCache.set(clean, status);
+    return status;
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? "";
+    if (
+      code === "ENOTFOUND" ||
+      code === "ENODATA" ||
+      code === "NXDOMAIN" ||
+      /not found|no data/i.test(String((err as Error)?.message ?? ""))
+    ) {
+      mxStatusCache.set(clean, "none");
+      return "none";
+    }
+    return "unknown";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function hasValidMx(
+  domain: string,
+  resolveMxFn: typeof resolveMx = resolveMx
+): Promise<boolean> {
+  return (await lookupMxStatus(domain, resolveMxFn)) === "ok";
+}
+
+export async function filterPublicEmailsByMx(
+  emails: DiscoveredEmail[],
+  resolveMxFn: typeof resolveMx = resolveMx
+): Promise<DiscoveredEmail[]> {
+  const publicEmails = emails.filter(
+    (e) => e.status === "public" && typeof e.email === "string" && e.email.includes("@")
+  );
+  if (publicEmails.length === 0) return emails;
+
+  const domains = [
+    ...new Set(
+      publicEmails
+        .map((e) => e.email.toLowerCase().split("@")[1] ?? "")
+        .filter(Boolean)
+    ),
+  ];
+  const statusByDomain = new Map<string, "ok" | "none" | "unknown">();
+  await Promise.all(
+    domains.map(async (domain) => {
+      statusByDomain.set(domain, await lookupMxStatus(domain, resolveMxFn));
+    })
+  );
+
+  return emails.filter((entry) => {
+    if (entry.status !== "public") return true;
+    const domain = entry.email.toLowerCase().split("@")[1] ?? "";
+    if (!domain) return false;
+    return statusByDomain.get(domain) !== "none";
+  });
+}
+
+export function resetMxStatusCacheForTests(): void {
+  mxStatusCache.clear();
+}
+
 export function mapMillionVerifierResult(
   rawResult: string | undefined,
   fallbackStatus: DiscoveredEmail["status"] = "pattern"
@@ -342,7 +516,14 @@ export async function verifyEmailWithMailsSo(
         Accept: "application/json",
       },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 402) {
+        console.warn("[FindLeads] mails.so out of credits (HTTP 402)");
+      } else if (res.status === 403) {
+        console.warn("[FindLeads] mails.so verification rejected (HTTP 403)");
+      }
+      return null;
+    }
 
     const payload = (await res.json()) as {
       error?: unknown;
@@ -412,6 +593,100 @@ export async function verifyEmailWithMillionVerifier(
     return mapMillionVerifierResult(data.result, fallback);
   } catch {
     return fallback;
+  }
+}
+
+export type ApifyBatchVerificationStatus =
+  | "verified"
+  | "catch_all"
+  | "invalid"
+  | "unknown";
+
+function mapApifyEmailResult(
+  item: { result?: unknown; resultcode?: unknown }
+): ApifyBatchVerificationStatus {
+  const result =
+    typeof item.result === "string" ? item.result.trim().toLowerCase() : "";
+  const code =
+    typeof item.resultcode === "number"
+      ? item.resultcode
+      : typeof item.resultcode === "string" && /^\d+$/.test(item.resultcode.trim())
+        ? Number(item.resultcode.trim())
+        : null;
+
+  if (result === "ok" || code === 1) return "verified";
+  if (result === "catch_all" || code === 2) return "catch_all";
+  if (
+    result === "invalid" ||
+    result === "disposable" ||
+    code === 5 ||
+    code === 6
+  ) {
+    return "invalid";
+  }
+  if (result === "unknown" || result === "error" || code === 3 || code === 4) {
+    return "unknown";
+  }
+  return "unknown";
+}
+
+export async function verifyEmailsBatchWithApify(
+  emails: string[],
+  fetchImpl: typeof fetch = fetch
+): Promise<Record<string, ApifyBatchVerificationStatus> | null> {
+  const token = (process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN)?.trim();
+  if (!token) return null;
+
+  const uniqueEmails = [
+    ...new Set(
+      (emails ?? [])
+        .map((email) => (typeof email === "string" ? email.trim().toLowerCase() : ""))
+        .filter(Boolean)
+    ),
+  ].slice(0, 5);
+  if (uniqueEmails.length === 0) return null;
+
+  try {
+    const response = await fetchImpl(
+      "https://api.apify.com/v2/actors/account56~email-verifier/run-sync-get-dataset-items?timeout=20&memory=256&format=json&clean=1",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(22_000),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ emails: uniqueEmails }),
+      }
+    );
+    if (!response.ok) {
+      console.warn(
+        `[FindLeads] Apify email verifier unavailable (HTTP ${response.status})`
+      );
+      return null;
+    }
+
+    const payload = (await response.json()) as unknown;
+    if (!Array.isArray(payload)) return null;
+
+    const results: Record<string, ApifyBatchVerificationStatus> = {};
+    for (const rawItem of payload) {
+      if (!rawItem || typeof rawItem !== "object") continue;
+      const item = rawItem as {
+        email?: unknown;
+        result?: unknown;
+        resultcode?: unknown;
+      };
+      const email =
+        typeof item.email === "string" ? item.email.trim().toLowerCase() : "";
+      if (!email) continue;
+      results[email] = mapApifyEmailResult(item);
+    }
+    return results;
+  } catch {
+    console.warn("[FindLeads] Apify email verifier unavailable (timeout)");
+    return null;
   }
 }
 
@@ -597,7 +872,9 @@ export async function runEmailDiscoveryWaterfall(params: {
   initialEmails?: DiscoveredEmail[];
   extraPageUrls?: string[];
   resolveMxFn?: typeof checkDomainMx;
+  resolveMxStatusFn?: typeof lookupMxStatus;
   verifyEmailFn?: typeof verifyEmailWithMillionVerifier;
+  verifyEmailsBatchFn?: typeof verifyEmailsBatchWithApify;
   icypeasFn?: typeof findEmailWithIcypeas;
 }): Promise<{
   emails: DiscoveredEmail[];
@@ -666,6 +943,42 @@ export async function runEmailDiscoveryWaterfall(params: {
     );
   }
 
+  // Syntax + MX gate for every scraped public email before it reaches the dossier
+  let postMxCollected = collected.filter(
+    (entry) =>
+      entry.status !== "public" ||
+      (typeof entry.email === "string" &&
+        entry.email.includes("@") &&
+        !isPlaceholderOrJunkEmail(entry.email))
+  );
+  {
+    const publicEmails = postMxCollected.filter((e) => e.status === "public");
+    if (publicEmails.length > 0) {
+      const statusFn = params.resolveMxStatusFn ?? lookupMxStatus;
+      const domains = [
+        ...new Set(
+          publicEmails
+            .map((e) => e.email.toLowerCase().split("@")[1] ?? "")
+            .filter(Boolean)
+        ),
+      ];
+      const statusMap = new Map<string, "ok" | "none" | "unknown">();
+      await Promise.all(
+        domains.map(async (domain) => {
+          statusMap.set(domain, await statusFn(domain));
+        })
+      );
+      postMxCollected = postMxCollected.filter((entry) => {
+        if (entry.status !== "public") return true;
+        const domain = entry.email.toLowerCase().split("@")[1] ?? "";
+        if (!domain) return false;
+        return statusMap.get(domain) !== "none";
+      });
+    }
+  }
+  collected.length = 0;
+  collected.push(...postMxCollected);
+
   // Generate corporate patterns strictly when domain is a verified owned/employer domain + plausible person name + valid MX
   const generatedPatterns: string[] = [];
   const seenPatternSet = new Set<string>();
@@ -723,12 +1036,19 @@ export async function runEmailDiscoveryWaterfall(params: {
   }
 
   let ranked = rankDiscoveredEmails(collected);
+  const hasApifyToken = Boolean(
+    (process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN)?.trim()
+  );
   const hasMailsSo = Boolean(process.env.MAILS_SO_API_KEY?.trim());
   const hasMillionVerifier = Boolean(
     process.env.MILLIONVERIFIER_API_KEY?.trim()
   );
+  const useApifyBatch = Boolean(params.verifyEmailsBatchFn || hasApifyToken);
   const hasVerifier = Boolean(
-    params.verifyEmailFn || hasMailsSo || hasMillionVerifier
+    params.verifyEmailFn ||
+      useApifyBatch ||
+      hasMailsSo ||
+      hasMillionVerifier
   );
 
   const verifySingleCandidate = async (
@@ -740,8 +1060,17 @@ export async function runEmailDiscoveryWaterfall(params: {
     }
     if (hasMailsSo) {
       const status = await verifyEmailWithMailsSo(email);
-      if (!status || status === "unknown") return fallbackStatus;
-      return status;
+      if (status === "verified" || status === "invalid" || status === "catch_all") {
+        return status;
+      }
+      // mails.so unavailable/exhausted (402/403/null) or unknown → cascade to MillionVerifier
+      if (hasMillionVerifier) {
+        const fallbackStatusFromMv = await verifyEmailWithMillionVerifier(email, {
+          fallbackStatus,
+        });
+        return fallbackStatusFromMv;
+      }
+      return fallbackStatus;
     }
     if (hasMillionVerifier) {
       return verifyEmailWithMillionVerifier(email, { fallbackStatus });
@@ -752,39 +1081,126 @@ export async function runEmailDiscoveryWaterfall(params: {
   const verifyDeadlineAt = Date.now() + 6_500;
 
   if (hasVerifier) {
-    // Optionally verify 1 publicly scraped personal email so bounced addresses get filtered out
-    const personalScraped = ranked
-      .filter((e) => e.status === "public" && !e.isGeneric)
-      .slice(0, 1);
+    if (params.verifyEmailFn || !useApifyBatch) {
+      // Optionally verify 1 publicly scraped personal email so bounced addresses get filtered out
+      const personalScraped = ranked
+        .filter((e) => e.status === "public" && !e.isGeneric)
+        .slice(0, 1);
 
-    for (const candidate of personalScraped) {
-      if (Date.now() >= verifyDeadlineAt) break;
-      candidate.status = await verifySingleCandidate(candidate.email, "public");
-    }
+      for (const candidate of personalScraped) {
+        if (Date.now() >= verifyDeadlineAt) break;
+        candidate.status = await verifySingleCandidate(candidate.email, "public");
+      }
 
-    const alreadyVerifiedPersonal = ranked.some(
-      (e) => e.status === "verified" && !e.isGeneric
-    );
+      const alreadyVerifiedPersonal = ranked.some(
+        (e) => e.status === "verified" && !e.isGeneric
+      );
 
-    if (!alreadyVerifiedPersonal) {
+      if (!alreadyVerifiedPersonal) {
+        const patternCandidates = ranked
+          .filter((e) => e.status === "pattern" && !e.isGeneric)
+          .slice(0, 3);
+
+        for (const candidate of patternCandidates) {
+          if (Date.now() >= verifyDeadlineAt) break;
+          const nextStatus = await verifySingleCandidate(
+            candidate.email,
+            "pattern"
+          );
+          candidate.status = nextStatus;
+          if (nextStatus === "verified" || nextStatus === "catch_all") {
+            break;
+          }
+        }
+      }
+
+      ranked = rankDiscoveredEmails(ranked);
+    } else {
+      // ONE batched Apify call for top public email + up to 3 corporate patterns
+      const publicCandidates = ranked
+        .filter((e) => e.status === "public")
+        .slice(0, 1);
       const patternCandidates = ranked
         .filter((e) => e.status === "pattern" && !e.isGeneric)
         .slice(0, 3);
+      const batchCandidates = [...publicCandidates, ...patternCandidates];
+      const batchEmails = [
+        ...new Set(batchCandidates.map((e) => e.email.toLowerCase())),
+      ].slice(0, 5);
+      const batchFn = params.verifyEmailsBatchFn ?? verifyEmailsBatchWithApify;
+      const batchResults =
+        batchEmails.length > 0 ? await batchFn(batchEmails) : null;
 
-      for (const candidate of patternCandidates) {
-        if (Date.now() >= verifyDeadlineAt) break;
-        const nextStatus = await verifySingleCandidate(
-          candidate.email,
-          "pattern"
-        );
-        candidate.status = nextStatus;
-        if (nextStatus === "verified" || nextStatus === "catch_all") {
-          break;
+      if (!batchResults && (hasMailsSo || hasMillionVerifier)) {
+        // Apify unavailable (402/403/429/timeout) → cascade to remaining single verifiers
+        const publicCandidatesFallback = ranked
+          .filter((e) => e.status === "public" && !e.isGeneric)
+          .slice(0, 1);
+        for (const candidate of publicCandidatesFallback) {
+          if (Date.now() >= verifyDeadlineAt) break;
+          candidate.status = await verifySingleCandidate(candidate.email, "public");
         }
+        const alreadyVerifiedPersonal = ranked.some(
+          (e) => e.status === "verified" && !e.isGeneric
+        );
+        if (!alreadyVerifiedPersonal) {
+          const patternCandidatesFallback = ranked
+            .filter((e) => e.status === "pattern" && !e.isGeneric)
+            .slice(0, 3);
+          for (const candidate of patternCandidatesFallback) {
+            if (Date.now() >= verifyDeadlineAt) break;
+            const nextStatus = await verifySingleCandidate(candidate.email, "pattern");
+            candidate.status = nextStatus;
+            if (nextStatus === "verified" || nextStatus === "catch_all") break;
+          }
+        }
+        ranked = rankDiscoveredEmails(ranked);
+      }
+
+      if (batchResults) {
+        const catchAllDomains = new Set<string>();
+        for (const entry of ranked) {
+          const status = batchResults[entry.email.toLowerCase()];
+          if (!status) continue;
+          if (status === "verified") {
+            entry.status = "verified";
+          } else if (status === "invalid") {
+            entry.status = "invalid";
+          } else if (status === "catch_all") {
+            entry.status = "catch_all";
+            const domain = entry.email.toLowerCase().split("@")[1] ?? "";
+            if (domain) catchAllDomains.add(domain);
+          }
+        }
+        // Keep only the #1 highest-priority catch-all candidate per domain and
+        // drop redundant unverified guesses on catch-all domains.
+        const keepCatchAllByDomain = new Map<string, string>();
+        const orderedForCatchAll = rankDiscoveredEmails(
+          ranked.filter((e) => e.status !== "invalid")
+        );
+        for (const entry of orderedForCatchAll) {
+          const domain = entry.email.toLowerCase().split("@")[1] ?? "";
+          if (!catchAllDomains.has(domain)) continue;
+          if (entry.status !== "catch_all" && entry.status !== "pattern") continue;
+          if (!keepCatchAllByDomain.has(domain)) {
+            const chosen = keepCatchAllByDomain.get(domain);
+            if (!chosen) {
+              keepCatchAllByDomain.set(domain, entry.email.toLowerCase());
+              entry.status = "catch_all";
+            }
+          }
+        }
+        ranked = ranked.filter((entry) => {
+          if (entry.status === "invalid") return false;
+          const domain = entry.email.toLowerCase().split("@")[1] ?? "";
+          if (!catchAllDomains.has(domain)) return true;
+          const kept = keepCatchAllByDomain.get(domain);
+          if (!kept) return true;
+          return entry.email.toLowerCase() === kept;
+        });
+        ranked = rankDiscoveredEmails(ranked);
       }
     }
-
-    ranked = rankDiscoveredEmails(ranked);
   }
 
   // Fallback to Icypeas ONLY if no verified or public personal email exists yet
@@ -810,6 +1226,15 @@ export async function runEmailDiscoveryWaterfall(params: {
     }
   }
 
+  // When both SMTP verifiers are unavailable/exhausted, keep the top corporate
+  // pattern actionable and honest: status stays 'pattern' (never 'verified').
+  if (hasMx && cleanDomain && ranked.length > 0) {
+    ranked = ranked.map((entry) => {
+      if (entry.status !== "pattern") return entry;
+      if (entry.source.toLowerCase().includes("mx")) return entry;
+      return { ...entry, source: "Domain pattern (MX active)" };
+    });
+  }
   const bestEmail = ranked[0] ?? null;
 
   return {

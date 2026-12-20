@@ -1,3 +1,4 @@
+import { isPlausiblePersonName } from "./person-name.ts";
 import type {
   DiscoveredEmail,
   DossierHistoryRecord,
@@ -458,7 +459,7 @@ export function formatEmailStatusLabel(
     case "catch_all":
       return "Catch-All";
     case "pattern":
-      return "Likely Match";
+      return "Best Match (MX OK)";
     default:
       return "Unconfirmed";
   }
@@ -466,7 +467,8 @@ export function formatEmailStatusLabel(
 
 export function humanizeEmailStatusText(text: string): string {
   return text
-    .replace(/\(\s*pattern\s*\)/gi, "(likely match)")
+    .replace(/\(\s*pattern\s*\)/gi, "(Best Match (MX OK))")
+    .replace(/\(\s*likely match\s*\)/gi, "(Best Match (MX OK))")
     .replace(/\(\s*catch[_ ]all\s*\)/gi, "(catch-all)")
     .replace(/\(\s*public\s*\)/gi, "(public email)")
     .replace(/\(\s*verified\s*\)/gi, "(verified)");
@@ -814,6 +816,141 @@ export function stripEmployerLegalSuffixes(name: string | null | undefined): str
     .trim();
 }
 
+const CREATOR_BRAND_SUFFIXES = new Set([
+  "builds",
+  "dev",
+  "devs",
+  "hq",
+  "labs",
+  "official",
+  "tv",
+  "tech",
+  "ai",
+  "studio",
+  "studio's",
+  "channel",
+  "media",
+  "creates",
+  "digital",
+  "hq's",
+  "show",
+  "podcast",
+  "academy",
+]);
+
+export function hasCreatorBrandSuffix(name: string | null | undefined): boolean {
+  const tokens = (name ?? "")
+    .trim()
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (tokens.length < 2) return false;
+  const last = tokens[tokens.length - 1] ?? "";
+  return CREATOR_BRAND_SUFFIXES.has(last);
+}
+
+export function stripCreatorBrandSuffix(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1]?.toLowerCase().replace(/[^a-z0-9]/g, "") ?? "";
+    if (!CREATOR_BRAND_SUFFIXES.has(last)) break;
+    parts.pop();
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
+export function pickPreferredPersonName(params: {
+  currentName: string | null | undefined;
+  candidateNames: Array<{ name: string; contextText?: string | null }>;
+  userFirstName: string | null | undefined;
+  orgTerms?: string[];
+}): string | null {
+  const current = (params.currentName ?? "").trim();
+  const first = (params.userFirstName ?? current.split(/\s+/)[0] ?? "")
+    .trim()
+    .toLowerCase();
+  if (!first) return current || null;
+
+  const isBrandy = (name: string): boolean => {
+    const clean = name.trim();
+    if (!clean) return true;
+    if (hasCreatorBrandSuffix(clean)) return true;
+    const tokens = clean.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return tokens.length < 2 || tokens[0] !== first;
+  };
+  if (current && !isBrandy(current)) return current;
+
+  const orgTerms = (params.orgTerms ?? [])
+    .map((t) => (t ?? "").trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+  const mentionsOrg = (text: string): boolean => {
+    if (orgTerms.length === 0) return true;
+    const hay = (text ?? "").toLowerCase();
+    const compact = hay.replace(/[^a-z0-9]/g, "");
+    return orgTerms.some((term) => {
+      const clean = term.replace(/^https?:\/\//, "").replace(/^www\./, "");
+      const compactTerm = clean.replace(/[^a-z0-9]/g, "");
+      return hay.includes(clean) || (compactTerm.length >= 3 && compact.includes(compactTerm));
+    });
+  };
+
+  const accepted: string[] = [];
+  for (const candidate of params.candidateNames) {
+    const clean = (candidate.name ?? "").replace(/\s+/g, " ").trim();
+    if (!clean || !isPlausiblePersonName(clean)) continue;
+    if (hasCreatorBrandSuffix(clean)) continue;
+    const tokens = clean.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (tokens.length < 2 || tokens[0] !== first) continue;
+    if (!mentionsOrg(candidate.contextText ?? "")) continue;
+    if (!accepted.some((n) => n.toLowerCase() === clean.toLowerCase())) {
+      accepted.push(clean);
+    }
+  }
+  return accepted[0] ?? (current || null);
+}
+
+export function shouldKeepEmailForExplicitOrgContext(params: {
+  email: string;
+  source?: string | null;
+  sourceUrl?: string | null;
+  contextText?: string | null;
+  orgTerms: string[];
+  ownedDomains?: string[];
+}): boolean {
+  const email = (params.email ?? "").trim().toLowerCase();
+  if (!email.includes("@")) return false;
+  const domain = email.split("@")[1] ?? "";
+  const owned = new Set(
+    (params.ownedDomains ?? []).map((d) => d.toLowerCase().replace(/^www\./, ""))
+  );
+  if (owned.has(domain)) return true;
+  if (params.source === "Provided input") return true;
+  if (isFreeEmailDomain(email)) return true;
+  const local = email.split("@")[0] ?? "";
+  if (GENERIC_EMAIL_LOCAL_PARTS_FOR_CONTEXT.has(local)) return true;
+
+  const orgTerms = (params.orgTerms ?? [])
+    .map((t) => (t ?? "").trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+  if (orgTerms.length === 0) return true;
+  const sourceText = `${params.source ?? ""} ${params.contextText ?? ""} ${params.sourceUrl ?? ""}`.toLowerCase();
+  const compact = sourceText.replace(/[^a-z0-9]/g, "");
+  return orgTerms.some((term) => {
+    const clean = term.replace(/^https?:\/\//, "").replace(/^www\./, "");
+    const compactTerm = clean.replace(/[^a-z0-9]/g, "");
+    return sourceText.includes(clean) || (compactTerm.length >= 3 && compact.includes(compactTerm));
+  });
+}
+
+const GENERIC_EMAIL_LOCAL_PARTS_FOR_CONTEXT = new Set([
+  "info", "contact", "hello", "office", "admin", "support", "sales",
+  "service", "services", "team", "help", "billing", "enquiries",
+  "enquiry", "mail", "leads", "marketing", "hr", "jobs", "careers",
+  "accounting", "accounts", "webmaster", "press", "media", "security",
+  "privacy", "legal", "start", "hi", "hey", "founders", "growth", "partners",
+]);
+
 export function isPersonalWebsiteHostForPerson(
   urlOrHost: string | null | undefined,
   fullName: string | null | undefined
@@ -906,28 +1043,50 @@ export function extractRoleAndEmployerFromText(
   if (!clean) return { headline: null, employer: null };
 
   const rolePattern =
-    /\b((?:(?:co-?founder|founder)\s*(?:&|and)\s*)?(?:ceo\s*(?:&|and)\s*(?:co-?)?founder|ceo|cto|coo|cfo|cmo|cpo|founder|co-?founder|managing\s+director|president|owner|principal|partner|director|head\s+of\s+[a-z][a-z0-9&/' -]{1,26}|vp\s+(?:of\s+)?[a-z][a-z0-9&/' -]{1,26}))((?:\s+(?:of|at|@|-|–|—)\s+|\s*,\s*))([A-Za-z0-9][A-Za-z0-9&.'-]*(?:\s+[A-Za-z0-9][A-Za-z0-9&.'-]*){0,5})/gi;
+    /\b((?:(?:co-?founder|founder)\s*(?:&|and)\s*)?(?:ceo\s*(?:&|and)\s*(?:co-?)?founder|ceo|cto|coo|cfo|cmo|cpo|founder|co-?founder|managing\s+director|president|owner|principal|partner|director|head\s+of\s+[a-z][a-z0-9&/' -]{1,26}|vp\s+(?:of\s+)?[a-z][a-z0-9&/' -]{1,26}))((?:\s+(?:of|at|@|-|–|—)\s+|\s*,\s*))([^.!?\n|—;]+)/gi;
 
   let bestHeadline: string | null = null;
   let bestEmployer: string | null = null;
+  const proseBreakRe =
+    /\s+(?:over\s+the\s+past|over\s+\d|who\s+|that\s+|which\s+|with\s+over|helping\s+|building\s+|and\s+helping|formerly\s+|previously\s+|where\s+|while\s+|after\s+|before\s+|to\s+help)\b/i;
+  const titleCaseRole = (role: string): string =>
+    role
+      .split(/(\s+|&|-)/)
+      .map((part, idx) => {
+        if (/^(?:\s+|&|-)$/.test(part)) return part;
+        if (part.toLowerCase() === "of" || part.toLowerCase() === "and") return part.toLowerCase();
+        if (idx === 0 || /^[a-z]/.test(part)) {
+          return part.charAt(0).toUpperCase() + part.slice(1);
+        }
+        return part;
+      })
+      .join("");
+
   for (const match of clean.matchAll(rolePattern)) {
-    const role = (match[1] ?? "").replace(/\s+/g, " ").trim();
+    const rawRole = (match[1] ?? "").replace(/\s+/g, " ").trim();
+    const role = titleCaseRole(rawRole);
     let employerRaw = (match[3] ?? "").replace(/\s+/g, " ").trim();
     employerRaw = employerRaw
-      .split(/[.!?;]\s/)[0]
-      .replace(/\s+(?:and\s+helping|helping|building|formerly|previously|ex\s*-|who\s+|which\s+).*$/i, "")
-      .replace(/[.,;:|]+$/g, "")
+      .split(proseBreakRe)[0]
+      .replace(/[.,;:|\-–—]+$/g, "")
       .trim();
     if (!role || !employerRaw) continue;
     const words = employerRaw.split(/\s+/).filter(Boolean);
-    // Trim connected lowercase clause words after a capitalized employer phrase
     const kept: string[] = [];
     for (const word of words) {
+      if (kept.length >= 5) break;
       if (
         kept.length > 0 &&
         /^[a-z]/.test(word) &&
         !/^(?:of|and|&|the|de|al|bin|van|von|la|le|for)$/i.test(word) &&
         !/^(?:llc|inc|ltd|pvt|corp|co|limited)$/i.test(word)
+      ) {
+        break;
+      }
+      if (
+        kept.length > 0 &&
+        /^(?:over|past|few|months|weeks|years|recently|recent|is|are|was|were|has|have|had)\b/i.test(word) &&
+        /^[a-z]/.test(word)
       ) {
         break;
       }
@@ -940,7 +1099,8 @@ export function extractRoleAndEmployerFromText(
     }
     if (isMarketplaceOrPlatformName(employer)) continue;
     bestEmployer = employer;
-    bestHeadline = `${role} ${match[2].trim() === "," ? "," : match[2].trim()} ${employer}`
+    const sep = match[2].trim() === "," ? "," : match[2].trim();
+    bestHeadline = `${role}${sep === "," ? ", " : ` ${sep} `}${employer}`
       .replace(/\s+/g, " ")
       .replace(/\s+,/g, ",")
       .trim();
@@ -1344,6 +1504,7 @@ export function sanitizeCompanyNameForEmployer(
   if (!clean) return null;
   const lower = clean.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   if (isDirectorySubdomainHost(lower)) return null;
+  if (isBlockedDirectoryBrandName(clean)) return null;
   if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(lower) && isMarketplaceOrPlatformDomain(lower)) {
     return null;
   }
@@ -1399,6 +1560,15 @@ export const MARKETPLACE_OR_CREATOR_DOMAINS = new Set([
   "owler.com",
   "cbinsights.com",
   "clutch.co",
+  "inite.ai",
+  "aibase.com",
+  "toolify.ai",
+  "theresanaiforthat.com",
+  "futurepedia.io",
+  "similarweb.com",
+  "builtwith.com",
+  "semrush.com",
+  "ahrefs.com",
   "g2.com",
   "capterra.com",
   "trustpilot.com",
@@ -1524,7 +1694,38 @@ function normalizeDomainOnly(raw: string | null | undefined): string | null {
 }
 
 const DIRECTORY_OR_LISTING_PATH_RE =
-  /\/(?:talent|org|people|profiles?|candidates|members|users|companies|company|directory|jobs|resume|in|u)(?:\/|$)/i;
+  /\/(?:talent|org|people|profiles?|candidates|members|users|companies|company|directory|jobs|resume|in|u|atlas|visibility|whois|domain|site-report|reports?|rankings?|alternatives?|reviews?)(?:\/|$)/i;
+
+const EMBEDDED_DOMAIN_PATH_RE =
+  /\/[a-z0-9-]+\.(?:com|io|ai|dev|co|app|org|net|pk|uk)(?:\/|$)/i;
+
+export function containsEmbeddedDomainPath(urlOrPath: string | null | undefined): boolean {
+  if (!urlOrPath) return false;
+  let path = urlOrPath;
+  try {
+    path = new URL(urlOrPath.trim()).pathname;
+  } catch {
+    // use raw string
+  }
+  return EMBEDDED_DOMAIN_PATH_RE.test(path);
+}
+
+export function extractEmbeddedDomainFromUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  let path = rawUrl;
+  try {
+    path = new URL(rawUrl.trim()).pathname;
+  } catch {
+    // raw
+  }
+  const match = path.toLowerCase().match(
+    /\/([a-z0-9-]+\.(?:com|io|ai|dev|co|app|org|net|pk|uk))(?:\/|$)/
+  );
+  if (!match?.[1]) return null;
+  const domain = match[1].replace(/^www\./, "");
+  if (isMarketplaceOrPlatformDomain(domain)) return null;
+  return domain;
+}
 
 export function isLikelyDirectoryOrListingUrl(url: string | null | undefined): boolean {
   if (!url) return false;
@@ -1534,10 +1735,72 @@ export function isLikelyDirectoryOrListingUrl(url: string | null | undefined): b
     if (isMarketplaceOrPlatformDomain(host) || isSocialPlatformDomain(host)) {
       return true;
     }
+    if (containsEmbeddedDomainPath(parsed.toString())) return true;
     return DIRECTORY_OR_LISTING_PATH_RE.test(parsed.pathname);
   } catch {
-    return DIRECTORY_OR_LISTING_PATH_RE.test(url);
+    return DIRECTORY_OR_LISTING_PATH_RE.test(url) || EMBEDDED_DOMAIN_PATH_RE.test(url);
   }
+}
+
+export function sanitizeDirectoryBrandMentions(text: string): string {
+  if (!text) return text;
+  let out = text;
+  const brandPatterns: RegExp[] = [
+    /\bINITE\s*AI\b/gi,
+    /\binite\.ai\b/gi,
+    /\bAI\s*Base\b/gi,
+    /\bToolify(?:\s*AI)?\b/gi,
+    /\bThere'?s\s+An\s+AI\s+For\s+That\b/gi,
+    /\bFuturepedia\b/gi,
+    /\bG2\b(?!\s*[A-Za-z])/g,
+    /\bCapterra\b/gi,
+    /\bTrustpilot\b/gi,
+    /\bSimilarWeb\b/gi,
+    /\bBuiltWith\b/gi,
+    /\bSemrush\b/gi,
+    /\bAhrefs\b/gi,
+  ];
+  for (const re of brandPatterns) {
+    out = out.replace(re, " ");
+  }
+  out = out
+    .replace(/\bassociated\s+with\s+(?:the\s+)?(?:ai\s+)?(?:visibility|directory|atlas)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;:])/g, "$1")
+    .trim();
+  return out;
+}
+
+export function mentionsDirectoryBrandFromUrl(
+  text: string,
+  sourceUrl?: string | null
+): string | null {
+  if (!sourceUrl) return null;
+  let host = "";
+  try {
+    host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  if (!isMarketplaceOrPlatformDomain(host) && !isLikelyDirectoryOrListingUrl(sourceUrl)) {
+    return null;
+  }
+  const stem = (host.split(".")[0] ?? "").replace(/[^a-z0-9]/g, "");
+  if (!stem || stem.length < 3) return null;
+  const compactText = text.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return compactText.includes(stem) ? stem : null;
+}
+
+export function isBlockedDirectoryBrandName(name: string | null | undefined): boolean {
+  const clean = (name ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!clean) return false;
+  const blockedBrands = [
+    "initeai","inite","aibase","toolify","theresanaiforthat","futurepedia",
+    "g2","capterra","trustpilot","similarweb","builtwith","semrush","ahrefs",
+    "himalayas","theorg","wellfound","crunchbase","rocketreach","zoominfo",
+    "apollo","lusha","signalhire","contactout","clearbit","hunter","clay",
+  ];
+  return blockedBrands.some((brand) => clean === brand || clean.replace(/ai$/, "") === brand);
 }
 
 export function hostMatchesEmployerName(host: string, employerName?: string | null): boolean {
@@ -1697,6 +1960,23 @@ export function normalizeEmployerDomain(
   if (isSocialPlatformDomain(clean) || isFreeEmailDomain(`probe@${clean}`)) return null;
   if (isDirectorySubdomainHost(clean)) return null;
   const sourceUrl = options?.sourceUrl ?? "";
+  if (sourceUrl && isLikelyDirectoryOrListingUrl(sourceUrl)) {
+    const embedded = extractEmbeddedDomainFromUrl(sourceUrl);
+    if (embedded && embedded !== clean) return null;
+    if (containsEmbeddedDomainPath(sourceUrl)) {
+      const sourceHost = (() => {
+        try {
+          return new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
+        } catch {
+          return "";
+        }
+      })();
+      if (sourceHost === clean || sourceHost.endsWith(`.${clean}`)) {
+        // Only allow the directory's own brand domain if employer name actually matches it
+        if (!hostMatchesEmployerName(clean, employerName)) return null;
+      }
+    }
+  }
   const sourceIsDirectoryListing =
     Boolean(sourceUrl) &&
     isLikelyDirectoryOrListingUrl(sourceUrl) &&
@@ -1754,6 +2034,7 @@ export function isMarketplaceOrPlatformName(
   }
   const compact = trimmed.replace(/[^a-z0-9]/g, "");
   if (!compact) return false;
+  if (isBlockedDirectoryBrandName(trimmed)) return true;
   for (const blocked of MARKETPLACE_OR_CREATOR_DOMAINS) {
     const stem = blocked.split(".")[0]?.replace(/[^a-z0-9]/g, "") ?? "";
     if (stem.length >= 3 && compact === stem) {

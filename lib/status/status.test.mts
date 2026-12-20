@@ -242,7 +242,7 @@ test("HTTP 410 maps to down with discontinued detail and retired X connector is 
   assert.equal(mapHttpFailure(429, "x").status, "degraded");
 
   const result = await probeStatusServices({ mode: "standard" });
-  assert.equal(result.services.length, 19);
+  assert.equal(result.services.length, 20);
   const scrapeCreators = result.services.find((s) => s.id === "scrapecreators");
   assert.equal(scrapeCreators?.role, "Reddit, LinkedIn & X posts");
   assert.equal(result.services.find((s) => s.id === "jina")?.role, "SPA reader & reranker fallback");
@@ -284,5 +284,72 @@ test("Gravatar status probe reports reachable tiers from 404/200 responses", asy
     globalThis.fetch = originalFetch;
     if (prevKey === undefined) delete process.env.GRAVATAR_API_KEY;
     else process.env.GRAVATAR_API_KEY = prevKey;
+  }
+});
+
+
+test("Apify status probe uses free users/me check and actor metadata in deep mode", async () => {
+  const originalFetch = globalThis.fetch;
+  const prevApify = process.env.APIFY_API_TOKEN;
+  const prevToken = process.env.APIFY_TOKEN;
+  try {
+    delete process.env.APIFY_API_TOKEN;
+    delete process.env.APIFY_TOKEN;
+    const unconfigured = await probeStatusServices({
+      mode: "standard",
+      serviceId: "apify",
+    });
+    assert.equal(
+      unconfigured.services.find((s) => s.id === "apify")?.status,
+      "unconfigured"
+    );
+
+    process.env.APIFY_API_TOKEN = "apify-test-token";
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push({
+        url,
+        auth: new Headers(init?.headers).get("Authorization"),
+      });
+      if (url === "https://api.apify.com/v2/users/me") {
+        return new Response(
+          JSON.stringify({ data: { username: "findleads", plan: { name: "STARTER" } } }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "https://api.apify.com/v2/acts/account56~email-verifier") {
+        return new Response(JSON.stringify({ data: { id: "actor" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const standard = await probeStatusServices({
+      mode: "standard",
+      serviceId: "apify",
+    });
+    const stdEntry = standard.services.find((s) => s.id === "apify");
+    assert.equal(stdEntry?.status, "operational");
+    assert.equal(stdEntry?.detail, "Token valid · STARTER");
+    assert.equal(seen[0]?.auth, "Bearer apify-test-token");
+
+    const deep = await probeStatusServices({ mode: "deep", serviceId: "apify" });
+    const deepEntry = deep.services.find((s) => s.id === "apify");
+    assert.equal(deepEntry?.status, "operational");
+    assert.equal(deepEntry?.detail, "Email verifier actor ready");
+    assert.ok(
+      seen.some((call) =>
+        call.url.includes("/v2/acts/account56~email-verifier")
+      )
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevApify === undefined) delete process.env.APIFY_API_TOKEN;
+    else process.env.APIFY_API_TOKEN = prevApify;
+    if (prevToken === undefined) delete process.env.APIFY_TOKEN;
+    else process.env.APIFY_TOKEN = prevToken;
   }
 });

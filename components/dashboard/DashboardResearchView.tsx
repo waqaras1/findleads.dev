@@ -59,11 +59,17 @@ import type {
 import {
   buildStructuredOutreachDraft,
   detectResearchInputPreview,
+  doesDossierMatchTargetQuery,
+  evaluateDossierVerification,
   formatContactCardSubtitle,
   formatEmailStatusLabel,
   formatSafeDossierTitle,
+  isDossierIdentityCompatible,
+  isDossierRecordIdentityConsistent,
   isFreeEmailDomain,
   looksLikeNewResearchTarget,
+  sanitizeDossierEmailAttribution,
+  scopeTechStackToVerifiedDomain,
   type ResearchInputPreview,
 } from "@/lib/research/utils";
 
@@ -693,7 +699,7 @@ function resolveDraftFromMessage(
 
 export function DashboardResearchView({
   dossiers,
-  activeDossier,
+  activeDossier: rawActiveDossier,
   activeDossierId,
   activeTargetLabelOverride,
   composerValue,
@@ -724,6 +730,44 @@ export function DashboardResearchView({
   availableModels = { auto: true, gemini: true, claude: false, openai: true },
   onUpgradeCheckout,
 }: DashboardResearchViewProps) {
+  const activeDossier = useMemo(() => {
+    if (!rawActiveDossier) return null;
+    if (
+      activeTargetLabelOverride &&
+      !doesDossierMatchTargetQuery(rawActiveDossier, activeTargetLabelOverride)
+    ) {
+      return null;
+    }
+    if (activeDossierId) {
+      const matchedRecord = dossiers.find((d) => d.id === activeDossierId);
+      if (
+        matchedRecord &&
+        (!isDossierRecordIdentityConsistent(matchedRecord) ||
+          !isDossierIdentityCompatible({
+            record: matchedRecord,
+            targetQuery: matchedRecord.inputQuery,
+          }))
+      ) {
+        return null;
+      }
+    }
+    return sanitizeDossierEmailAttribution(rawActiveDossier);
+  }, [rawActiveDossier, activeTargetLabelOverride, activeDossierId, dossiers]);
+  const dossierVerification = useMemo(
+    () => evaluateDossierVerification(activeDossier),
+    [activeDossier]
+  );
+  const scopedTechStack = useMemo(
+    () =>
+      activeDossier
+        ? scopeTechStackToVerifiedDomain(activeDossier.techStack, {
+            companyDomain: activeDossier.companyDomain,
+            fullName: activeDossier.fullName,
+            socialsWebsite: activeDossier.socials?.website,
+          })
+        : null,
+    [activeDossier]
+  );
   const [launchpadInput, setLaunchpadInput] = useState("");
   const [localComposerInput, setLocalComposerInput] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -1564,7 +1608,9 @@ export function DashboardResearchView({
 
         const msgTrace = msg.trace ?? null;
         const isTraceOpen = expandedTraceKey === `msg-${msg.id}`;
-        const artifact = msg.artifactDossier ?? null;
+        const artifact = msg.artifactDossier
+          ? sanitizeDossierEmailAttribution(msg.artifactDossier)
+          : null;
         const isViewingThisArtifact =
           isArtifactOpen &&
           artifact &&
@@ -2838,6 +2884,34 @@ export function DashboardResearchView({
               </div>
             ) : activeDossier ? (
               <>
+                {dossierVerification.needsReview && (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-[#141210] px-4 py-3 text-[12.5px] leading-relaxed text-amber-200"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="font-medium text-amber-100">
+                        Low verification confidence for this dossier
+                      </p>
+                      <p className="text-amber-200/80">
+                        Some details could not be tied cleanly to{" "}
+                        {getDossierDisplayName(activeDossier)}. Run a strict lookup to confirm the exact person before reaching out.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy || !activeRefreshPrompt}
+                      onClick={() =>
+                        onSubmitPrompt(activeRefreshPrompt, { forceRefresh: true })
+                      }
+                      className="fl-sweep [--sweep-bg:#1F1F26] inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#111114] px-3 py-1.5 text-[11.5px] font-medium text-zinc-100 transition-colors hover:border-white/[0.26] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshIcon className="h-3 w-3" />
+                      <span>Re-run strict lookup</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* 1. Person Hero */}
                 <div className="space-y-4">
                   <div className="flex items-start gap-4">
@@ -3272,30 +3346,30 @@ export function DashboardResearchView({
                 })()}
 
                 {/* Tech Stack & OSS Signals */}
-                {((activeDossier.techStack &&
-                  (Boolean(activeDossier.techStack.emailProvider) ||
-                    (activeDossier.techStack.tools?.length ?? 0) > 0)) ||
+                {((scopedTechStack &&
+                  (Boolean(scopedTechStack.emailProvider) ||
+                    (scopedTechStack.tools?.length ?? 0) > 0)) ||
                   (activeDossier.osintSignals?.ossPackages?.length ?? 0) > 0) && (
                   <div className="space-y-2">
-                    {activeDossier.techStack &&
-                      (activeDossier.techStack.emailProvider ||
-                        (activeDossier.techStack.tools?.length ?? 0) > 0) && (
+                    {scopedTechStack &&
+                      (scopedTechStack.emailProvider ||
+                        (scopedTechStack.tools?.length ?? 0) > 0) && (
                         <div className="space-y-1.5">
                           <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-zinc-500">
                             Tech Stack
                           </p>
                           <div className="flex flex-wrap gap-1.5">
-                            {activeDossier.techStack.emailProvider && (
+                            {scopedTechStack.emailProvider && (
                               <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-mono text-zinc-300">
-                                {activeDossier.techStack.emailProvider}
-                                {activeDossier.techStack.dmarcPolicy && (
+                                {scopedTechStack.emailProvider}
+                                {scopedTechStack.dmarcPolicy && (
                                   <span className="text-zinc-500">
-                                    · DMARC {activeDossier.techStack.dmarcPolicy}
+                                    · DMARC {scopedTechStack.dmarcPolicy}
                                   </span>
                                 )}
                               </span>
                             )}
-                            {activeDossier.techStack.tools.slice(0, 8).map((tool) => (
+                            {scopedTechStack.tools.slice(0, 8).map((tool) => (
                               <span
                                 key={tool}
                                 className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-mono text-zinc-300"

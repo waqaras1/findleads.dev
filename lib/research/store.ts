@@ -7,7 +7,15 @@ import type {
   ResearchChatMessage,
 } from "./types.ts";
 
-import { cleanAndDeduplicateDossiers } from "./utils.ts";
+import {
+  cleanAndDeduplicateDossiers,
+  isDossierIdentityCompatible,
+  isDossierRecordIdentityConsistent,
+  isSupportedDossierSchemaVersion,
+  sanitizeDossierAttributionRecord,
+  sanitizeDossierEmailAttribution,
+  validateDossierCacheCandidate,
+} from "./utils.ts";
 export { cleanAndDeduplicateDossiers };
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -125,8 +133,12 @@ export async function listDossiersForUser(
 
       if (!error && Array.isArray(data)) {
         const mapped = cleanAndDeduplicateDossiers(
-          (data as unknown as LeadDossierRow[]).map(mapDossierRow)
-        ).slice(0, limit);
+          (data as unknown as LeadDossierRow[])
+            .map(mapDossierRow)
+            .filter(isDossierRecordIdentityConsistent)
+        )
+          .map(sanitizeDossierAttributionRecord)
+          .slice(0, limit);
         for (const rec of mapped) {
           putInMemoryStore(userId, rec);
         }
@@ -141,7 +153,10 @@ export async function listDossiersForUser(
     [...getMemoryStore().values()]
       .filter((entry) => entry.userId === userId)
       .map((entry) => entry.record)
-  ).slice(0, limit);
+      .filter(isDossierRecordIdentityConsistent)
+  )
+    .map(sanitizeDossierAttributionRecord)
+    .slice(0, limit);
 }
 
 export async function getDossierById(
@@ -151,7 +166,14 @@ export async function getDossierById(
   if (!userId || !id) return null;
 
   const memHit = getMemoryStore().get(`${userId}:${id}`);
-  if (memHit) return memHit.record;
+  if (memHit) {
+    if (!isDossierRecordIdentityConsistent(memHit.record)) return null;
+    const safeRecord = sanitizeDossierAttributionRecord(memHit.record);
+    if (safeRecord !== memHit.record) {
+      putInMemoryStore(userId, safeRecord);
+    }
+    return safeRecord;
+  }
 
   const admin = createServiceRoleClient();
   if (admin) {
@@ -164,9 +186,22 @@ export async function getDossierById(
         .maybeSingle();
 
       if (!error && data) {
-        const mapped = mapDossierRow(data as unknown as LeadDossierRow);
-        putInMemoryStore(userId, mapped);
-        return mapped;
+        const row = data as unknown as LeadDossierRow;
+        const storedSchema = row.dossier_json?.schemaVersion;
+        if (
+          storedSchema !== undefined &&
+          !isSupportedDossierSchemaVersion(
+            storedSchema,
+            SUPPORTED_SCHEMA_VERSIONS
+          )
+        ) {
+          return null;
+        }
+        const mapped = mapDossierRow(row);
+        if (!isDossierRecordIdentityConsistent(mapped)) return null;
+        const safeRecord = sanitizeDossierAttributionRecord(mapped);
+        putInMemoryStore(userId, safeRecord);
+        return safeRecord;
       }
     } catch {
       return null;
@@ -178,7 +213,8 @@ export async function getDossierById(
 
 export async function findFreshDossierByCacheKey(
   userId: string,
-  cacheKey: string
+  cacheKey: string,
+  options?: { subjectName?: string | null; subjectQuery?: string | null }
 ): Promise<DossierHistoryRecord | null> {
   if (!userId || !cacheKey) return null;
   const minIso = new Date(Date.now() - THIRTY_DAYS_MS).toISOString();
@@ -196,15 +232,21 @@ export async function findFreshDossierByCacheKey(
 
       if (!error && data) {
         const row = data as unknown as LeadDossierRow;
-        if (
-          typeof row.dossier_json?.schemaVersion !== "number" ||
-          !SUPPORTED_SCHEMA_VERSIONS.has(row.dossier_json.schemaVersion)
-        ) {
+        const mapped = mapDossierRow(row);
+        const validation = validateDossierCacheCandidate({
+          record: mapped,
+          schemaVersion: row.dossier_json?.schemaVersion,
+          supportedSchemaVersions: SUPPORTED_SCHEMA_VERSIONS,
+          cacheKey,
+          subjectName: options?.subjectName ?? null,
+          subjectQuery: options?.subjectQuery ?? null,
+        });
+        if (!validation.accepted) {
           return null;
         }
-        const mapped = mapDossierRow(row);
-        putInMemoryStore(userId, mapped);
-        return mapped;
+        const safeRecord = sanitizeDossierAttributionRecord(mapped);
+        putInMemoryStore(userId, safeRecord);
+        return safeRecord;
       }
     } catch {
       // Fallback cleanly to in-memory store
@@ -218,7 +260,21 @@ export async function findFreshDossierByCacheKey(
       entry.record.cacheKey === cacheKey &&
       Date.parse(entry.record.updatedAt) >= cutoffMs
     ) {
-      return entry.record;
+      if (!isDossierRecordIdentityConsistent(entry.record)) return null;
+      if (
+        !isDossierIdentityCompatible({
+          record: entry.record,
+          targetName: options?.subjectName ?? null,
+          targetQuery: options?.subjectQuery ?? null,
+        })
+      ) {
+        return null;
+      }
+      const safeRecord = sanitizeDossierAttributionRecord(entry.record);
+      if (safeRecord !== entry.record) {
+        putInMemoryStore(userId, safeRecord);
+      }
+      return safeRecord;
     }
   }
 
@@ -274,9 +330,10 @@ export async function countDossiersInLast30Days(userId: string): Promise<{
 export async function upsertDossierForUser(
   userId: string,
   inputQuery: string,
-  dossier: LeadDossier,
+  rawDossier: LeadDossier,
   messages: ResearchChatMessage[]
 ): Promise<DossierHistoryRecord> {
+  const dossier = sanitizeDossierEmailAttribution(rawDossier);
   const nowIso = new Date().toISOString();
   const bestStatus = summarizeEmailStatus(dossier);
   const bestEmail = dossier.bestEmail?.email ?? null;

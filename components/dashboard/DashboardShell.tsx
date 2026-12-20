@@ -55,6 +55,11 @@ import {
 import type { RecentScanSummary } from "@/lib/radar/store";
 import { runStreamingScan } from "@/lib/radar/stream-client";
 import { extractAuthorFromLeadContext } from "@/lib/research/handoff";
+import {
+  isDossierIdentityCompatible,
+  isDossierRecordIdentityConsistent,
+  sanitizeDossierEmailAttribution,
+} from "@/lib/research/utils";
 import type {
   DossierHistoryRecord,
   LeadDossier,
@@ -82,6 +87,22 @@ import {
   type UnlockedPublicLead,
 } from "@/lib/radar/types";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+
+function doesDossierMatchCurrentTarget(
+  dossier: LeadDossier,
+  targetLabel: string
+): boolean {
+  const cleanLabel = targetLabel.split(/\s*[·|]\s*/)[0]?.trim() ?? "";
+  if (!cleanLabel) return true;
+  return isDossierIdentityCompatible({
+    record: {
+      fullName: dossier.fullName,
+      inputQuery: cleanLabel,
+      dossier,
+    },
+    targetQuery: cleanLabel,
+  });
+}
 
 export type DashboardViewTab =
   | "search"
@@ -1511,7 +1532,16 @@ export function DashboardShell({
             });
           } else if (event.type === "dossier") {
             receivedDossier = true;
-            setActiveDossier(event.dossier);
+            const safeIncoming = sanitizeDossierEmailAttribution(event.dossier);
+            if (
+              currentTargetLabel &&
+              !doesDossierMatchCurrentTarget(safeIncoming, currentTargetLabel)
+            ) {
+              // Reject a mismatched dossier hydration (another person's record)
+              setIsArtifactOpen(false);
+            } else {
+              setActiveDossier(safeIncoming);
+            }
             if (event.dossier.id) {
               setActiveDossierId(event.dossier.id);
               completedDossierId = event.dossier.id;
@@ -2502,8 +2532,20 @@ export function DashboardShell({
                 });
               }}
               onSelectDossier={(record) => {
+                if (
+                  !isDossierRecordIdentityConsistent(record) ||
+                  !isDossierIdentityCompatible({
+                    record,
+                    targetQuery: record.inputQuery,
+                  })
+                ) {
+                  return;
+                }
+                const safeRecordDossier = sanitizeDossierEmailAttribution(
+                  record.dossier
+                );
                 setActiveDossierId(record.id);
-                setActiveDossier(record.dossier);
+                setActiveDossier(safeRecordDossier);
                 setResearchMessages(record.messages);
                 setResearchSteps([]);
                 setResearchError(null);

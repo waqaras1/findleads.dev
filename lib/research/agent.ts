@@ -81,6 +81,7 @@ import type {
   LeadSocials,
   OutreachDraftPayload,
   RelationshipType,
+  ResearchCandidateOption,
   ResearchInput,
   ResearchSourceCitation,
   ResearchTracePlatform,
@@ -125,6 +126,13 @@ import {
   shouldAllowCorporateEmailGuessing,
   shouldKeepEmailForExplicitOrgContext,
   stripEmployerLegalSuffixes,
+  isEmailAlignedWithPerson,
+  getVerifiedHandlesForDossier,
+  getVerifiedDomainsForDossier,
+  sanitizeDossierEmailAttribution,
+  scopeTechStackToVerifiedDomain,
+  resolveTechStackProbeDomain,
+  extractDisambiguationCandidatesFromHits,
 } from "./utils.ts";
 import {
   classifySocialUrl,
@@ -353,16 +361,20 @@ export function sanitizeSynthesizedDossier(params: {
         .slice(0, 3)
     : verifiedDossier.outreachHooks;
 
-  return {
+  const sanitizedBase = sanitizeDossierEmailAttribution({
     ...verifiedDossier,
     bioSummary: cleanSummary,
     outreachHooks: hooks.length > 0 ? hooks : verifiedDossier.outreachHooks,
-    emails: verifiedDossier.emails,
-    bestEmail: verifiedDossier.bestEmail,
-    phone: verifiedDossier.phone,
-    whatsappUrl: verifiedDossier.whatsappUrl,
-    socials: verifiedDossier.socials,
-    sources: verifiedDossier.sources,
+  });
+
+  return {
+    ...sanitizedBase,
+    emails: sanitizedBase.emails,
+    bestEmail: sanitizedBase.bestEmail,
+    phone: sanitizedBase.phone,
+    whatsappUrl: sanitizedBase.whatsappUrl,
+    socials: sanitizedBase.socials,
+    sources: sanitizedBase.sources,
   };
 }
 
@@ -775,6 +787,10 @@ export interface ResearchPipelineDiagnostics {
   durationMs: number;
 }
 
+export interface DisambiguationCandidatesResult {
+  candidates: ResearchCandidateOption[];
+}
+
 export async function runLeadResearchWaterfall(params: {
   input: ResearchInput;
   onStep?: (step: ResearchTraceStep) => void;
@@ -788,6 +804,7 @@ export async function runLeadResearchWaterfall(params: {
   steps: ResearchTraceStep[];
   diagnostics?: ResearchPipelineDiagnostics;
   inferredCompanyName?: string | null;
+  disambiguationCandidates?: ResearchCandidateOption[];
 }> {
   const { input, onStep, trace } = params;
   const startedAt = Date.now();
@@ -2688,7 +2705,15 @@ export async function runLeadResearchWaterfall(params: {
     ...citations.map((c) => c.url),
   ]).slice(0, 2);
   const dnsFallbackDomain = !techStack
-    ? (companyDomain || personalDomainForOsint || "").toLowerCase().replace(/^www\./, "")
+    ? resolveTechStackProbeDomain({
+        companyDomain,
+        fullName,
+        candidateDomains: [
+          personalDomainForOsint,
+          socials.website,
+          ...discoveredPersonalSiteUrls,
+        ],
+      })
     : "";
 
   const [hubResults, podcastRes, ghCommitEmail, hnResultRaw, npmResultRaw, pypiResultsRaw, dnsFallbackResult] =
@@ -2759,7 +2784,11 @@ export async function runLeadResearchWaterfall(params: {
       mergedFallback.tools.length > 0 ||
       mergedFallback.dmarcPolicy
     ) {
-      techStack = mergedFallback;
+      techStack = scopeTechStackToVerifiedDomain(mergedFallback, {
+        companyDomain,
+        fullName,
+        socialsWebsite: socials.website,
+      });
     }
   }
   const hnResult = hnResultRaw as HackerNewsProfile | null;
@@ -3352,9 +3381,14 @@ export async function runLeadResearchWaterfall(params: {
     ];
     let stackDomain = "";
     try {
-      stackDomain = companyDomain
-        ? companyDomain.toLowerCase().replace(/^www\./, "")
-        : new URL(primarySiteUrl).hostname.toLowerCase().replace(/^www\./, "");
+      const primaryHost = new URL(primarySiteUrl)
+        .hostname.toLowerCase()
+        .replace(/^www\./, "");
+      stackDomain = resolveTechStackProbeDomain({
+        companyDomain,
+        fullName,
+        candidateDomains: [primaryHost, socials.website],
+      });
     } catch {
       stackDomain = "";
     }
@@ -3407,12 +3441,18 @@ export async function runLeadResearchWaterfall(params: {
           dnsStackRes,
           httpTools
         );
+        const scopedStack = scopeTechStackToVerifiedDomain(merged, {
+          companyDomain,
+          fullName,
+          socialsWebsite: socials.website,
+        });
         if (
-          merged.emailProvider ||
-          merged.tools.length > 0 ||
-          merged.dmarcPolicy
+          scopedStack &&
+          (scopedStack.emailProvider ||
+            scopedStack.tools.length > 0 ||
+            scopedStack.dmarcPolicy)
         ) {
-          techStack = merged;
+          techStack = scopedStack;
         }
       }
     }
@@ -3999,6 +4039,36 @@ export async function runLeadResearchWaterfall(params: {
     waterfallResult.bestEmail = ranked[0] ?? waterfallResult.bestEmail;
   }
 
+  // Per-person email attribution guard: never promote another person's mailbox
+  // (e.g. a colleague at the same org) into the primary WORK EMAIL slot.
+  {
+    const verifiedHandles = getVerifiedHandlesForDossier({
+      fullName,
+      alternateNames,
+      socials,
+    });
+    const verifiedDomains = getVerifiedDomainsForDossier({
+      fullName,
+      companyDomain,
+      socials,
+    });
+    const alignedEmails = waterfallResult.emails.filter((entry) =>
+      isEmailAlignedWithPerson({
+        email: entry.email,
+        fullName,
+        companyDomain,
+        verifiedDomains,
+        verifiedHandles,
+      }).aligned
+    );
+    waterfallResult.emails = alignedEmails;
+    waterfallResult.bestEmail = waterfallResult.bestEmail
+      ? alignedEmails.find((entry) =>
+          isSameEmailIdentity(entry.email, waterfallResult.bestEmail!.email)
+        ) ?? alignedEmails[0] ?? null
+      : alignedEmails[0] ?? null;
+  }
+
   const emailSkippedForFreelancer =
     !waterfallResult.bestEmail &&
     !allowCorporateGuessing &&
@@ -4533,6 +4603,13 @@ export async function runLeadResearchWaterfall(params: {
     durationMs: diagnostics.durationMs,
   });
 
+  const disambiguationCandidates = extractDisambiguationCandidatesFromHits({
+    hits: allSerperResults.flatMap((bundle) => bundle.hits),
+    targetName: fullName || hints.nameHint || null,
+    orgHint: companyName || anchor.companyName || null,
+    orgDomain: companyDomain || null,
+  });
+
   return {
     ambiguous: false,
     clarifyingQuestion: null,
@@ -4545,6 +4622,9 @@ export async function runLeadResearchWaterfall(params: {
     diagnostics,
     inferredCompanyName:
       anchor.companyInferred ? anchor.companyName ?? companyName : null,
+    ...(disambiguationCandidates.length >= 2
+      ? { disambiguationCandidates }
+      : {}),
   };
 }
 

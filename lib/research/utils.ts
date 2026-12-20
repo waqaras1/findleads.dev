@@ -1,10 +1,12 @@
 import { isPlausiblePersonName } from "./person-name.ts";
 import type {
+  BestEmailSummaryStatus,
   DiscoveredEmail,
   DossierHistoryRecord,
   LeadDossier,
   LeadSocials,
   OutreachDraftPayload,
+  ResearchCandidateOption,
   ResearchSourceCitation,
 } from "./types.ts";
 
@@ -2506,4 +2508,781 @@ export function shouldRetryWithNameOnlySearch(params: {
   if (!company) return false;
   if (params.verifiedSourceCount > 0) return false;
   return !params.prompt.toLowerCase().includes(company.toLowerCase());
+}
+
+
+export type EmailAlignmentReason =
+  | "no_person"
+  | "name_token_match"
+  | "verified_handle_match"
+  | "verified_domain"
+  | "generic_role"
+  | "mismatched_other_person"
+  | "unparseable";
+
+export interface EmailPersonAlignment {
+  aligned: boolean;
+  quarantined: boolean;
+  reason: EmailAlignmentReason;
+}
+
+function normalizeIdentityText(raw: string | null | undefined): string {
+  return (raw ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+function getIdentityNameTokens(fullName: string | null | undefined): string[] {
+  const parsed = normalizePersonSearchName(fullName ?? "").cleanFullName;
+  const working = parsed || (fullName ?? "");
+  return working
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 2);
+}
+
+function normalizeHostValue(raw: string | null | undefined): string {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (!clean) return "";
+  try {
+    return new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`)
+      .hostname.toLowerCase()
+      .replace(/^www\./, "");
+  } catch {
+    return clean
+      .replace(/^https?:\/\//, "")
+      .replace(/^www\./, "")
+      .split(/[/?#]/)[0] ?? "";
+  }
+}
+
+function extractHandleTokensFromUrl(
+  url: string | null | undefined,
+  kind: "x" | "github" | "linkedin" | "reddit" | "bluesky"
+): string[] {
+  if (!url) return [];
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (kind === "linkedin" && host.includes("linkedin.com")) {
+      if (segments[0]?.toLowerCase() === "in" && segments[1]) {
+        return [segments[1]];
+      }
+      return [];
+    }
+    if (kind === "github" && host.includes("github.com") && segments[0]) {
+      return [segments[0]];
+    }
+    if ((kind === "x" && (host === "x.com" || host === "twitter.com")) && segments[0]) {
+      return [segments[0].replace(/^@/, "")];
+    }
+    if (kind === "reddit" && host.includes("reddit.com")) {
+      if ((segments[0]?.toLowerCase() === "u" || segments[0]?.toLowerCase() === "user") && segments[1]) {
+        return [segments[1]];
+      }
+      return [];
+    }
+    if (kind === "bluesky" && host.includes("bsky.app") && segments[0] === "profile" && segments[1]) {
+      return [segments[1].replace(/\.bsky\.social$/i, "")];
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
+export function getVerifiedHandlesForDossier(
+  dossier: Pick<LeadDossier, "fullName" | "alternateNames" | "socials"> | null | undefined
+): string[] {
+  if (!dossier) return [];
+  const handles = new Set<string>();
+  const add = (raw: string | null | undefined) => {
+    const clean = normalizeIdentityText(raw ?? "");
+    if (clean.length >= 3) handles.add(clean);
+  };
+  for (const alt of dossier.alternateNames ?? []) add(alt);
+  const socials = dossier.socials ?? {};
+  for (const token of extractHandleTokensFromUrl(socials.x, "x")) add(token);
+  for (const token of extractHandleTokensFromUrl(socials.github, "github")) add(token);
+  for (const token of extractHandleTokensFromUrl(socials.linkedin, "linkedin")) add(token);
+  for (const token of extractHandleTokensFromUrl(socials.reddit, "reddit")) add(token);
+  for (const token of extractHandleTokensFromUrl(socials.bluesky, "bluesky")) add(token);
+  return [...handles];
+}
+
+export function getVerifiedDomainsForDossier(
+  dossier: Pick<LeadDossier, "fullName" | "companyDomain" | "socials"> | null | undefined
+): string[] {
+  if (!dossier) return [];
+  const domains = new Set<string>();
+  const companyHost = normalizeHostValue(dossier.companyDomain);
+  if (
+    companyHost &&
+    !isMarketplaceOrPlatformDomain(companyHost) &&
+    !isDirectorySubdomainHost(companyHost) &&
+    !isSocialPlatformDomain(companyHost)
+  ) {
+    domains.add(companyHost);
+  }
+  const siteHost = normalizeHostValue(dossier.socials?.website);
+  if (
+    siteHost &&
+    isPersonalWebsiteHostForPerson(siteHost, dossier.fullName) &&
+    !isMarketplaceOrPlatformDomain(siteHost) &&
+    !isDirectorySubdomainHost(siteHost)
+  ) {
+    domains.add(siteHost);
+  }
+  return [...domains];
+}
+
+export function isEmailAlignedWithPerson(params: {
+  email?: string | null;
+  fullName?: string | null;
+  companyDomain?: string | null;
+  verifiedDomains?: Array<string | null | undefined>;
+  verifiedHandles?: Array<string | null | undefined>;
+}): EmailPersonAlignment {
+  const email = (params.email ?? "").trim().toLowerCase();
+  const atIndex = email.indexOf("@");
+  if (atIndex <= 0 || atIndex === email.length - 1) {
+    return { aligned: false, quarantined: true, reason: "unparseable" };
+  }
+  const local = email.slice(0, atIndex);
+  const domain = email.slice(atIndex + 1).replace(/^www\./, "");
+  const localCompact = normalizeIdentityText(local);
+  const domainCompact = normalizeIdentityText(domain);
+  const isGeneric = isGenericRoleEmail(email);
+
+  const verifiedDomains = new Set<string>();
+  for (const raw of [params.companyDomain, ...(params.verifiedDomains ?? [])]) {
+    const host = normalizeHostValue(raw ?? "");
+    if (host) verifiedDomains.add(host);
+  }
+  const domainVerified = [...verifiedDomains].some(
+    (candidate) => domain === candidate || domain.endsWith(`.${candidate}`)
+  );
+
+  const verifiedHandles = (params.verifiedHandles ?? [])
+    .map((handle) => normalizeIdentityText(handle ?? ""))
+    .filter((handle) => handle.length >= 3);
+  if (
+    verifiedHandles.some(
+      (handle) => localCompact.includes(handle) || domainCompact.includes(handle)
+    )
+  ) {
+    return { aligned: true, quarantined: false, reason: "verified_handle_match" };
+  }
+
+  const tokens = getIdentityNameTokens(params.fullName);
+  if (tokens.length === 0) {
+    if (isGeneric && !domainVerified) {
+      return { aligned: false, quarantined: true, reason: "generic_role" };
+    }
+    return { aligned: true, quarantined: false, reason: "no_person" };
+  }
+
+  if (tokens.length === 1) {
+    const only = tokens[0];
+    if (
+      (only.length >= 3 &&
+        (localCompact.includes(only) || domainCompact.includes(only)))
+    ) {
+      return { aligned: true, quarantined: false, reason: "name_token_match" };
+    }
+    if (isGeneric && domainVerified) {
+      return { aligned: true, quarantined: false, reason: "verified_domain" };
+    }
+    return {
+      aligned: false,
+      quarantined: true,
+      reason: isGeneric ? "generic_role" : "mismatched_other_person",
+    };
+  }
+
+  const first = tokens[0];
+  const last = tokens[tokens.length - 1];
+  const fullCompact = `${first}${last}`;
+  const initialLast = `${first[0]}${last}`;
+  const candidateMatchesName = (candidate: string): boolean => {
+    if (!candidate) return false;
+    if (
+      (fullCompact.length >= 5 && candidate.includes(fullCompact)) ||
+      (initialLast.length >= 4 && candidate.includes(initialLast))
+    ) {
+      return true;
+    }
+    const candidateParts = candidate.split(/[^a-z0-9]+/).filter(Boolean);
+    if (
+      candidateParts.some((part) =>
+        tokens.some(
+          (token) =>
+            part === token ||
+            (token.length >= 3 && areNameTokensFuzzyMatch(token, part))
+        )
+      )
+    ) {
+      return true;
+    }
+    return tokens.some(
+      (token) => token.length >= 3 && candidate.includes(token)
+    );
+  };
+
+  if (candidateMatchesName(localCompact) || candidateMatchesName(domainCompact)) {
+    return { aligned: true, quarantined: false, reason: "name_token_match" };
+  }
+  if (isGeneric && domainVerified) {
+    return { aligned: true, quarantined: false, reason: "verified_domain" };
+  }
+  return {
+    aligned: false,
+    quarantined: true,
+    reason: isGeneric ? "generic_role" : "mismatched_other_person",
+  };
+}
+
+export function isBioAlignedWithPerson(params: {
+  fullName?: string | null;
+  bio?: string | null;
+}): boolean {
+  const bio = (params.bio ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const tokens = getIdentityNameTokens(params.fullName);
+  if (!bio || tokens.length === 0) return true;
+  const bioCompact = normalizeIdentityText(bio);
+  if (tokens.length === 1) {
+    const only = tokens[0];
+    return only.length < 3 || bioCompact.includes(only);
+  }
+  const first = tokens[0];
+  const last = tokens[tokens.length - 1];
+  const bioWords = bio.split(/[^a-z0-9]+/).filter(Boolean);
+  const matchesToken = (token: string) =>
+    token.length >= 3 &&
+    bioWords.some(
+      (word) => word === token || areNameTokensFuzzyMatch(token, word)
+    );
+  if (matchesToken(first) || matchesToken(last)) return true;
+  const fullCompact = `${first}${last}`;
+  if (fullCompact.length >= 5 && bioCompact.includes(fullCompact)) return true;
+  const initialLast = `${first[0]}${last}`;
+  if (initialLast.length >= 4 && bioCompact.includes(initialLast)) return true;
+  return false;
+}
+
+export function areDossierSourcesAlignedWithPerson(params: {
+  fullName?: string | null;
+  sources?: ResearchSourceCitation[] | null;
+  companyName?: string | null;
+  companyDomain?: string | null;
+  socials?: LeadSocials | null;
+}): boolean {
+  const sources = params.sources ?? [];
+  const tokens = getIdentityNameTokens(params.fullName);
+  if (sources.length === 0 || tokens.length === 0) return true;
+  const fullName = params.fullName ?? "";
+  const employerCompact = normalizeIdentityText(
+    stripEmployerLegalSuffixes(params.companyName ?? "") ||
+      (params.companyName ?? "")
+  );
+  const domainHost = normalizeHostValue(params.companyDomain);
+  for (const source of sources) {
+    const text = `${source.title ?? ""} ${source.url ?? ""}`;
+    if (matchesTargetPersonName(text, [fullName])) return true;
+    const host = normalizeHostValue(source.url);
+    if (domainHost && host && (host === domainHost || host.endsWith(`.${domainHost}`))) {
+      return true;
+    }
+    if (employerCompact.length >= 4 && normalizeIdentityText(text).includes(employerCompact)) {
+      return true;
+    }
+    if (params.socials) {
+      const socialValues = Object.values(params.socials).filter(
+        (value): value is string => typeof value === "string" && value.length > 0
+      );
+      if (socialValues.some((value) => source.url === value)) return true;
+    }
+  }
+  return false;
+}
+
+export interface DossierVerificationResult {
+  needsReview: boolean;
+  bioAligned: boolean;
+  sourceAligned: boolean;
+  quarantinedEmails: DiscoveredEmail[];
+  reasons: string[];
+}
+
+export function evaluateDossierVerification(
+  dossier: LeadDossier | null | undefined
+): DossierVerificationResult {
+  if (!dossier) {
+    return {
+      needsReview: false,
+      bioAligned: true,
+      sourceAligned: true,
+      quarantinedEmails: [],
+      reasons: [],
+    };
+  }
+  const tokens = getIdentityNameTokens(dossier.fullName);
+  if (tokens.length === 0) {
+    return {
+      needsReview: false,
+      bioAligned: true,
+      sourceAligned: true,
+      quarantinedEmails: [],
+      reasons: [],
+    };
+  }
+  const verifiedHandles = getVerifiedHandlesForDossier(dossier);
+  const verifiedDomains = getVerifiedDomainsForDossier(dossier);
+  const allEmails: DiscoveredEmail[] = [...(dossier.emails ?? [])];
+  if (
+    dossier.bestEmail &&
+    !allEmails.some((entry) => isSameEmailIdentity(entry.email, dossier.bestEmail!.email))
+  ) {
+    allEmails.unshift(dossier.bestEmail);
+  }
+  const quarantinedEmails = allEmails.filter(
+    (entry) =>
+      !isEmailAlignedWithPerson({
+        email: entry.email,
+        fullName: dossier.fullName,
+        companyDomain: dossier.companyDomain,
+        verifiedDomains,
+        verifiedHandles,
+      }).aligned
+  );
+  const bioAligned = isBioAlignedWithPerson({
+    fullName: dossier.fullName,
+    bio: dossier.bioSummary,
+  });
+  const sourceAligned = areDossierSourcesAlignedWithPerson({
+    fullName: dossier.fullName,
+    sources: dossier.sources,
+    companyName: dossier.companyName,
+    companyDomain: dossier.companyDomain,
+    socials: dossier.socials,
+  });
+  const reasons: string[] = [];
+  if (!bioAligned) reasons.push("bio_mismatch");
+  if (!sourceAligned) reasons.push("source_mismatch");
+  if (quarantinedEmails.length > 0) reasons.push("email_mismatch");
+  return {
+    needsReview: reasons.length > 0,
+    bioAligned,
+    sourceAligned,
+    quarantinedEmails,
+    reasons,
+  };
+}
+
+function buildSafeAlignedBio(dossier: LeadDossier): string {
+  const name = dossier.fullName?.trim() || "";
+  const role = dossier.headline?.trim() || "";
+  const org = dossier.companyName?.trim() || dossier.companyDomain?.trim() || "";
+  if (name && role && org && !role.toLowerCase().includes(org.toLowerCase())) {
+    return `${name} is ${role} at ${org}.`;
+  }
+  if (name && (role || org)) {
+    return `${name} — ${role || org}.`;
+  }
+  if (name) {
+    return `${name} is a verified public profile.`;
+  }
+  return dossier.bioSummary;
+}
+
+export function isTechStackScopedToVerifiedDomain(
+  techStack: LeadDossier["techStack"] | null | undefined,
+  params: {
+    companyDomain?: string | null;
+    fullName?: string | null;
+    socialsWebsite?: string | null;
+  }
+): boolean {
+  if (!techStack || typeof techStack.domain !== "string") return false;
+  const domain = normalizeHostValue(techStack.domain);
+  if (!domain || !domain.includes(".")) return false;
+  if (isMarketplaceOrPlatformDomain(domain) || isDirectorySubdomainHost(domain) || isSocialPlatformDomain(domain)) {
+    return false;
+  }
+  const companyHost = normalizeHostValue(params.companyDomain);
+  if (companyHost && domain === companyHost) return true;
+  const siteHost = normalizeHostValue(params.socialsWebsite);
+  if (
+    siteHost &&
+    domain === siteHost &&
+    isPersonalWebsiteHostForPerson(domain, params.fullName)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveTechStackProbeDomain(params: {
+  companyDomain?: string | null;
+  fullName?: string | null;
+  candidateDomains?: Array<string | null | undefined>;
+}): string {
+  const companyHost = normalizeHostValue(params.companyDomain);
+  if (
+    companyHost &&
+    companyHost.includes(".") &&
+    !isMarketplaceOrPlatformDomain(companyHost) &&
+    !isDirectorySubdomainHost(companyHost) &&
+    !isSocialPlatformDomain(companyHost) &&
+    !isFreeEmailDomain(`probe@${companyHost}`)
+  ) {
+    return companyHost;
+  }
+  for (const raw of params.candidateDomains ?? []) {
+    const host = normalizeHostValue(raw);
+    if (
+      !host ||
+      !host.includes(".") ||
+      isMarketplaceOrPlatformDomain(host) ||
+      isDirectorySubdomainHost(host) ||
+      isSocialPlatformDomain(host) ||
+      isFreeEmailDomain(`probe@${host}`)
+    ) {
+      continue;
+    }
+    if (isPersonalWebsiteHostForPerson(host, params.fullName)) {
+      return host;
+    }
+  }
+  return "";
+}
+
+export function scopeTechStackToVerifiedDomain(
+  techStack: LeadDossier["techStack"] | null | undefined,
+  params: {
+    companyDomain?: string | null;
+    fullName?: string | null;
+    socialsWebsite?: string | null;
+  }
+): NonNullable<LeadDossier["techStack"]> | null {
+  if (!techStack) return null;
+  return isTechStackScopedToVerifiedDomain(techStack, params) ? techStack : null;
+}
+
+export function sanitizeDossierEmailAttribution(dossier: LeadDossier): LeadDossier {
+  const verifiedHandles = getVerifiedHandlesForDossier(dossier);
+  const verifiedDomains = getVerifiedDomainsForDossier(dossier);
+  const isAligned = (email: string) =>
+    isEmailAlignedWithPerson({
+      email,
+      fullName: dossier.fullName,
+      companyDomain: dossier.companyDomain,
+      verifiedDomains,
+      verifiedHandles,
+    }).aligned;
+
+  const originalEmails = dossier.emails ?? [];
+  const emails = originalEmails.filter((entry) => isAligned(entry.email));
+  const originalBest = dossier.bestEmail ?? null;
+  const originalBestAligned = originalBest ? isAligned(originalBest.email) : false;
+  let bestEmail: DiscoveredEmail | null = originalBestAligned ? originalBest : null;
+  if (!bestEmail) {
+    bestEmail = emails.find((entry) => !entry.isGeneric) ?? emails[0] ?? null;
+  }
+  const bestChanged =
+    (originalBest?.email ?? null) !== (bestEmail?.email ?? null) ||
+    (originalBest?.status ?? null) !== (bestEmail?.status ?? null);
+
+  let next: LeadDossier = dossier;
+  if (emails.length !== originalEmails.length || bestChanged) {
+    next = { ...next, emails, bestEmail };
+  }
+
+  const bioAligned = isBioAlignedWithPerson({
+    fullName: dossier.fullName,
+    bio: next.bioSummary,
+  });
+  if (!bioAligned) {
+    next = { ...next, bioSummary: buildSafeAlignedBio(next) };
+  }
+
+  if (
+    next.techStack &&
+    !isTechStackScopedToVerifiedDomain(next.techStack, {
+      companyDomain: next.companyDomain,
+      fullName: next.fullName,
+      socialsWebsite: next.socials?.website,
+    })
+  ) {
+    next = { ...next, techStack: null };
+  }
+
+  return next;
+}
+
+export function sanitizeDossierAttributionRecord(
+  record: DossierHistoryRecord
+): DossierHistoryRecord {
+  const dossier = sanitizeDossierEmailAttribution(record.dossier);
+  const best = dossier.bestEmail;
+  const bestEmail = best?.email ?? null;
+  const bestEmailStatus: BestEmailSummaryStatus =
+    best && best.status !== "invalid" ? best.status : "not_found";
+  if (
+    dossier === record.dossier &&
+    record.bestEmail === bestEmail &&
+    record.bestEmailStatus === bestEmailStatus
+  ) {
+    return record;
+  }
+  return {
+    ...record,
+    bestEmail,
+    bestEmailStatus,
+    dossier,
+  };
+}
+
+export function extractTargetPersonNameFromQuery(
+  query: string | null | undefined
+): string | null {
+  let clean = (query ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  clean = clean
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b/gi, " ")
+    .replace(/(?:^|\s)@[a-zA-Z0-9_]{2,30}\b/g, " ")
+    .replace(
+      /^(?:tell\s+me\s+about|research|find|lookup|look\s+up|who\s+is|enrich)\s+(?:contact\s+(?:for|on)\s+)?/i,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return null;
+  const firstSegment =
+    clean
+      .split(/\s*(?:,|\||·|\s[-–—/]\s|\s+(?:at|from|of|@)\s+|\()\s*/i)[0]
+      ?.replace(/\b(?:linkedin|email|contact|company|domain)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim() ?? "";
+  if (!firstSegment) return null;
+  const normalized =
+    normalizePersonSearchName(firstSegment).cleanFullName || firstSegment;
+  if (isPlausiblePersonName(normalized)) return normalized;
+  const words = normalized.split(/\s+/).filter(Boolean);
+  for (const count of [2, 3]) {
+    if (words.length < count) continue;
+    const slice = words.slice(0, count).join(" ");
+    if (isPlausiblePersonName(slice)) return slice;
+  }
+  return null;
+}
+
+export function doesDossierMatchTargetQuery(
+  dossier:
+    | Pick<LeadDossier, "fullName" | "companyDomain" | "companyName">
+    | null
+    | undefined,
+  queryOrLabel: string | null | undefined
+): boolean {
+  if (!dossier) return false;
+  const targetName = extractTargetPersonNameFromQuery(queryOrLabel);
+  if (!targetName) return true;
+  const dossierName = dossier.fullName?.trim() ?? "";
+  if (!dossierName || isPlaceholderIdentityValue(dossierName)) return false;
+  return matchesTargetPersonName(dossierName, [targetName]);
+}
+
+export function isDossierIdentityCompatible(params: {
+  record: Pick<DossierHistoryRecord, "fullName" | "inputQuery" | "dossier">;
+  targetName?: string | null;
+  targetQuery?: string | null;
+}): boolean {
+  const recordDossierName = params.record.dossier?.fullName?.trim() || null;
+  const recordName = params.record.fullName?.trim() || recordDossierName;
+  const queryName = extractTargetPersonNameFromQuery(params.record.inputQuery);
+
+  if (
+    params.record.fullName &&
+    recordDossierName &&
+    !matchesTargetPersonName(recordDossierName, [params.record.fullName])
+  ) {
+    return false;
+  }
+  if (recordName && queryName && !matchesTargetPersonName(recordName, [queryName])) {
+    return false;
+  }
+
+  const expected =
+    (params.targetName && params.targetName.trim()) ||
+    extractTargetPersonNameFromQuery(params.targetQuery);
+  if (!expected) return true;
+  if (!recordName || isPlaceholderIdentityValue(recordName)) return false;
+  return matchesTargetPersonName(recordName, [expected]);
+}
+
+export function isDossierRecordIdentityConsistent(
+  record: Pick<DossierHistoryRecord, "fullName" | "inputQuery" | "dossier">
+): boolean {
+  return isDossierIdentityCompatible({ record });
+}
+
+export function isSupportedDossierSchemaVersion(
+  version: unknown,
+  supportedVersions: ReadonlySet<number>
+): boolean {
+  return typeof version === "number" && supportedVersions.has(version);
+}
+
+export function validateDossierCacheCandidate(params: {
+  record: DossierHistoryRecord;
+  schemaVersion?: number | null;
+  supportedSchemaVersions: ReadonlySet<number>;
+  cacheKey: string;
+  subjectName?: string | null;
+  subjectQuery?: string | null;
+}): { accepted: boolean; reason?: string } {
+  if (
+    !isSupportedDossierSchemaVersion(
+      params.schemaVersion,
+      params.supportedSchemaVersions
+    )
+  ) {
+    return { accepted: false, reason: "schema_unsupported" };
+  }
+  if (params.record.cacheKey !== params.cacheKey) {
+    return { accepted: false, reason: "cache_key_mismatch" };
+  }
+  if (!isDossierRecordIdentityConsistent(params.record)) {
+    return { accepted: false, reason: "record_identity_inconsistent" };
+  }
+  if (
+    !isDossierIdentityCompatible({
+      record: params.record,
+      targetName: params.subjectName,
+      targetQuery: params.subjectQuery,
+    })
+  ) {
+    return { accepted: false, reason: "subject_identity_mismatch" };
+  }
+  return { accepted: true };
+}
+
+export function extractDisambiguationCandidatesFromHits(params: {
+  hits: Array<{ title: string; link: string; snippet: string }>;
+  targetName?: string | null;
+  orgHint?: string | null;
+  orgDomain?: string | null;
+}): ResearchCandidateOption[] {
+  const hits = params.hits ?? [];
+  if (hits.length === 0) return [];
+  const target =
+    normalizePersonSearchName(params.targetName ?? "").cleanFullName ||
+    (params.targetName ?? "").trim();
+  const orgText = `${params.orgHint ?? ""} ${params.orgDomain ?? ""}`.trim();
+  const orgLower = orgText.toLowerCase();
+  const orgDomainHost = normalizeHostValue(params.orgDomain);
+  const orgTokens = orgLower
+    .split(/[^a-z0-9]+/)
+    .filter(
+      (token) =>
+        token.length >= 2 &&
+        !["the", "and", "inc", "llc", "ltd", "corp", "group", "ventures", "capital", "labs", "com"].includes(token)
+    );
+  const results: ResearchCandidateOption[] = [];
+  const seen = new Set<string>();
+
+  for (const hit of hits) {
+    const link = (hit.link ?? "").trim();
+    if (!link) continue;
+    let host = "";
+    let pathname = "";
+    try {
+      const parsed = new URL(link);
+      host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      pathname = parsed.pathname;
+    } catch {
+      continue;
+    }
+    const isSocialHost = /(?:linkedin\.com|x\.com|twitter\.com|github\.com|instagram\.com|facebook\.com|youtube\.com|tiktok\.com)$/i.test(
+      host
+    );
+    if (
+      isDirectorySubdomainHost(host) ||
+      (isMarketplaceOrPlatformDomain(host) && !isSocialHost)
+    ) {
+      continue;
+    }
+    const titleClean = (hit.title ?? "")
+      .replace(/\s*\|\s*(?:LinkedIn|Twitter|X|GitHub|YouTube)\s*$/i, "")
+      .trim();
+    const lead = (titleClean.split(/\s*(?:[-–—|·])\s*/)[0] ?? "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const fullName = normalizePersonSearchName(lead).cleanFullName || lead;
+    if (!isPlausiblePersonName(fullName)) continue;
+
+    const hitHay = `${hit.title ?? ""} ${hit.snippet ?? ""} ${link}`;
+    const hitHayLower = hitHay.toLowerCase();
+    const relatesToOrg =
+      orgTokens.length > 0 &&
+      (orgTokens.some((token) => hitHayLower.includes(token)) ||
+        (orgDomainHost ? hitHayLower.includes(orgDomainHost) : false));
+    const relatesToTarget =
+      Boolean(target) &&
+      (matchesTargetPersonName(hitHay, [target]) ||
+        fullName.toLowerCase() === target.toLowerCase());
+    if (orgTokens.length > 0 && !relatesToOrg) continue;
+    if (!relatesToOrg && !relatesToTarget) continue;
+
+    const linkedinSlug = host.includes("linkedin.com")
+      ? pathname.match(/\/in\/([^/?#]+)/i)?.[1]?.toLowerCase() ?? null
+      : null;
+    const key = linkedinSlug
+      ? `li:${linkedinSlug}`
+      : `name:${fullName.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const headline =
+      titleClean.includes(" - ") || titleClean.includes(" – ") || titleClean.includes(" — ")
+        ? titleClean.split(/\s+[-–—]\s+/).slice(1).join(" - ").slice(0, 96)
+        : null;
+    const derivedDomain = !isSocialHost && host.includes(".") ? host : null;
+    const companyDomain =
+      derivedDomain && !isDirectorySubdomainHost(derivedDomain)
+        ? derivedDomain
+        : orgDomainHost || null;
+    const orgLabel = params.orgHint?.trim() || null;
+    const displayPrompt = orgLabel ? `${fullName} · ${orgLabel}` : fullName;
+    results.push({
+      id: `cand-${results.length + 1}`,
+      fullName,
+      headline,
+      companyName: orgLabel,
+      companyDomain: companyDomain || null,
+      bioSnippet:
+        (hit.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 160) || null,
+      profileUrl: linkedinSlug
+        ? `https://www.linkedin.com/in/${linkedinSlug}`
+        : link,
+      platform: linkedinSlug
+        ? "linkedin"
+        : host.includes("github.com")
+          ? "github"
+          : host === "x.com" || host === "twitter.com"
+            ? "x"
+            : "website",
+      selectPrompt: displayPrompt,
+      displayPrompt,
+    });
+    if (results.length >= 4) break;
+  }
+
+  return results;
 }

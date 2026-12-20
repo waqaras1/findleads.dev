@@ -55,6 +55,17 @@ import {
   sanitizeEmailHonestyInBrief,
   sanitizeLeadHeadline,
   shouldAllowCorporateEmailGuessing,
+  isEmailAlignedWithPerson,
+  sanitizeDossierEmailAttribution,
+  validateDossierCacheCandidate,
+  isDossierIdentityCompatible,
+  isDossierRecordIdentityConsistent,
+  isBioAlignedWithPerson,
+  evaluateDossierVerification,
+  scopeTechStackToVerifiedDomain,
+  isTechStackScopedToVerifiedDomain,
+  resolveTechStackProbeDomain,
+  extractDisambiguationCandidatesFromHits,
 } from "./utils.ts";
 import {
   canResearchLeadAuthor,
@@ -3684,4 +3695,339 @@ test("waterfall keeps one top catch_all pattern, drops invalid emails, and prese
   assert.equal(failed.bestEmail?.email, "waqar@botraai.com");
   assert.equal(failed.bestEmail?.status, "pattern");
   assert.match(failed.bestEmail?.source ?? "", /MX/i);
+});
+
+
+const REGRESSION_SUPPORTED_SCHEMAS = new Set([9]);
+
+function makeJakaDossier(overrides: Partial<LeadDossier> = {}): LeadDossier {
+  return {
+    cacheKey: "v7:person:jaka bavdek|8x.social",
+    fullName: "Jaka Bavdek",
+    headline: "Founder at 8x",
+    companyName: "8x",
+    companyDomain: "8x.social",
+    location: null,
+    bioSummary: "Jaka Bavdek is Founder at 8x.",
+    emails: [],
+    bestEmail: null,
+    socials: { linkedin: "https://www.linkedin.com/in/jaka-bavdek" },
+    recentSignals: [],
+    outreachHooks: [],
+    sources: [
+      {
+        title: "Jaka Bavdek - Founder at 8x | LinkedIn",
+        url: "https://www.linkedin.com/in/jaka-bavdek",
+        kind: "linkedin",
+      },
+    ],
+    updatedAt: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("homonym/colleague email quarantine keeps another person's mailbox out of WORK EMAIL", async () => {
+  const chirag = {
+    email: "chirag.gupta@8xventures.co",
+    status: "public" as const,
+    source: "Company website",
+    sourceUrl: "https://8x.social/team",
+    isGeneric: false,
+  };
+  const jaka = {
+    email: "jaka@8x.social",
+    status: "public" as const,
+    source: "Company website",
+    sourceUrl: "https://8x.social/team",
+    isGeneric: false,
+  };
+
+  assert.equal(
+    isEmailAlignedWithPerson({
+      email: chirag.email,
+      fullName: "Jaka Bavdek",
+      companyDomain: "8x.social",
+    }).aligned,
+    false
+  );
+  assert.equal(
+    isEmailAlignedWithPerson({
+      email: jaka.email,
+      fullName: "Jaka Bavdek",
+      companyDomain: "8x.social",
+    }).aligned,
+    true
+  );
+
+  const sanitized = sanitizeDossierEmailAttribution(
+    makeJakaDossier({
+      emails: [chirag, jaka],
+      bestEmail: chirag,
+    })
+  );
+  assert.equal(sanitized.bestEmail?.email, "jaka@8x.social");
+  assert.equal(sanitized.emails.some((e) => e.email === chirag.email), false);
+
+  const colleagueOnly = sanitizeDossierEmailAttribution(
+    makeJakaDossier({
+      emails: [chirag],
+      bestEmail: chirag,
+    })
+  );
+  assert.equal(colleagueOnly.bestEmail, null);
+  assert.equal(colleagueOnly.emails.length, 0);
+
+  const waterfallRes = await runEmailDiscoveryWaterfall({
+    companyDomain: null,
+    fullName: "Jaka Bavdek",
+    initialEmails: [chirag, jaka],
+    icypeasFn: async () => null,
+  });
+  assert.equal(waterfallRes.bestEmail?.email, "jaka@8x.social");
+  assert.equal(
+    waterfallRes.emails.some((e) => e.email === chirag.email),
+    false
+  );
+});
+
+test("cache mismatch rejection enforces schema, cache key, and subject identity", () => {
+  const dossier = makeJakaDossier();
+  const record: DossierHistoryRecord = {
+    id: "d1",
+    cacheKey: dossier.cacheKey,
+    inputQuery: "Jaka Bavdek · 8x",
+    fullName: "Jaka Bavdek",
+    headline: dossier.headline,
+    companyName: dossier.companyName,
+    companyDomain: dossier.companyDomain,
+    location: null,
+    summary: dossier.bioSummary,
+    bestEmail: null,
+    bestEmailStatus: "not_found",
+    dossier,
+    messages: [],
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  };
+
+  assert.equal(isDossierRecordIdentityConsistent(record), true);
+  assert.equal(
+    isDossierIdentityCompatible({ record, targetName: "Jaka Bavdek" }),
+    true
+  );
+  assert.equal(
+    isDossierIdentityCompatible({ record, targetName: "Chirag Gupta" }),
+    false
+  );
+
+  const accepted = validateDossierCacheCandidate({
+    record,
+    schemaVersion: 9,
+    supportedSchemaVersions: REGRESSION_SUPPORTED_SCHEMAS,
+    cacheKey: dossier.cacheKey,
+    subjectName: "Jaka Bavdek",
+    subjectQuery: "Jaka Bavdek, 8x",
+  });
+  assert.equal(accepted.accepted, true);
+
+  const wrongSubject = validateDossierCacheCandidate({
+    record,
+    schemaVersion: 9,
+    supportedSchemaVersions: REGRESSION_SUPPORTED_SCHEMAS,
+    cacheKey: dossier.cacheKey,
+    subjectName: "Chirag Gupta",
+    subjectQuery: "Chirag Gupta, 8x",
+  });
+  assert.equal(wrongSubject.accepted, false);
+  assert.equal(wrongSubject.reason, "subject_identity_mismatch");
+
+  const oldSchema = validateDossierCacheCandidate({
+    record,
+    schemaVersion: 7,
+    supportedSchemaVersions: REGRESSION_SUPPORTED_SCHEMAS,
+    cacheKey: dossier.cacheKey,
+    subjectName: "Jaka Bavdek",
+  });
+  assert.equal(oldSchema.accepted, false);
+  assert.equal(oldSchema.reason, "schema_unsupported");
+
+  const wrongKey = validateDossierCacheCandidate({
+    record,
+    schemaVersion: 9,
+    supportedSchemaVersions: REGRESSION_SUPPORTED_SCHEMAS,
+    cacheKey: "v7:person:chirag gupta|8x.social",
+    subjectName: "Jaka Bavdek",
+  });
+  assert.equal(wrongKey.accepted, false);
+  assert.equal(wrongKey.reason, "cache_key_mismatch");
+
+  const crossPersonRecord = {
+    ...record,
+    fullName: "Chirag Gupta",
+    dossier: makeJakaDossier({ fullName: "Chirag Gupta" }),
+  };
+  assert.equal(isDossierRecordIdentityConsistent(crossPersonRecord), false);
+  assert.equal(
+    isDossierIdentityCompatible({
+      record: crossPersonRecord,
+      targetQuery: "Jaka Bavdek · 8x",
+    }),
+    false
+  );
+});
+
+test("bio and dossier verification warn on low name/source alignment", () => {
+  assert.equal(
+    isBioAlignedWithPerson({
+      fullName: "Jaka Bavdek",
+      bio: "Chirag Gupta leads partnerships at 8x Ventures.",
+    }),
+    false
+  );
+  assert.equal(
+    isBioAlignedWithPerson({
+      fullName: "Jaka Bavdek",
+      bio: "Jaka Bavdek is Founder at 8x.",
+    }),
+    true
+  );
+
+  const mismatched = makeJakaDossier({
+    bioSummary: "Chirag Gupta leads partnerships at 8x Ventures.",
+    sources: [
+      {
+        title: "Chirag Gupta - Partner at 8x | LinkedIn",
+        url: "https://www.linkedin.com/in/chirag-gupta",
+        kind: "linkedin",
+      },
+    ],
+    emails: [
+      {
+        email: "chirag.gupta@8xventures.co",
+        status: "public",
+        source: "Company website",
+        isGeneric: false,
+      },
+    ],
+    bestEmail: {
+      email: "chirag.gupta@8xventures.co",
+      status: "public",
+      source: "Company website",
+      isGeneric: false,
+    },
+  });
+  const verification = evaluateDossierVerification(mismatched);
+  assert.equal(verification.needsReview, true);
+  assert.equal(verification.bioAligned, false);
+  assert.equal(verification.sourceAligned, false);
+  assert.equal(verification.quarantinedEmails.length, 1);
+
+  const sanitized = sanitizeDossierEmailAttribution(mismatched);
+  assert.equal(sanitized.bestEmail, null);
+  assert.equal(sanitized.bioSummary.includes("Chirag"), false);
+  assert.equal(sanitized.bioSummary.includes("Jaka Bavdek"), true);
+});
+
+test("tech stack is scoped strictly to the verified employer or personal domain", () => {
+  const stackOnColleagueHost = {
+    domain: "chirag-site.com",
+    emailProvider: "Google Workspace",
+    dmarcPolicy: "reject",
+    tools: ["HubSpot", "Stripe"],
+  };
+  const stackOnEmployer = {
+    domain: "8x.social",
+    emailProvider: "Google Workspace",
+    dmarcPolicy: "reject",
+    tools: ["Next.js"],
+  };
+
+  assert.equal(
+    isTechStackScopedToVerifiedDomain(stackOnColleagueHost, {
+      companyDomain: "8x.social",
+      fullName: "Jaka Bavdek",
+    }),
+    false
+  );
+  assert.equal(
+    isTechStackScopedToVerifiedDomain(stackOnEmployer, {
+      companyDomain: "8x.social",
+      fullName: "Jaka Bavdek",
+    }),
+    true
+  );
+
+  assert.equal(
+    scopeTechStackToVerifiedDomain(stackOnColleagueHost, {
+      companyDomain: "8x.social",
+      fullName: "Jaka Bavdek",
+    }),
+    null
+  );
+  assert.deepEqual(
+    scopeTechStackToVerifiedDomain(stackOnEmployer, {
+      companyDomain: "8x.social",
+      fullName: "Jaka Bavdek",
+    }),
+    stackOnEmployer
+  );
+
+  const sanitized = sanitizeDossierEmailAttribution(
+    makeJakaDossier({ techStack: stackOnColleagueHost })
+  );
+  assert.equal(sanitized.techStack, null);
+
+  assert.equal(
+    resolveTechStackProbeDomain({
+      companyDomain: "8x.social",
+      fullName: "Jaka Bavdek",
+      candidateDomains: ["chirag-site.com"],
+    }),
+    "8x.social"
+  );
+  assert.equal(
+    resolveTechStackProbeDomain({
+      companyDomain: null,
+      fullName: "Jaka Bavdek",
+      candidateDomains: ["8x.social", "chirag-site.com"],
+    }),
+    ""
+  );
+  assert.equal(
+    resolveTechStackProbeDomain({
+      companyDomain: null,
+      fullName: "Jaka Bavdek",
+      candidateDomains: ["jakabavdek.com"],
+    }),
+    "jakabavdek.com"
+  );
+});
+
+test("disambiguationCandidates fallback lists distinct people matching the same org", () => {
+  const candidates = extractDisambiguationCandidatesFromHits({
+    targetName: "Jaka Bavdek",
+    orgHint: "8x",
+    orgDomain: "8x.social",
+    hits: [
+      {
+        title: "Jaka Bavdek - Founder at 8x | LinkedIn",
+        link: "https://www.linkedin.com/in/jaka-bavdek",
+        snippet: "Jaka Bavdek is Founder at 8x in Ljubljana.",
+      },
+      {
+        title: "Chirag Gupta - Partner at 8x | LinkedIn",
+        link: "https://www.linkedin.com/in/chirag-gupta-8x",
+        snippet: "Chirag Gupta is Partner at 8x Ventures.",
+      },
+      {
+        title: "Unrelated Person - Designer",
+        link: "https://example.com/unrelated",
+        snippet: "Works at some other studio.",
+      },
+    ],
+  });
+  assert.equal(candidates.length, 2);
+  assert.equal(candidates[0]?.fullName, "Jaka Bavdek");
+  assert.equal(candidates[1]?.fullName, "Chirag Gupta");
+  assert.equal(candidates[1]?.companyDomain, "8x.social");
 });

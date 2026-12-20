@@ -4,6 +4,7 @@ import { safeFetchPublicUrl, validatePublicUrlSyntax } from "./safe-fetch.ts";
 import type { DiscoveredEmail } from "./types.ts";
 import {
   canonicalEmailDedupeKey,
+  isEmailAlignedWithPerson,
   isFreeEmailDomain,
   isLikelyPlatformOrGenericEmail,
   isMarketplaceOrPlatformDomain,
@@ -1034,6 +1035,18 @@ export async function runEmailDiscoveryWaterfall(params: {
       isGeneric: false,
     });
   }
+
+  // Per-person attribution gate: quarantine another person's mailbox on the same
+  // org domain (e.g. a colleague's address) before ranking or promotion.
+  const attributionFiltered = collected.filter((entry) =>
+    isEmailAlignedWithPerson({
+      email: entry.email,
+      fullName: params.fullName,
+      companyDomain: cleanDomain,
+    }).aligned
+  );
+  collected.length = 0;
+  collected.push(...attributionFiltered);
 
   let ranked = rankDiscoveredEmails(collected);
   const hasApifyToken = Boolean(

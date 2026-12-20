@@ -456,7 +456,8 @@ export async function POST(request: Request) {
         if (!forceRefresh) {
           const cachedRecord = await findFreshDossierByCacheKey(
             userId,
-            cacheKey
+            cacheKey,
+            { subjectName: hints.nameHint, subjectQuery: targetQuery }
           );
           if (cachedRecord && hasVerifiedSubstance(cachedRecord.dossier)) {
             const cacheSteps = [
@@ -660,6 +661,24 @@ export async function POST(request: Request) {
                   : ""
               }.\n\n`
             : "";
+
+        if (
+          result.disambiguationCandidates &&
+          result.disambiguationCandidates.length >= 2
+        ) {
+          const disambiguationMsg: ResearchChatMessage = {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            kind: "candidates",
+            trace: null,
+            content: `Multiple people match **${hints.nameHint || targetQuery}**${
+              result.dossier.companyName ? ` at **${result.dossier.companyName}**` : ""
+            }. Pick the exact person to lock onto:`,
+            candidates: result.disambiguationCandidates,
+            createdAt: new Date().toISOString(),
+          };
+          send({ type: "message", message: disambiguationMsg });
+        }
 
         const assistantMsg: ResearchChatMessage = {
           id: crypto.randomUUID(),
